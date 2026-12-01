@@ -208,17 +208,6 @@ fn total_now() -> (f64, Vec<crate::resources::ceiling::Part>) {
     (parts.iter().map(|p| p.mb).sum(), parts)
 }
 
-/// Waits `d`, reading the total every 250 ms; the highest is kept in `peak`.
-fn watch(d: Duration, peak: &mut f64, helpers: &mut bool) {
-    let until = Instant::now() + d;
-    while Instant::now() < until {
-        let (mb, parts) = total_now();
-        *peak = peak.max(mb);
-        *helpers |= parts.iter().any(|p| p.kind.ends_with("helper"));
-        std::thread::sleep(PEAK_EVERY);
-    }
-}
-
 /// A cloud call: what the microphone heard goes out as a cloud speech request would
 /// (300 ms), the brain answers (500 ms), the cloud voice's clause comes back and is
 /// played or held for its length (3 s of 24 kHz speech). No model on this PC may load.
@@ -228,22 +217,58 @@ fn cloud_call(dir: &Path) -> Result<(f64, String), String> {
     speech::helper::stop(speech::helper::Kind::Tts);
     crate::resources::ceiling::give_back();
     std::thread::sleep(Duration::from_secs(2));
-    let (before, _) = total_now();
+    let (before, before_parts) = total_now();
     let (mut peak, mut helpers) = (before, false);
+    let mut peak_parts = before_parts.clone();
     for _turn in 1..=2 {
         let request = speech::cloud::wav(&wav(dir, "hey-groovy-time.wav")?);
-        watch(Duration::from_millis(300), &mut peak, &mut helpers);
+        watch_parts(Duration::from_millis(300), &mut peak, &mut peak_parts, &mut helpers);
         drop(request);
-        watch(Duration::from_millis(500), &mut peak, &mut helpers);
+        watch_parts(Duration::from_millis(500), &mut peak, &mut peak_parts, &mut helpers);
         let clause = speech::cloud::wav_at(&vec![0.0f32; 24_000 * 3], 24_000);
         let played = std::thread::spawn(move || speech::tts::play_for_test(clause));
-        watch(Duration::from_secs(3), &mut peak, &mut helpers);
+        watch_parts(Duration::from_secs(3), &mut peak, &mut peak_parts, &mut helpers);
         let _ = played.join();
     }
     if helpers || speech::is_loaded() || crate::voice::is_loaded() {
         return Err(format!("a local model or helper was loaded during the cloud call ({peak:.0} MB at most)"));
     }
-    Ok((peak, format!("{before:.0} MB before, {peak:.0} MB at most, no local model or helper")))
+    Ok((peak, format!("{before:.0} MB before ({}), {peak:.0} MB at most ({}), no local model or helper", split(&before_parts), split(&peak_parts))))
+}
+
+/// Each process on its own, largest first ("webview2 86.0+27.7+…"), so a
+/// change in one WebView2 process shows in the peak test's log.
+fn split(parts: &[crate::resources::ceiling::Part]) -> String {
+    let mut kinds: Vec<(String, Vec<f64>)> = Vec::new();
+    for p in parts {
+        match kinds.iter_mut().find(|(k, _)| *k == p.kind) {
+            Some((_, v)) => v.push(p.mb),
+            None => kinds.push((p.kind.clone(), vec![p.mb])),
+        }
+    }
+    kinds
+        .into_iter()
+        .map(|(k, mut v)| {
+            v.sort_by(|a, b| b.total_cmp(a));
+            format!("{k} {}", v.iter().map(|mb| format!("{mb:.1}")).collect::<Vec<_>>().join("+"))
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// Waits `d`, reading the total every 250 ms; the highest is kept in `peak`,
+/// with what it was made of.
+fn watch_parts(d: Duration, peak: &mut f64, peak_parts: &mut Vec<crate::resources::ceiling::Part>, helpers: &mut bool) {
+    let until = Instant::now() + d;
+    while Instant::now() < until {
+        let (mb, parts) = total_now();
+        if mb > *peak {
+            *peak = mb;
+            *peak_parts = parts.clone();
+        }
+        *helpers |= parts.iter().any(|p| p.kind.ends_with("helper"));
+        std::thread::sleep(PEAK_EVERY);
+    }
 }
 
 /// One turn of a live call on this PC: what was said is heard, and the answer

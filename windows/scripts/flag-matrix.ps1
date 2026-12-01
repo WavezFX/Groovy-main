@@ -6,7 +6,14 @@
 # tauri.conf.json, so the same as BROWSER_ARGS) plus the candidate; nothing in
 # the shipped exe changes. Prints, per candidate: the idle total 10 s after the
 # tour, the split by WebView2 process type, the renderer count, the frame p95
-# and longest frame, and whether the browser process really got the flag.
+# and longest frame, whether the browser process really got the flag, and the
+# total with Settings open on Brains in front (as in the peak test's cloud
+# call), and the WebView2 runtime it ran on.
+#
+# The measuring function is Measure-Tree: a function named Measure is shadowed
+# by PowerShell's built-in alias for Measure-Object, which left every column
+# of the table empty and every flag "not applied" (runs 46135186159 and
+# 46685543163).
 # Reports only: a flag is kept by a person reading this table (>= 3 MB saved,
 # glass still blurs, calls still work, P10 holds), in both BROWSER_ARGS and
 # tauri.conf.json.
@@ -27,11 +34,15 @@ $report = Join-Path (Join-Path $env:LOCALAPPDATA "Groovy") "frame-test.json"
 # The base's --disable-features list is merged with a candidate's, since a
 # second --disable-features would replace the first.
 function With([string]$flag) {
-  if ($flag -match '^--disable-features=(.+)$') {
-    return ($base -replace '--disable-features=([^ ]+)', "--disable-features=`$1,$($Matches[1])")
+  $out = $base
+  foreach ($t in ($flag -split ' ' | Where-Object { $_ })) {
+    if ($t -match '^--disable-features=(.+)$') {
+      $out = $out -replace '--disable-features=([^ ]+)', "--disable-features=`$1,$($Matches[1])"
+    } else {
+      $out = "$out $t"
+    }
   }
-  if ($flag) { return "$base $flag" }
-  return $base
+  return $out
 }
 
 $candidates = [ordered]@{
@@ -42,9 +53,25 @@ $candidates = [ordered]@{
   "no background networking etc." = "--disable-background-networking --disable-component-update --disable-sync --no-pings"
   "AudioServiceOutOfProcess off"  = "--disable-features=AudioServiceOutOfProcess"
   "V8 heap cap 96 MB"             = "--js-flags=--max-old-space-size=96"
+  "V8 lite mode"                  = "--js-flags=--lite-mode"
+  "process-per-site"              = "--process-per-site"
+  "GPU memory caps"               = "--force-gpu-mem-available-mb=64 --force-gpu-mem-discardable-limit-mb=16"
+  "no GPU disk caches"            = "--disable-gpu-shader-disk-cache --disable-gpu-program-cache"
+  "BackForwardCache off"          = "--disable-features=BackForwardCache"
+  "renderer code cache off"       = "--disable-features=V8CodeCache,ServiceWorker"
+  "Edge extras off"               = "--disable-features=msEdgeCollections,msEdgeShopping,msEdgeTranslate,msImplicitSignin,msWebView2TextureStream,msEdgeSidebarV2,msEdgeAIFeatures,msAIComposeMode"
+  "site isolation off"            = "--disable-site-isolation-trials --disable-features=IsolateOrigins,site-per-process"
+  "partition alloc reclaim"       = "--enable-features=PartitionAllocMemoryReclaimer,PartitionAllocLargeEmptySlotSpanRing"
+  "lite + per-site + GPU caps"    = "--js-flags=--lite-mode --process-per-site --force-gpu-mem-available-mb=64 --force-gpu-mem-discardable-limit-mb=16"
 }
 
-function Measure([int]$root) {
+# The runtime this runner has (Evergreen, per machine), and the one Groovy's
+# browser process really runs, so a change of runtime shows between runs.
+$wvKey = "HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
+$installed = (Get-ItemProperty $wvKey -ErrorAction SilentlyContinue).pv
+$running = $null
+
+function Measure-Tree([int]$root) {
   $all = Get-CimInstance Win32_Process -ErrorAction SilentlyContinue
   $tree = @(); $frontier = @($root)
   while ($frontier.Count -gt 0) {
@@ -65,6 +92,7 @@ function Measure([int]$root) {
     Renderers = @($tree | Where-Object { $_.CommandLine -match '--type=renderer' }).Count
     Parts = (($kinds.GetEnumerator() | ForEach-Object { "$($_.Key) $($_.Value)" }) -join ", ")
     Browser = "$browser"
+    Exe = ($tree | Where-Object { $_.Name -like "msedgewebview2*" } | Select-Object -First 1).ExecutablePath
   }
 }
 
@@ -87,24 +115,33 @@ foreach ($name in $candidates.Keys) {
       $p95 = $s.p95; $max = $s.max
     }
     Start-Sleep -Seconds 10
-    $m = Measure $proc.Id
+    $m = Measure-Tree $proc.Id
+    if (-not $running -and $m.Exe) { $running = (Get-Item $m.Exe).VersionInfo.ProductVersion }
+    # Settings on Brains in front, as through the peak test's cloud call.
+    Start-Process -FilePath $Exe -ArgumentList "--settings", "brains" | Out-Null
+    Start-Sleep -Seconds 15
+    $hub = Measure-Tree $proc.Id
     $applied = if (-not $flag) { "-" } else { (($flag -split ' ') | ForEach-Object { ($_ -replace '^--disable-features=', '') -replace '^--', '' } | Where-Object { $m.Browser -notlike "*$_*" }).Count -eq 0 }
-    $rows += [pscustomobject]@{ Flag = $name; Run = $run; TotalMB = $m.Total; Renderers = $m.Renderers; P95 = $p95; Longest = $max; Applied = $applied; Split = $m.Parts }
+    $rows += [pscustomobject]@{ Flag = $name; Run = $run; TotalMB = $m.Total; Renderers = $m.Renderers; P95 = $p95; Longest = $max; Applied = $applied; Split = $m.Parts; HubMB = $hub.Total; HubRenderers = $hub.Renderers; HubSplit = $hub.Parts }
     Get-Process -Name groovy -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
   }
 }
 
 $baseline = ($rows | Where-Object Flag -eq "baseline" | Measure-Object TotalMB -Average).Average
-Write-Host "`nWebView2 flag matrix (idle 10 s after the frame tour; base: $base)"
+$hubBase = ($rows | Where-Object Flag -eq "baseline" | Measure-Object HubMB -Average).Average
+Write-Host "`nWebView2 runtime: installed $installed, Groovy ran $running"
+Write-Host "WebView2 flag matrix (idle 10 s after the frame tour; base: $base)"
 foreach ($r in $rows) {
   $saved = [math]::Round($baseline - $r.TotalMB, 1)
   Write-Host ("  {0,-30} run {1}: {2} MB (saves {3}), {4} renderers, p95 {5} ms, longest {6} ms, flag applied {7}; {8}" -f $r.Flag, $r.Run, $r.TotalMB, $saved, $r.Renderers, $r.P95, $r.Longest, $r.Applied, $r.Split)
+  Write-Host ("  {0,-30}   + Settings on Brains: {1} MB (saves {2}), {3} renderers; {4}" -f "", $r.HubMB, [math]::Round($hubBase - $r.HubMB, 1), $r.HubRenderers, $r.HubSplit)
 }
 if ($env:GITHUB_STEP_SUMMARY) {
   "### WebView2 flags (round 4F item 6), idle after the frame tour" | Out-File -Append $env:GITHUB_STEP_SUMMARY
-  "| Flag | MB | Saves | Renderers | p95 ms | Longest ms | Applied | Split |" | Out-File -Append $env:GITHUB_STEP_SUMMARY
-  "|---|---|---|---|---|---|---|---|" | Out-File -Append $env:GITHUB_STEP_SUMMARY
+  "WebView2 runtime: installed $installed, Groovy ran $running" | Out-File -Append $env:GITHUB_STEP_SUMMARY
+  "| Flag | MB | Saves | Renderers | MB with Settings | Saves | p95 ms | Longest ms | Applied | Split |" | Out-File -Append $env:GITHUB_STEP_SUMMARY
+  "|---|---|---|---|---|---|---|---|---|---|" | Out-File -Append $env:GITHUB_STEP_SUMMARY
   foreach ($r in $rows) {
-    "| $($r.Flag) | $($r.TotalMB) | $([math]::Round($baseline - $r.TotalMB, 1)) | $($r.Renderers) | $($r.P95) | $($r.Longest) | $($r.Applied) | $($r.Split) |" | Out-File -Append $env:GITHUB_STEP_SUMMARY
+    "| $($r.Flag) | $($r.TotalMB) | $([math]::Round($baseline - $r.TotalMB, 1)) | $($r.Renderers) | $($r.HubMB) | $([math]::Round($hubBase - $r.HubMB, 1)) | $($r.P95) | $($r.Longest) | $($r.Applied) | $($r.Split) |" | Out-File -Append $env:GITHUB_STEP_SUMMARY
   }
 }
