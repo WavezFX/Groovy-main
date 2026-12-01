@@ -1,4 +1,5 @@
-//! Round 4C item 2: a screen picture made small enough to send (pure, no OS calls).
+//! Round 4C item 2: a screen picture made small enough to send. The downscale is
+//! pure Rust; the JPEG comes from Windows' own WIC encoder (no extra crate).
 //!
 //! The long side is at most 1568 px and the picture at most 1.15 megapixels, then
 //! JPEG at quality 80 (lower only if it is still over 400 KB). The full bitmap is
@@ -69,20 +70,83 @@ pub fn shrink_bgra(src: &[u8], w: u32, h: u32, stride: usize, tw: u32, th: u32) 
     out
 }
 
-/// RGB to JPEG: quality 80, then 65 and 50 if it is still over 400 KB.
+/// RGB to JPEG with Windows' own WIC encoder: quality 80, then 65 and 50 if it is
+/// still over 400 KB.
+#[cfg(windows)]
 pub fn encode(rgb: &[u8], w: u32, h: u32) -> Result<Vec<u8>, String> {
+    // WIC's JPEG encoder takes BGR rows.
+    let mut bgr = rgb.to_vec();
+    bgr.chunks_exact_mut(3).for_each(|p| p.swap(0, 2));
     let mut last = Vec::new();
-    for q in [80u8, 65, 50] {
-        let mut buf = Vec::with_capacity(MAX_BYTES / 2);
-        jpeg_encoder::Encoder::new(&mut buf, q)
-            .encode(rgb, w as u16, h as u16, jpeg_encoder::ColorType::Rgb)
-            .map_err(|e| format!("couldn't make the picture: {e}"))?;
+    for q in [0.80f32, 0.65, 0.50] {
+        let buf = wic::jpeg(&bgr, w, h, q).map_err(|e| format!("couldn't make the picture: {e}"))?;
         if buf.len() <= MAX_BYTES {
             return Ok(buf);
         }
         last = buf;
     }
     Ok(last)
+}
+
+/// Off Windows there is no screen to look at (capture says so first).
+#[cfg(not(windows))]
+pub fn encode(_rgb: &[u8], _w: u32, _h: u32) -> Result<Vec<u8>, String> {
+    Err("couldn't make the picture: only on Windows".into())
+}
+
+#[cfg(windows)]
+mod wic {
+    use windows::core::{Error, Result, PWSTR};
+    use windows::Win32::Foundation::E_FAIL;
+    use windows::Win32::Graphics::Imaging::*;
+    use windows::Win32::System::Com::StructuredStorage::PROPBAG2;
+    use windows::Win32::System::Com::*;
+    use windows::Win32::System::Variant::VARIANT;
+    use windows::Win32::UI::Shell::SHCreateMemStream;
+
+    /// One JPEG of a `w`×`h` BGR picture at `quality` (0..1), made in memory.
+    pub fn jpeg(bgr: &[u8], w: u32, h: u32, quality: f32) -> Result<Vec<u8>> {
+        let com = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+        let out = encode(bgr, w, h, quality);
+        if com.is_ok() {
+            unsafe { CoUninitialize() };
+        }
+        out
+    }
+
+    fn encode(bgr: &[u8], w: u32, h: u32, quality: f32) -> Result<Vec<u8>> {
+        unsafe {
+            let factory: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?;
+            let stream = SHCreateMemStream(None).ok_or_else(|| Error::from(E_FAIL))?;
+            let encoder = factory.CreateEncoder(&GUID_ContainerFormatJpeg, std::ptr::null())?;
+            encoder.Initialize(&stream, WICBitmapEncoderNoCache)?;
+            let (mut frame, mut bag) = (None, None);
+            encoder.CreateNewFrame(&mut frame, &mut bag)?;
+            let (frame, bag) = (frame.ok_or_else(|| Error::from(E_FAIL))?, bag.ok_or_else(|| Error::from(E_FAIL))?);
+            let mut name: Vec<u16> = "ImageQuality\0".encode_utf16().collect();
+            let option = PROPBAG2 { pstrName: PWSTR(name.as_mut_ptr()), ..Default::default() };
+            let value = VARIANT::from(quality);
+            bag.Write(1, &option, &value)?;
+            frame.Initialize(&bag)?;
+            frame.SetSize(w, h)?;
+            let mut format = GUID_WICPixelFormat24bppBGR;
+            frame.SetPixelFormat(&mut format)?;
+            if format != GUID_WICPixelFormat24bppBGR {
+                return Err(Error::from(E_FAIL));
+            }
+            frame.WritePixels(h, w * 3, bgr)?;
+            frame.Commit()?;
+            encoder.Commit()?;
+            let mut stat = STATSTG::default();
+            stream.Stat(&mut stat, STATFLAG_NONAME)?;
+            stream.Seek(0, STREAM_SEEK_SET, None)?;
+            let mut out = vec![0u8; stat.cbSize as usize];
+            let mut read = 0u32;
+            stream.Read(out.as_mut_ptr().cast(), out.len() as u32, Some(&mut read)).ok()?;
+            out.truncate(read as usize);
+            Ok(out)
+        }
+    }
 }
 
 /// THUMB×THUMB grey levels of an RGB picture (box averages).
@@ -116,6 +180,14 @@ pub fn changed(a: &[u8], b: &[u8]) -> bool {
     a.len() != b.len() || a.iter().zip(b).filter(|(x, y)| x.abs_diff(**y) > 12).count() >= 3
 }
 
+/// A desktop pointer position in the picture's pixels (None when outside it).
+fn in_picture(pointer: Option<(i32, i32)>, origin: (i32, i32), scale: f64, tw: u32, th: u32) -> Option<(i32, i32)> {
+    pointer.and_then(|(px, py)| {
+        let (x, y) = (((px - origin.0) as f64 * scale) as i32, ((py - origin.1) as f64 * scale) as i32);
+        (x >= 0 && y >= 0 && x < tw as i32 && y < th as i32).then_some((x, y))
+    })
+}
+
 /// The whole step: a BGRA capture of the area at `origin` into a small JPEG.
 /// `pointer` is in desktop pixels.
 pub fn shot_from_bgra(src: &[u8], w: u32, h: u32, stride: usize, origin: (i32, i32), pointer: Option<(i32, i32)>) -> Result<Shot, String> {
@@ -125,10 +197,7 @@ pub fn shot_from_bgra(src: &[u8], w: u32, h: u32, stride: usize, origin: (i32, i
     }
     let rgb = shrink_bgra(src, w, h, stride, tw, th);
     let jpeg = encode(&rgb, tw, th)?;
-    let pointer = pointer.and_then(|(px, py)| {
-        let (x, y) = (((px - origin.0) as f64 * scale) as i32, ((py - origin.1) as f64 * scale) as i32);
-        (x >= 0 && y >= 0 && x < tw as i32 && y < th as i32).then_some((x, y))
-    });
+    let pointer = in_picture(pointer, origin, scale, tw, th);
     let thumb = thumb(&rgb, tw, th);
     Ok(Shot { jpeg, width: tw, height: th, scale, origin, pointer, thumb })
 }
@@ -155,17 +224,26 @@ mod tests {
         let (w, h) = (3840u32, 2160u32);
         // Magenta in BGRA.
         let src: Vec<u8> = std::iter::repeat([255u8, 0, 255, 255]).take((w * h) as usize).flatten().collect();
+        let rgb = shrink_bgra(&src[..64 * 4 * 2], 64, 2, 64 * 4, 8, 1);
+        assert_eq!(&rgb[..3], &[255, 0, 255]);
+        let (tw, th, scale) = target_size(w, h);
+        let (px, py) = in_picture(Some((100 + 1920, 50 + 1080)), (100, 50), scale, tw, th).unwrap();
+        assert!((px - tw as i32 / 2).abs() <= 1 && (py - th as i32 / 2).abs() <= 1);
+        // A pointer on another monitor isn't in the picture.
+        assert!(in_picture(Some((-5, 10)), (0, 0), scale, tw, th).is_none());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_4k_magenta_screen_becomes_a_small_jpeg() {
+        let (w, h) = (3840u32, 2160u32);
+        let src: Vec<u8> = std::iter::repeat([255u8, 0, 255, 255]).take((w * h) as usize).flatten().collect();
         let t = std::time::Instant::now();
         let shot = shot_from_bgra(&src, w, h, w as usize * 4, (100, 50), Some((100 + 1920, 50 + 1080))).unwrap();
         eprintln!("4K magenta: {} bytes in {:?}", shot.jpeg.len(), t.elapsed());
         assert!(shot.jpeg.len() <= MAX_BYTES);
         assert_eq!(&shot.jpeg[..2], &[0xFF, 0xD8]);
-        let (px, py) = shot.pointer.unwrap();
-        assert!((px - shot.width as i32 / 2).abs() <= 1 && (py - shot.height as i32 / 2).abs() <= 1);
-        let rgb = shrink_bgra(&src[..64 * 4 * 2], 64, 2, 64 * 4, 8, 1);
-        assert_eq!(&rgb[..3], &[255, 0, 255]);
-        // A pointer on another monitor isn't in the picture.
-        assert!(shot_from_bgra(&src, w, h, w as usize * 4, (0, 0), Some((-5, 10))).unwrap().pointer.is_none());
+        assert!(shot.pointer.is_some());
     }
 
     #[test]
@@ -191,6 +269,7 @@ mod tests {
         assert!(changed(&a, &thumb(&rgb, w, h)));
     }
 
+    #[cfg(windows)]
     #[test]
     fn a_busy_4k_screen_stays_under_400_kb() {
         let (w, h) = (3840u32, 2160u32);
