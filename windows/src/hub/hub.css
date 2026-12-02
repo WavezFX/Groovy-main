@@ -1800,6 +1800,8 @@ button.hub-i-tile:not(.on) { background: transparent; border-style: dashed; colo
 .hub-i-tilesbox { display: flex; flex-direction: column; gap: 8px; }
 .hub-i-tilesbar { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
 .hub-i-hint { margin: 0 2px; }
+.hub-i-reset { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 2px; }
+.hub-i-reset .hub-b-detail { flex: 1 1 220px; }
 div.hub-i-tile { position: relative; min-width: 0; height: 74px; border-radius: 12px; border: 1px solid var(--v2-edge); background: var(--v2-btn); transition: opacity .15s ease, background-color .15s ease; }
 div.hub-i-tile:not(.on) { opacity: .5; border-style: dashed; background: transparent; }
 div.hub-i-tile:not(.on):hover { opacity: .8; }
