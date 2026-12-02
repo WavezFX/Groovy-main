@@ -1019,7 +1019,11 @@ fn shortcuts_suspend(app: AppHandle, shared: State<Shared>, suspended: bool) {
 /// tauri.conf.json) — a mismatch makes the second window come up blank, with no
 /// error anywhere. No spare renderer is kept warm for a window that may never
 /// open (SpareRendererForSitePerProcess): one process less (round 3 §9).
-pub(crate) const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,SpareRendererForSitePerProcess --autoplay-policy=no-user-gesture-required";
+/// WebView2 157 (Dec 2026): V8's lite mode, one renderer per site (Settings and
+/// the desktop Groovy share the island's) and capped GPU tile memory, measured
+/// together in three flag-matrix runs with Settings open: 18.3, 9.0 and 9.7 MB
+/// less, frame p95 unchanged (runs 46891523708, 46901199196; STATUS.md).
+pub(crate) const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,SpareRendererForSitePerProcess --autoplay-policy=no-user-gesture-required --js-flags=--lite-mode --process-per-site --force-gpu-mem-available-mb=64 --force-gpu-mem-discardable-limit-mb=16";
 
 /// The arguments every window asks WebView2 for: BROWSER_ARGS, or in a `ci`
 /// build the flag matrix's candidate (GROOVY_BROWSER_ARGS, scripts/flag-matrix.ps1).

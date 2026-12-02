@@ -53,8 +53,8 @@ const CLAUDE_DESKTOP_ID = "agent_claude-desktop";
 const BOT_SIDE = 24;
 /** One frame in ten (10 fps) for his looping animation in the small island. */
 const SLOW_FRAME_MS = 100;
-/** In a call, the island's fastest pace (about 20 frames a second). */
-export const CALL_FRAME_MS = 50;
+/** In a call, the island's fastest pace: the slow pace's (10 frames a second). */
+const CALL_FRAME_MS = SLOW_FRAME_MS;
 /** The glow around Groovy is drawn this big once, then scaled by transform. */
 const GLOW_BOX = 100;
 /** A look try-on ends by itself after this, should its mouseleave be lost. */
@@ -123,7 +123,7 @@ export class Island {
   private running = false;
   /**
    * A call is on (Rust's "call-light"): the call runs in Rust and the island only
-   * shows it, so it draws at most CALL_FRAME_MS apart (geometry still morphs at
+   * shows it, so it draws at most CALL_FRAME_MS (100 ms) apart (geometry still morphs at
    * full rate), its cached pictures go, and its webview is at the Low memory target.
    */
   private callLight = false;
