@@ -802,6 +802,13 @@ export const Bridge = {
   discordJoin: (channel: string) => callOrThrow<string>("discord_join", { channel }),
   /** Settings → Discord's live checklist. */
   discordCheck: () => call<unknown>("discord_check"),
+  // Creative apps (round 8, creative.rs): one look only when asked.
+  creativeState: () => call<unknown>("creative_state"),
+  creativeOpen: (app: string) => callOrThrow<string>("creative_open", { app }),
+  /** Opens a project or export the last look listed (Rust refuses any other path). */
+  creativeOpenFile: (path: string) => callOrThrow<string>("creative_open_file", { path }),
+  creativeReveal: (path: string) => callOrThrow<void>("creative_reveal", { path }),
+  creativeEditList: () => callOrThrow<void>("creative_edit_list"),
   fullscreenBusy: () => call<boolean>("fullscreen_busy"),
   // Settings → Browser (round 4 item 4, browser.rs).
   browsers: () =>

@@ -16,6 +16,7 @@ import { SYSTEM_EVERY_MS, bytes, connectAccount, mailTime, remindersBody, speed 
 import { playOrOpen, seek, setFlag } from "./spotify";
 import { Mail, watchDiscord } from "./tiles";
 import { Discord, discordFace, groupNotes } from "../core/discord";
+import { Creative, GROWN_EVERY_MS, ago, appName, type CreativeItem } from "../core/creative";
 import { errorText, showError } from "./toast";
 
 /** Groovy's own limit, shown against what he uses (round 3D item 7). */
@@ -623,6 +624,106 @@ export function discordGrown(back: () => void): Grown {
         }
       }
       note.textContent = ready || s.notes.length ? "" : discordFace(s).sub;
+    },
+  };
+}
+
+// ── Creative apps (round 8) ───────────────────────────────────────────────────
+
+/**
+ * The creative apps found (one click opens each), their recent projects
+ * (open) and exports (being written, or done: show in its folder). It looks
+ * every 3 s only while it is open and the window visible (creative.rs scans
+ * on demand; nothing watches the folders otherwise).
+ */
+export function creativeGrown(back: () => void): Grown {
+  const status = h("span", { class: "grow-status" });
+  const apps = h("div", { class: "grow-capps" });
+  const projects = h("div", { class: "grow-clist" });
+  const exports = h("div", { class: "grow-clist" });
+  const note = h("div", { class: "grow-note" });
+  const say = (p: Promise<string>) => void p.then((said) => {
+    note.textContent = said;
+  }, showError);
+  const head = h("div", { class: "grow-head" }, backButton(t("Back"), back), h("b", { class: "grow-title", text: t("Creative apps") }), status);
+  const el = h("div", { class: "grow-panel grow-creative" },
+    head,
+    apps,
+    h("div", { class: "grow-ccols" },
+      h("div", { class: "grow-ccol" }, h("div", { class: "grow-dgroup", text: t("Recent projects") }), projects),
+      h("div", { class: "grow-ccol" }, h("div", { class: "grow-dgroup", text: t("Exports") }), exports),
+    ),
+    note,
+  );
+  let timer = 0;
+  let open = false;
+  const look = () => {
+    window.clearTimeout(timer);
+    timer = 0;
+    if (!open || document.visibilityState !== "visible") return;
+    void Bridge.creativeState().then((s) => {
+      Creative.set(s);
+      State.notify();
+    }).finally(() => {
+      if (open && !timer) timer = window.setTimeout(look, GROWN_EVERY_MS);
+    });
+  };
+  const onVisible = () => {
+    if (document.visibilityState === "visible") look();
+    else window.clearTimeout(timer);
+  };
+  const row = (i: CreativeItem, action: string, run: () => void) => {
+    const b = h("button", { class: "grow-btn", type: "button", text: action });
+    b.addEventListener("click", (e) => {
+      e.stopPropagation();
+      run();
+    });
+    const app = appName(Creative.state, i.app);
+    const when = i.writing ? t("Being written…") : ago(i.at);
+    return h("div", { class: `grow-dnote${i.writing ? " writing" : ""}`, title: i.path },
+      h("span", {}, h("b", { text: i.name }), document.createTextNode(` ${[app, when].filter(Boolean).join(" · ")}`)),
+      b,
+    );
+  };
+  let drawn = "";
+  return {
+    el,
+    shown(on) {
+      open = on;
+      drawn = "";
+      if (on) {
+        document.addEventListener("visibilitychange", onVisible);
+        look();
+      } else {
+        document.removeEventListener("visibilitychange", onVisible);
+        window.clearTimeout(timer);
+        timer = 0;
+      }
+    },
+    sync() {
+      const s = Creative.state;
+      const key = JSON.stringify(s);
+      if (key === drawn) return;
+      drawn = key;
+      const found = s.apps.filter((a) => a.installed);
+      status.textContent = Creative.loaded ? (found.length ? "" : t("No creative apps found")) : "…";
+      clear(apps);
+      for (const a of found.slice(0, 6)) {
+        const b = h("button", { class: "grow-chip", type: "button", title: a.allows }, h("span", { text: a.name }));
+        b.addEventListener("click", (e) => {
+          e.stopPropagation();
+          say(Bridge.creativeOpen(a.id));
+        });
+        apps.append(b);
+      }
+      clear(projects);
+      for (const p of s.projects.slice(0, 4)) projects.append(row(p, t("Open"), () => say(Bridge.creativeOpenFile(p.path))));
+      if (!s.projects.length) projects.append(h("div", { class: "grow-note", text: "—" }));
+      clear(exports);
+      for (const x of s.exports.slice(0, 4)) {
+        exports.append(row(x, t("Show"), () => void Bridge.creativeReveal(x.path).catch(showError)));
+      }
+      if (!s.exports.length) exports.append(h("div", { class: "grow-note", text: "—" }));
     },
   };
 }

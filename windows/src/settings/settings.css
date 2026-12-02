@@ -715,3 +715,11 @@ input[type="search"] {
 .dsetup-body .row { margin: 2px 0 0; }
 .dsetup-next:empty { display: none; }
 @media (prefers-reduced-motion: reduce) { .dsetup-step, .dsetup-mark { transition: none; } }
+
+/* Round 8: Settings → General → Creative apps. */
+.capps { display: flex; flex-direction: column; gap: 6px; margin: 8px 0; }
+.capp { display: flex; gap: 10px; align-items: flex-start; opacity: 0.6; }
+.capp.found { opacity: 1; }
+.capp-mark { flex: none; width: 20px; height: 20px; border-radius: 999px; display: inline-flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 700; background: var(--fill); color: var(--ink); }
+.capp.found .capp-mark { background: var(--green); color: #fff; }
+.capp-body { display: flex; flex-direction: column; min-width: 0; }

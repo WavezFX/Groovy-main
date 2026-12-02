@@ -1537,6 +1537,7 @@ const PAGE = {
   tasks: once(() => import("./tasks")),
   mail: once(() => import("./mail")),
   discord: once(() => import("./discord")),
+  creative: once(() => import("./creative")),
   about: once(() => import("./about")),
   system: once(() => import("./system")),
   wardrobe: once(() => import("./wardrobe")),
@@ -1643,7 +1644,7 @@ async function render() {
     agents: async () => [studioSection(), (await PAGE.agents()).agentsSection(agents)],
     phone: async () => [(await PAGE.phone()).phoneSection(settings.phoneLink ?? false, toggle, settings)],
     breaks: async () => [(await PAGE.breaks()).breaksSection(settings, () => void save())],
-    general: () => [setupAgainSection(), generalSection(), shortcutsSection(shortcutReport)],
+    general: async () => [setupAgainSection(), generalSection(), shortcutsSection(shortcutReport), (await PAGE.creative()).creativeSection()],
     browser: () => [browserSection()],
     permissions: async () => [(await PAGE.permissions()).permissionsSection()],
     system: async () => {
