@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { IslandSleep, LONGEST_WAIT_MS, QUIET_MS, canSleep } from "../src/island/sleep.ts";
+import { IslandSleep, LONGEST_WAIT_MS, QUIET_MS, REST_MS, canSleep } from "../src/island/sleep.ts";
 
 const resting = { expanded: false, moving: false, talking: false, asking: false, strip: false, away: false };
 
@@ -34,6 +34,32 @@ test("the island asks to sleep after the quiet time, once", async () => {
   mock.timers.tick(QUIET_MS * 10);
   await settle();
   assert.equal(asked, 1, "asleep: nothing is asked again until he rests again");
+});
+
+test("a still island is at rest after a few seconds (Low memory target), and moves back to Normal", () => {
+  const told = [];
+  let q = resting;
+  const sleep = new IslandSleep(() => q, async () => false, QUIET_MS, (r) => told.push(r));
+  sleep.rest();
+  mock.timers.tick(REST_MS - 1);
+  assert.deepEqual(told, []);
+  mock.timers.tick(1);
+  assert.deepEqual(told, [true]);
+  assert.equal(sleep.atRest, true);
+  sleep.rest();
+  mock.timers.tick(REST_MS * 2);
+  assert.deepEqual(told, [true], "told once");
+  sleep.stir();
+  assert.deepEqual(told, [true, false]);
+  // A pause shorter than REST_MS between two moves, or an open island, never rests.
+  sleep.rest();
+  mock.timers.tick(REST_MS - 1);
+  sleep.stir();
+  q = { ...resting, expanded: true };
+  sleep.rest();
+  mock.timers.tick(REST_MS * 2);
+  assert.deepEqual(told, [true, false]);
+  sleep.stir();
 });
 
 test("anything happening stops the count", async () => {

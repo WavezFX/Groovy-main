@@ -30,6 +30,8 @@ pub fn voice_call_active(app: tauri::AppHandle, on: bool) {
     ACTIVE.store(on, Ordering::Relaxed);
     // Round 4C item 4: "Keep watching during a call".
     crate::screen::call_changed(&app, on);
+    // In a call the page only shows it: the island runs at the Low memory target.
+    crate::resources::webview::call_changed(&app, on);
     // A live call is a conversation until it ends (round 3D item 10).
     crate::resources::state::fire(&app, if on { crate::resources::state::Event::CallStarted } else { crate::resources::state::Event::CallEnded });
     if !on {

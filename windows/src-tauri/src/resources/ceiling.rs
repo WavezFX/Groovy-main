@@ -171,11 +171,8 @@ pub(super) fn models_loaded() -> bool {
 fn unsqueeze(app: &AppHandle) {
     if SQUEEZED.load(std::sync::atomic::Ordering::Relaxed) && !models_loaded() {
         SQUEEZED.store(false, std::sync::atomic::Ordering::Relaxed);
-        let folded = app.try_state::<crate::Shared>().is_some_and(|s| s.gate.collapsed.load(std::sync::atomic::Ordering::Relaxed));
-        // Folded, the island keeps its own Low target (lib.rs set_collapsed).
-        if let (false, Some(win)) = (folded, app.get_webview_window(crate::island::WINDOW_LABEL)) {
-            super::webview::set_low(&win, false);
-        }
+        // Folded, at rest or in a call, the island keeps its Low target (webview.rs island_refresh).
+        super::webview::island_refresh(app);
         crate::log::line("memory: the model is freed, the island is back to normal");
     }
 }

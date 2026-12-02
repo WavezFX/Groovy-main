@@ -291,9 +291,7 @@ fn set_collapsed(app: AppHandle, shared: State<Shared>, collapsed: bool) {
     platform::set_pointer_watch(!collapsed);
     // Folded away: its webview keeps as little memory as it can until it opens
     // (and while a model that only just fits is loaded, resources/ceiling.rs).
-    if let Some(win) = island::window(&app) {
-        resources::webview::set_low(&win, collapsed || resources::ceiling::squeezed());
-    }
+    resources::webview::island_refresh(&app);
 }
 
 /// The front end pushes the island shape; Rust decides click-through from it.
@@ -1501,6 +1499,7 @@ pub fn run() {
             set_system_languages,
             set_collapsed,
             island_sleep::island_sleep,
+            resources::webview::island_rest,
             hub_idle::hub_idle_reply,
             brains::brains,
             set_island_rect,

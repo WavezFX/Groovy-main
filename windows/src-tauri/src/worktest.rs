@@ -161,7 +161,7 @@ fn start_peak(app: &AppHandle, dir: PathBuf) {
         // Round 4F item 5: a cloud call (stub cloud speech, brain and voice with fixed
         // delays, two turns) after the local models are let go, as a hang-up lets them go.
         let t = Instant::now();
-        let cloud = cloud_call(&dir);
+        let cloud = cloud_call(&app, &dir);
         let cloud_mb = cloud.as_ref().map(|(mb, _)| *mb).unwrap_or(0.0);
         step("cloud call", t, cloud.map(|(_, d)| d));
         // A last look with everything still open.
@@ -211,7 +211,17 @@ fn total_now() -> (f64, Vec<crate::resources::ceiling::Part>) {
 /// A cloud call: what the microphone heard goes out as a cloud speech request would
 /// (300 ms), the brain answers (500 ms), the cloud voice's clause comes back and is
 /// played or held for its length (3 s of 24 kHz speech). No model on this PC may load.
-fn cloud_call(dir: &Path) -> Result<(f64, String), String> {
+fn cloud_call(app: &AppHandle, dir: &Path) -> Result<(f64, String), String> {
+    // A real call starts with voice_call_active(true), which (among the rest)
+    // puts the island's webview at the Low memory target for the call; only
+    // that part is done here, as the rest would wake the local models.
+    crate::resources::webview::call_changed(app, true);
+    let result = cloud_call_on(dir);
+    crate::resources::webview::call_changed(app, false);
+    result
+}
+
+fn cloud_call_on(dir: &Path) -> Result<(f64, String), String> {
     speech::unload_idle_now();
     speech::tts::free();
     speech::helper::stop(speech::helper::Kind::Tts);

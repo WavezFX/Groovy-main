@@ -9,6 +9,14 @@
 
 /** How long he rests, with nothing going on, before the island sleeps. */
 export const QUIET_MS = 20_000;
+/**
+ * How long his frame loop has to be stopped, with the island not open, before
+ * the page counts as at rest: the island's webview then runs at WebView2's Low
+ * memory target and the wardrobe's cached pictures go (island_rest; WebView2
+ * 157 kept about 60 MB more in the island's renderer at Normal). Longer than a
+ * pause between two moves, so nothing that animates runs at Low.
+ */
+export const REST_MS = 3_000;
 /** After Rust said "not now", the next tries wait longer each time, up to this. */
 export const LONGEST_WAIT_MS = 5 * 60_000;
 
@@ -39,16 +47,34 @@ export class IslandSleep {
   private readonly quiet: () => Quiet;
   private readonly ask: () => Promise<boolean>;
   private readonly delay: number;
+  private readonly restTo: (resting: boolean) => void;
+  private restTimer: number | null = null;
+  private resting = false;
 
-  constructor(quiet: () => Quiet, ask: () => Promise<boolean>, delay = QUIET_MS) {
+  constructor(quiet: () => Quiet, ask: () => Promise<boolean>, delay = QUIET_MS, restTo: (resting: boolean) => void = () => {}) {
     this.quiet = quiet;
     this.ask = ask;
     this.delay = delay;
     this.wait = delay;
+    this.restTo = restTo;
+  }
+
+  /** Whether the page is at rest (its webview at the Low memory target). */
+  get atRest(): boolean {
+    return this.resting;
   }
 
   /** His frame loop stopped: start counting the quiet time. */
   rest() {
+    if (this.restTimer == null && !this.resting) {
+      this.restTimer = window.setTimeout(() => {
+        this.restTimer = null;
+        const q = this.quiet();
+        if (q.expanded || q.moving || this.resting) return;
+        this.resting = true;
+        this.restTo(true);
+      }, REST_MS);
+    }
     if (this.timer != null) return;
     this.timer = window.setTimeout(() => {
       this.timer = null;
@@ -58,6 +84,14 @@ export class IslandSleep {
 
   /** Something happened: he isn't resting. */
   stir() {
+    if (this.restTimer != null) {
+      window.clearTimeout(this.restTimer);
+      this.restTimer = null;
+    }
+    if (this.resting) {
+      this.resting = false;
+      this.restTo(false);
+    }
     this.wait = this.delay;
     if (this.timer == null) return;
     window.clearTimeout(this.timer);

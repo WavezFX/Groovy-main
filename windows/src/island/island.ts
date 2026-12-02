@@ -40,7 +40,7 @@ import { closePlanCard } from "../views/usage";
 import { buildHeader, buildViews, type ViewActions, type ViewHost } from "../views/views";
 import { h } from "../views/dom";
 import { IslandStateMachine } from "./fsm";
-import { IslandSleep, type Quiet } from "./sleep";
+import { IslandSleep, QUIET_MS, type Quiet } from "./sleep";
 import { dropSprites } from "../mochi/sprites";
 import { refreshHookPills } from "./integrations";
 import { DesktopLink } from "./desktop";
@@ -125,6 +125,11 @@ export class Island {
   private readonly sleep = new IslandSleep(() => this.quiet(), async () => {
     dropSprites();
     return (await Bridge.islandSleep()) === true;
+  }, QUIET_MS, (resting) => {
+    // At rest the page keeps nothing it can draw again (the wardrobe's pictures),
+    // and its webview runs at the Low memory target until he moves.
+    if (resting) dropSprites();
+    void Bridge.islandRest(resting).catch(() => {});
   });
 
   private quiet(): Quiet {

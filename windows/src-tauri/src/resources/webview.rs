@@ -6,7 +6,47 @@
 // and decoded images until it is shown again, when it is set back to Normal.
 // Older WebView2 runtimes without the interface simply keep their memory.
 
-use tauri::WebviewWindow;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use tauri::{AppHandle, Manager, WebviewWindow};
+
+/// The island's page is at rest: its frame loop stopped a few seconds ago and
+/// nothing is open (`island_rest`, from island/sleep.ts).
+static RESTING: AtomicBool = AtomicBool::new(false);
+/// A voice call is on: the call runs in Rust, the page only shows it.
+static IN_CALL: AtomicBool = AtomicBool::new(false);
+
+/// Whether the island's webview should run at the Low memory target: folded
+/// away, squeezed by a model that only just fits, at rest, or in a call
+/// (WebView2 157 left about 60 MB more in the island's renderer than 1xx did
+/// at Normal; Low gives it back, STATUS.md "WebView2 157").
+pub fn island_wants_low(folded: bool, squeezed: bool, resting: bool, in_call: bool) -> bool {
+    folded || squeezed || resting || in_call
+}
+
+/// Sets the island's memory target from everything that decides it.
+pub fn island_refresh(app: &AppHandle) {
+    let folded = app.try_state::<crate::Shared>().is_some_and(|s| s.gate.collapsed.load(Ordering::Relaxed));
+    let low = island_wants_low(folded, super::ceiling::squeezed(), RESTING.load(Ordering::Relaxed), IN_CALL.load(Ordering::Relaxed));
+    if let Some(win) = crate::island::window(app) {
+        set_low(&win, low);
+    }
+}
+
+/// The island's page is at rest (true) or moving again (false).
+#[tauri::command]
+pub fn island_rest(app: AppHandle, resting: bool) {
+    if RESTING.swap(resting, Ordering::Relaxed) != resting {
+        island_refresh(&app);
+    }
+}
+
+/// A voice call started or ended.
+pub fn call_changed(app: &AppHandle, on: bool) {
+    if IN_CALL.swap(on, Ordering::Relaxed) != on {
+        island_refresh(app);
+    }
+}
 
 #[cfg(windows)]
 pub fn set_low(win: &WebviewWindow, low: bool) {
@@ -55,3 +95,17 @@ pub fn trim(win: &WebviewWindow) {
 
 #[cfg(not(windows))]
 pub fn trim(_win: &WebviewWindow) {}
+
+#[cfg(test)]
+mod tests {
+    use super::island_wants_low;
+
+    #[test]
+    fn the_island_runs_low_unless_it_is_open_and_moving_outside_a_call() {
+        assert!(!island_wants_low(false, false, false, false));
+        assert!(island_wants_low(true, false, false, false));
+        assert!(island_wants_low(false, true, false, false));
+        assert!(island_wants_low(false, false, true, false));
+        assert!(island_wants_low(false, false, false, true));
+    }
+}
