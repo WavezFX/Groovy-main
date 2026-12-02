@@ -216,7 +216,13 @@ fn cloud_call(app: &AppHandle, dir: &Path) -> Result<(f64, String), String> {
     // puts the island's webview at the Low memory target for the call; only
     // that part is done here, as the rest would wake the local models.
     crate::resources::webview::call_changed(app, true);
-    let result = cloud_call_on(dir);
+    let windows = {
+        use tauri::Manager;
+        let mut w: Vec<String> = app.webview_windows().into_keys().collect();
+        w.sort();
+        w.join(", ")
+    };
+    let result = cloud_call_on(dir).map(|(mb, d)| (mb, format!("{d}; windows: {windows}")));
     crate::resources::webview::call_changed(app, false);
     result
 }

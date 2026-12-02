@@ -296,6 +296,11 @@ pub struct DesktopInfo {
     point: Option<(f64, f64)>,
 }
 
+/// Whether he is out on the desktop (his window shown).
+pub fn shown(app: &AppHandle) -> bool {
+    app.try_state::<Arc<Desktop>>().is_some_and(|d| d.inner.lock().unwrap().shown)
+}
+
 pub fn window(app: &AppHandle) -> Option<WebviewWindow> {
     app.get_webview_window(LABEL)
 }
@@ -492,7 +497,8 @@ fn show(app: &AppHandle, d: &Desktop, at: (f64, f64)) {
     place(app, d, at);
     d.inner.lock().unwrap().shown = true;
     if let Some(win) = window(app) {
-        crate::resources::webview::set_low(&win, false);
+        // In a call he keeps the Low memory target while out (resources/webview.rs).
+        crate::resources::webview::set_low(&win, crate::resources::webview::in_call());
         if !PARK {
             let _ = win.show();
         }

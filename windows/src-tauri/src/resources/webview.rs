@@ -41,10 +41,19 @@ pub fn island_rest(app: AppHandle, resting: bool) {
     }
 }
 
-/// A voice call started or ended.
+pub fn in_call() -> bool {
+    IN_CALL.load(Ordering::Relaxed)
+}
+
+/// A voice call started or ended. The call runs in Rust: the island and the
+/// desktop Groovy (out on the desktop after a look at the screen, 89 MB at
+/// Normal on WebView2 157) run at the Low memory target until it ends.
 pub fn call_changed(app: &AppHandle, on: bool) {
     if IN_CALL.swap(on, Ordering::Relaxed) != on {
         island_refresh(app);
+        if let Some(win) = crate::desktop::window(app) {
+            set_low(&win, on || !crate::desktop::shown(app));
+        }
     }
 }
 
