@@ -53,6 +53,8 @@ const CLAUDE_DESKTOP_ID = "agent_claude-desktop";
 const BOT_SIDE = 24;
 /** One frame in ten (10 fps) for his looping animation in the small island. */
 const SLOW_FRAME_MS = 100;
+/** In a call, the island's fastest pace (about 20 frames a second). */
+export const CALL_FRAME_MS = 50;
 /** The glow around Groovy is drawn this big once, then scaled by transform. */
 const GLOW_BOX = 100;
 /** A look try-on ends by itself after this, should its mouseleave be lost. */
@@ -119,6 +121,12 @@ export class Island {
   private greetingShown = false;
 
   private running = false;
+  /**
+   * A call is on (Rust's "call-light"): the call runs in Rust and the island only
+   * shows it, so it draws at most CALL_FRAME_MS apart (geometry still morphs at
+   * full rate), its cached pictures go, and its webview is at the Low memory target.
+   */
+  private callLight = false;
   /** Round 4F item 1: the resting island asks to sleep; Rust wakes it. */
   // Round 4F item 9: the wardrobe's cached pictures (up to 64 canvases) go
   // before he sleeps; they are drawn again when the wardrobe next opens.
@@ -1418,6 +1426,13 @@ export class Island {
 
   // ── Frame loop ──────────────────────────────────────────────────────────────
 
+  /** A call started or ended (Rust's "call-light"). */
+  setCallLight(on: boolean) {
+    if (this.callLight === on) return;
+    this.callLight = on;
+    if (on) dropSprites();
+  }
+
   ensureRunning() {
     if (this.running) return;
     this.sleep.stir();
@@ -1491,7 +1506,9 @@ export class Island {
       : State.effectiveState !== "idle" ? "slow" : "stop";
 
     if (!settling) this.fitWindow(this.width.value, this.height.value);
-    if (pace === "full") {
+    if (pace === "full" && this.callLight && !settling) {
+      window.setTimeout(() => requestAnimationFrame(this.frame), CALL_FRAME_MS);
+    } else if (pace === "full") {
       requestAnimationFrame(this.frame);
     } else if (pace === "slow") {
       window.setTimeout(() => requestAnimationFrame(this.frame), SLOW_FRAME_MS);

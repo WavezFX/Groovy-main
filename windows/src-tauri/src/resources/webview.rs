@@ -51,6 +51,8 @@ pub fn in_call() -> bool {
 pub fn call_changed(app: &AppHandle, on: bool) {
     if IN_CALL.swap(on, Ordering::Relaxed) != on {
         island_refresh(app);
+        // The page draws less while the call is on (island.ts setCallLight).
+        let _ = tauri::Emitter::emit_to(app, crate::island::WINDOW_LABEL, "call-light", on);
         if let Some(win) = crate::desktop::window(app) {
             set_low(&win, on || !crate::desktop::shown(app));
         }

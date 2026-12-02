@@ -23,7 +23,7 @@
 
 param(
   [Parameter(Mandatory = $true)][string]$Exe,
-  [int]$Runs = 1
+  [int]$Runs = 2
 )
 
 $ErrorActionPreference = "Stop"
@@ -48,23 +48,11 @@ function With([string]$flag) {
 
 $candidates = [ordered]@{
   "baseline"                      = ""
-  "renderer-process-limit=1"      = "--renderer-process-limit=1"
-  "in-process-gpu"                = "--in-process-gpu"
-  "enable-low-end-device-mode"    = "--enable-low-end-device-mode"
-  "no background networking etc." = "--disable-background-networking --disable-component-update --disable-sync --no-pings"
-  "AudioServiceOutOfProcess off"  = "--disable-features=AudioServiceOutOfProcess"
-  "V8 heap cap 96 MB"             = "--js-flags=--max-old-space-size=96"
   "V8 lite mode"                  = "--js-flags=--lite-mode"
   "process-per-site"              = "--process-per-site"
   "GPU memory caps"               = "--force-gpu-mem-available-mb=64 --force-gpu-mem-discardable-limit-mb=16"
-  "no GPU disk caches"            = "--disable-gpu-shader-disk-cache --disable-gpu-program-cache"
-  "BackForwardCache off"          = "--disable-features=BackForwardCache"
+  "enable-low-end-device-mode"    = "--enable-low-end-device-mode"
   "renderer code cache off"       = "--disable-features=V8CodeCache,ServiceWorker"
-  "Edge extras off"               = "--disable-features=msEdgeCollections,msEdgeShopping,msEdgeTranslate,msImplicitSignin,msWebView2TextureStream,msEdgeSidebarV2,msEdgeAIFeatures,msAIComposeMode"
-  "site isolation off"            = "--disable-site-isolation-trials --disable-features=IsolateOrigins,site-per-process"
-  "partition alloc reclaim"       = "--enable-features=PartitionAllocMemoryReclaimer,PartitionAllocLargeEmptySlotSpanRing"
-  "GPU rasterization off"         = "--disable-gpu-rasterization"
-  "software compositing"          = "--disable-gpu"
   "lite + per-site + GPU caps"    = "--js-flags=--lite-mode --process-per-site --force-gpu-mem-available-mb=64 --force-gpu-mem-discardable-limit-mb=16"
 }
 
@@ -111,7 +99,13 @@ foreach ($name in $candidates.Keys) {
     $proc = Start-Process -FilePath $Exe -PassThru
     Remove-Item Env:GROOVY_SMOKE_VIEW, Env:GROOVY_BROWSER_ARGS
     $deadline = (Get-Date).AddSeconds(60)
-    while (-not (Test-Path $report) -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 500 }
+    # The island while it moves (the frame tour), the nearest to a call's island.
+    $tourPeak = 0.0
+    while (-not (Test-Path $report) -and (Get-Date) -lt $deadline) {
+      $t = Measure-Tree $proc.Id
+      if ($t.Total -gt $tourPeak) { $tourPeak = $t.Total }
+      Start-Sleep -Milliseconds 500
+    }
     $p95 = "-"; $max = "-"
     if (Test-Path $report) {
       $s = (Get-Content $report -Raw | ConvertFrom-Json).stats
@@ -125,19 +119,28 @@ foreach ($name in $candidates.Keys) {
     Start-Sleep -Seconds 15
     $hub = Measure-Tree $proc.Id
     $applied = if (-not $flag) { "-" } else { (($flag -split ' ') | ForEach-Object { ($_ -replace '^--disable-features=', '') -replace '^--', '' } | Where-Object { $m.Browser -notlike "*$_*" }).Count -eq 0 }
-    $rows += [pscustomobject]@{ Flag = $name; Run = $run; TotalMB = $m.Total; Renderers = $m.Renderers; P95 = $p95; Longest = $max; Applied = $applied; Split = $m.Parts; HubMB = $hub.Total; HubRenderers = $hub.Renderers; HubSplit = $hub.Parts }
+    $rows += [pscustomobject]@{ Flag = $name; Run = $run; TotalMB = $m.Total; Renderers = $m.Renderers; P95 = $p95; Longest = $max; Applied = $applied; Split = $m.Parts; HubMB = $hub.Total; TourMB = [math]::Round($tourPeak, 1); HubRenderers = $hub.Renderers; HubSplit = $hub.Parts }
     Get-Process -Name groovy -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
   }
 }
 
 $baseline = ($rows | Where-Object Flag -eq "baseline" | Measure-Object TotalMB -Average).Average
 $hubBase = ($rows | Where-Object Flag -eq "baseline" | Measure-Object HubMB -Average).Average
+$tourBase = ($rows | Where-Object Flag -eq "baseline" | Measure-Object TourMB -Average).Average
 Write-Host "`nWebView2 runtime: installed $installed, Groovy ran $running"
 Write-Host "WebView2 flag matrix (idle 10 s after the frame tour; base: $base)"
 foreach ($r in $rows) {
   $saved = [math]::Round($baseline - $r.TotalMB, 1)
   Write-Host ("  {0,-30} run {1}: {2} MB (saves {3}), {4} renderers, p95 {5} ms, longest {6} ms, flag applied {7}; {8}" -f $r.Flag, $r.Run, $r.TotalMB, $saved, $r.Renderers, $r.P95, $r.Longest, $r.Applied, $r.Split)
+  Write-Host ("  {0,-30}   during the tour, at most: {1} MB (saves {2})" -f "", $r.TourMB, [math]::Round($tourBase - $r.TourMB, 1))
   Write-Host ("  {0,-30}   + Settings on Brains: {1} MB (saves {2}), {3} renderers; {4}" -f "", $r.HubMB, [math]::Round($hubBase - $r.HubMB, 1), $r.HubRenderers, $r.HubSplit)
+}
+Write-Host "Averages over $Runs runs (saves vs baseline: at rest / during the tour / with Settings; worst p95):"
+foreach ($name in $candidates.Keys) {
+  $rs = @($rows | Where-Object Flag -eq $name)
+  $a = { param($k) [math]::Round(($rs | Measure-Object $k -Average).Average, 1) }
+  $p95 = ($rs | ForEach-Object { [double]($_.P95 -replace '-', '0') } | Measure-Object -Maximum).Maximum
+  Write-Host ("  {0,-30} {1} / {2} / {3}; p95 {4} ms; saves per run (tour): {5}" -f $name, [math]::Round($baseline - (& $a TotalMB), 1), [math]::Round($tourBase - (& $a TourMB), 1), [math]::Round($hubBase - (& $a HubMB), 1), $p95, (($rs | ForEach-Object { [math]::Round($tourBase - $_.TourMB, 1) }) -join ", "))
 }
 if ($env:GITHUB_STEP_SUMMARY) {
   "### WebView2 flags (round 4F item 6), idle after the frame tour" | Out-File -Append $env:GITHUB_STEP_SUMMARY

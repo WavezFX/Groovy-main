@@ -260,6 +260,8 @@ async function main() {
 
   // Near Groovy's 400 MB ceiling (resources/ceiling.rs): the cached pictures go.
   void onEvent<number>("memory-pressure", () => dropSprites());
+  // In a call (resources/webview.rs call_changed): the call runs in Rust, the island draws less.
+  void onEvent<boolean>("call-light", (on) => island.setCallLight(on === true));
   island.launch();
   if (boot?.smokeView === "frames") void frameTest(island);
   else if (boot?.smokeView === "quiet") void quietTest(island);
