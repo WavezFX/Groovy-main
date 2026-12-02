@@ -316,6 +316,10 @@ export interface Settings {
   wakeToName: boolean;
   /** What grows his looks (round 3H item 3): "running" (the default) or "days". */
   growthRule: string;
+  /** How far down the open island may reach: "compact", "normal" or "tall" (core/islandprefs.ts). */
+  islandDepth?: string;
+  /** Which little Groovys sit in the closed island's corner (core/islandprefs.ts). */
+  islandMinis?: { tasks: boolean; looks: boolean };
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -388,6 +392,8 @@ export const DEFAULT_SETTINGS: Settings = {
   hatchDone: false,
   wakeToName: false,
   growthRule: "days",
+  islandDepth: "normal",
+  islandMinis: { tasks: true, looks: false },
 };
 
 type Listener = () => void;

@@ -25,7 +25,7 @@ import { BotEngine } from "../mochi/engine";
 import { SEED_ISLAND, SeedIntro, seedKind } from "../mochi/seed";
 import { MOTION, duration, easeOut } from "../core/motion";
 import { DebouncedSave, chooseLook, shownLook } from "../core/lookchoice";
-import { createMiniBot, pruneMiniBots, syncMiniBotStates, tickMiniBots } from "../mochi/minibots";
+import { createMiniBot, miniBotsMoving, pruneMiniBots, syncMiniBotStates, tickMiniBots } from "../mochi/minibots";
 import { parseSkin } from "../mochi/skins";
 import { clearSlot, currentWardrobe, tryOn, wear } from "../mochi/appearance";
 import { VoiceHost } from "./voice";
@@ -46,6 +46,7 @@ import { refreshHookPills } from "./integrations";
 import { DesktopLink } from "./desktop";
 import type { ViewCommand } from "./shortcuts";
 import { DRAG_THRESHOLD } from "../mochi/desktop-logic";
+import { capMinis, maxIslandHeight, miniItems, parseDepth, parseMiniPrefs, viewHeight, type LiveActivity, type MiniItem } from "../core/islandprefs";
 
 const BOT_OVERHANG = 40;
 const CLAUDE_DESKTOP_ID = "agent_claude-desktop";
@@ -82,6 +83,13 @@ export class Island {
   private botGlow!: HTMLElement;
   private greetingCanvas!: HTMLCanvasElement;
   private miniGrid!: HTMLElement;
+  /** The name of the little Groovy under the pointer (or focused), beside the corner. */
+  private miniLabel!: HTMLElement;
+  /** The corner's minis as last drawn, by key. */
+  private miniShown: MiniItem[] = [];
+  /** Where the corner sits, in island coordinates, for the hover check. */
+  private miniBox = { x: 0, y: 0, w: 0, h: 0 };
+  private overMinis = false;
   private countdown!: HTMLElement;
   private wakeStrip!: HTMLElement;
 
@@ -526,7 +534,8 @@ export class Island {
     this.botGlow = h("div", { id: "bot-glow" });
     this.botCanvas = h("canvas", { id: "bot-canvas" });
     this.greetingCanvas = h("canvas", { id: "greeting-canvas" });
-    this.miniGrid = h("div", { id: "mini-grid" });
+    this.miniGrid = h("div", { id: "mini-grid", role: "toolbar", "aria-label": t("Little Groovys") });
+    this.miniLabel = h("div", { id: "mini-label", "aria-hidden": "true" });
     this.countdown = h("div", { id: "countdown" });
 
     this.header = buildHeader(actions);
@@ -561,6 +570,7 @@ export class Island {
       this.botGlow,
       this.botCanvas,
       this.miniGrid,
+      this.miniLabel,
       this.countdown,
       this.liveBar.el,
     );
@@ -588,7 +598,7 @@ export class Island {
     // While Groovy listens, the compact island (with its badge or strip) stays.
     this.fsm.stayVisible = () => liveBusy() || State.voiceCall;
     this.fsm.openOnHover = State.settings.openOnHover;
-    this.fsm.hoverAllowed = () => !this.fullScreenBusy;
+    this.fsm.hoverAllowed = () => !this.fullScreenBusy && !this.overMinis;
     this.fsm.keepVisible = State.settings.keepVisible !== false;
     if (this.fsm.keepVisible && this.fsm.state === "hidden" && this.greetingShown) this.fsm.reveal();
     this.fsm.onTransition = (from, to) => {
@@ -1010,9 +1020,17 @@ export class Island {
       h = QUESTION_PICKER_H;
     }
     // A grown tile (round 3D item 8): the island makes room for it.
-    if (State.mode === "expanded" && State.view === "home" && State.homeExpanded) {
+    const grownTile = State.mode === "expanded" && State.view === "home" && !!State.homeExpanded;
+    if (grownTile) {
       w = HOME_GROWN.w;
       h = HOME_GROWN.h;
+    }
+    // Island depth (Settings → Island): how far down the open island reaches
+    // on the screen it is on (its CSS pixels: DPI and the monitor applied).
+    if (State.mode === "expanded") {
+      const depth = parseDepth(State.settings.islandDepth);
+      const cap = maxIslandHeight(depth, screenHeight());
+      h = viewHeight(h, cap, depth, { chat: State.view === "prompt" ? State.chatHistory.length : undefined, grownTile });
     }
     // A recorded call's strip holds "Stop & write notes": a little wider.
     if (this.stripActive()) return { w: this.liveShown === "recording" ? LIVE_STRIP_W + 64 : LIVE_STRIP_W, h: LIVE_STRIP_H, r: LIVE_STRIP_H / 2 };
@@ -1061,8 +1079,11 @@ export class Island {
     this.islandEl.style.transform = `translateX(-50%)`;
     // These follow the island as it resizes, so they belong here rather than in
     // the state-driven DOM sync.
-    this.miniGrid.style.left = `${w - 40 - 14.5}px`;
-    this.miniGrid.style.top = `${hh / 2 - 14.5}px`;
+    // Its right edge where the old 2 × 2 grid's was; three columns wide.
+    this.miniBox = { x: w - 25.5 - MINI_GRID_W, y: hh / 2 - 14.5, w: MINI_GRID_W, h: 29 };
+    this.miniGrid.style.left = `${this.miniBox.x}px`;
+    this.miniGrid.style.top = `${this.miniBox.y}px`;
+    this.miniLabel.style.right = `${w - this.miniBox.x + 6}px`;
     this.greetingCanvas.style.left = `${(w - EXPANDED_W) / 2}px`;
     this.uploadCanvas.el.style.left = `${(w - EXPANDED_W) / 2}px`;
 
@@ -1198,6 +1219,8 @@ export class Island {
       }
       // Right-click: the menu (contextmenu below), not a press.
       if (e.button === 2) return;
+      // A little Groovy in the corner opens its own task (its click handler).
+      if (e.target instanceof Element && e.target.closest("#mini-grid")) return;
       // A click skips the intro.
       if (State.mode === "expanded" && State.view === "greeting") {
         this.intro?.skip();
@@ -1273,6 +1296,8 @@ export class Island {
         // A grown tile or quick settings folds back to the tiles first.
         else if (State.view === "home" && State.homeExpanded) this.foldTile();
         else if (State.view === "settings") this.setView("home");
+        // A card opened from a tile goes back to the tiles first, as its Back button does.
+        else if (BACK_TO_HOME.has(State.view) && State.view !== State.defaultView()) this.setView("home");
         else if (!State.isPinned) this.collapse();
       }
       State.lastActivity = performance.now();
@@ -1335,6 +1360,15 @@ export class Island {
     // the pointer as still outside.
     const wasIn = this.wasInIsland;
     this.wasInIsland = inIsland;
+    // Over the little Groovys the closed island doesn't open on hover, so they
+    // can be read and clicked; moving off them onto the island opens it as usual.
+    const b = this.miniBox;
+    const mi = State.mouseInIsland;
+    const overMinis = inIsland && State.mode === "compact" && this.miniShown.length > 0 && this.miniGrid.style.opacity === "1" &&
+      mi.x >= b.x - 2 && mi.x <= b.x + b.w + 2 && mi.y >= b.y - 2 && mi.y <= b.y + b.h + 2;
+    const leftMinis = this.overMinis && !overMinis;
+    this.overMinis = overMinis;
+    if (inIsland && wasIn && leftMinis) this.fsm.mouseEntered();
     if (inIsland && !wasIn) {
       if (this.fsm.state === "groovy") this.intro?.hover();
       // Asked now, answered within the hover intent's 150 ms.
@@ -1495,7 +1529,7 @@ export class Island {
       this.width.animating || this.height.animating || this.radius.animating;
     const moving = settling ||
       !this.botCx.settled || !this.botCy.settled || !this.botSize.settled ||
-      greetingActive || this.engine.moving || UploadSeq.isActive || viewAnimating;
+      greetingActive || this.engine.moving || UploadSeq.isActive || viewAnimating || miniBotsMoving();
     // Folded into the small island (round 3 §9: idle CPU ~0): his looping
     // animation runs at a tenth of the frames while he works, and not at all
     // while he just rests; open, it runs at full rate.
@@ -1724,24 +1758,16 @@ export class Island {
       if (toChat) window.setTimeout(() => this.views.get("prompt")?.focus?.(), 120);
     }
 
-    // Compact mini grid
-    // The badge takes the grid's place on the compact island.
+    // The little Groovys in the closed island's corner: one per running task
+    // and, if chosen, one per look (Settings → Island). The badge takes their place.
     const showGrid = State.mode === "compact" && this.liveShown === null;
     this.miniGrid.style.opacity = showGrid ? "1" : "0";
-    if (showGrid) {
-      const others = State.otherTasks.slice(0, 4);
-      const key = others.map((t) => t.id).join("|");
-      if (this.miniGrid.dataset.key !== key) {
-        this.miniGrid.dataset.key = key;
-        this.miniGrid.replaceChildren();
-        for (const t of others) {
-          this.miniGrid.append(createMiniBot(t, 13));
-        }
-        pruneMiniBots();
-      }
-    }
+    this.miniGrid.classList.toggle("on", showGrid);
+    if (showGrid) this.syncMinis();
+    else this.showMiniLabel(null);
 
     syncMiniBotStates(State.tasks);
+    syncMiniBotStates(this.miniShown.map((m) => ({ id: m.key, state: m.state, color: m.color })));
     this.engine.setState(State.effectiveState);
   }
 
@@ -1755,7 +1781,101 @@ export class Island {
     this.fsm.openOnHover = State.settings.openOnHover;
     this.fsm.keepVisible = State.settings.keepVisible !== false;
     if (this.fsm.keepVisible && this.fsm.state === "hidden" && this.greetingShown) this.fsm.reveal();
+    // Island depth and the minis' choice apply at once.
+    this.miniGrid.dataset.key = "";
+    if (State.mode === "expanded") this.animateGeometry();
     State.notify();
+  }
+
+  /** What the island is busy with besides agents, each a mini of its own. */
+  private liveActivity(): LiveActivity {
+    const live = State.live;
+    return {
+      call: State.voiceCall || State.callState !== "idle",
+      recording: live.noteStartedAt !== null,
+      dictating: State.dictating || live.phase === "listening" || live.phase === "locked" || live.phase === "thinking",
+      uploading: UploadSeq.isActive,
+      downloading: State.brainSetup === "working",
+      reminder: State.reminderDue !== null,
+      breakDue: State.breakDue !== null,
+    };
+  }
+
+  /** Rebuilds the corner only when what it shows changes; the names follow on every sync. */
+  private syncMinis() {
+    const items = miniItems(State.tasks, this.liveActivity(), parseMiniPrefs(State.settings.islandMinis), parseSkin(State.settings.groovyLook));
+    const { shown, more } = capMinis(items);
+    this.miniShown = shown;
+    const key = `${shown.map((m) => m.key).join("|")}|+${more}`;
+    if (this.miniGrid.dataset.key !== key) {
+      this.miniGrid.dataset.key = key;
+      this.miniGrid.replaceChildren();
+      for (const m of shown) {
+        const b = h("button", { class: `mini-btn mini-${m.kind}`, type: "button", "data-key": m.key },
+          createMiniBot({ id: m.key, color: m.color, state: m.state, emote: m.emote ?? null, miniEye: m.miniEye ?? null }, 13, undefined, true));
+        b.addEventListener("click", (e) => {
+          e.stopPropagation();
+          this.openMini(m);
+        });
+        this.wireMiniLabel(b, () => this.miniShown.find((x) => x.key === m.key) ?? m);
+        this.miniGrid.append(b);
+      }
+      if (more > 0) {
+        const b = h("button", { class: "mini-btn mini-more", type: "button", text: `+${more}` });
+        b.addEventListener("click", (e) => {
+          e.stopPropagation();
+          this.setView("overview");
+        });
+        this.wireMiniLabel(b, () => t("{n} more", { n: more }));
+        this.miniGrid.append(b);
+      }
+      this.miniGrid.classList.toggle("one-row", shown.length + (more > 0 ? 1 : 0) <= 3);
+      pruneMiniBots();
+    }
+    // Names and states change without a rebuild: the labels read them fresh.
+    for (const b of Array.from(this.miniGrid.children) as HTMLElement[]) {
+      const m = this.miniShown.find((x) => x.key === b.dataset.key);
+      if (!m) continue;
+      const text = miniText(m);
+      if (b.getAttribute("aria-label") !== text) b.setAttribute("aria-label", text);
+    }
+  }
+
+  private wireMiniLabel(b: HTMLElement, what: () => MiniItem | string) {
+    const show = () => {
+      const m = what();
+      this.showMiniLabel(typeof m === "string" ? m : miniText(m));
+    };
+    const hide = () => this.showMiniLabel(null);
+    b.addEventListener("mouseenter", show);
+    b.addEventListener("focus", show);
+    b.addEventListener("mouseleave", hide);
+    b.addEventListener("blur", hide);
+    if (typeof what() === "string") b.setAttribute("aria-label", what() as string);
+  }
+
+  private showMiniLabel(text: string | null) {
+    if (text === null) {
+      if (this.miniLabel.classList.contains("on")) this.miniLabel.classList.remove("on");
+      return;
+    }
+    this.miniLabel.textContent = text;
+    this.miniLabel.classList.add("on");
+  }
+
+  /** A click on a little Groovy: its task (on its card if it waits for you), the wardrobe for a look. */
+  private openMini(m: MiniItem) {
+    Sound.play("blip");
+    this.showMiniLabel(null);
+    if (m.kind === "task" && m.taskId) {
+      State.setFocus(m.taskId);
+      const req = State.pendingApproval;
+      this.setView(req?.pillId === m.taskId ? (req.questions ? "question" : "approval") : "overview");
+    } else if (m.kind === "look") {
+      this.setView("wardrobe");
+    } else {
+      this.setView(State.defaultView());
+    }
   }
 
   get panelSize() {
@@ -1765,6 +1885,24 @@ export class Island {
   get chatHeight() {
     return chatPromptHeight(State.chatHistory.length);
   }
+}
+
+/** Views opened from a tile: Escape goes back to the tiles, not shut. */
+const BACK_TO_HOME = new Set<string>(["overview", "mail", "wardrobe", "recap"]);
+
+/** The corner's width: three 13 px minis and two 3 px gaps. */
+const MINI_GRID_W = 45;
+
+/** "Claude Code · Working…": a mini's name and what it is doing, translated. */
+function miniText(m: MiniItem): string {
+  const name = m.nameKey ? t(m.name) : m.name;
+  return m.detail ? `${name} · ${t(m.detail)}` : name;
+}
+
+/** The height of the screen the island is on, in CSS pixels (DPI applied). */
+function screenHeight(): number {
+  const s = typeof window !== "undefined" ? window.screen : undefined;
+  return s && s.height > 0 ? s.height : 1080;
 }
 
 /** Something in the island that takes its own clicks: never the start of a slide. */

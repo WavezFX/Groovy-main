@@ -58,6 +58,8 @@ const REACH = {
   islandTiles: ["island", "src/settings/tilesgrid.ts", "tilesCard"],
   islandStyle: ["island", "src/settings/islandpage.ts", "islandPage"],
   glassStrength: ["island", "src/settings/islandpage.ts", "islandPage"],
+  islandDepth: ["island", "src/settings/islandpage.ts", "islandPage"],
+  islandMinis: ["island", "src/settings/islandpage.ts", "islandPage"],
   voiceEnabled: ["speaking", "src/settings/voice.ts", "voiceSection"],
   voiceEngine: ["speaking", "src/settings/voice.ts", "voiceSection"],
   voiceModel: ["speaking", "src/settings/voice.ts", "voiceSection"],

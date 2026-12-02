@@ -1764,6 +1764,8 @@ button.hub-i-tile:not(.on) { background: transparent; border-style: dashed; colo
 .hub-i-name { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hub-i-gap { margin-top: 12px; }
 .hub-i-account { display: flex; align-items: center; gap: 14px; min-height: 56px; padding: 0 16px; }
+.hub-i-minis { display: flex; flex-direction: column; gap: 6px; align-items: flex-end; }
+.hub-i-minis label { display: flex; align-items: center; gap: 10px; font-size: 12px; }
 .hub-i-account + .hub-i-account, .hub-i-account + .hub-i-connect { border-top: 1px solid var(--v2-hair); }
 .hub-i-acc-swatch { width: 30px; height: 30px; flex: none; border-radius: 8px; }
 .hub-i-account .hub-b-text { flex: 1; min-width: 0; }

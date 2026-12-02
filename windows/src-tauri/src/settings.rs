@@ -217,6 +217,27 @@ pub struct Settings {
     /// (the time Groovy runs, the default) or "days" (calendar days the look
     /// was worn for at least 30 minutes). The page's GROWTH_RULE is the default.
     pub growth_rule: String,
+    /// How far down the open island may reach (the owner, Dec 2026):
+    /// "compact", "normal" (the default) or "tall". Kept as it comes, like
+    /// `mochi_outfit`: src/core/islandprefs.ts reads anything else as "normal".
+    pub island_depth: String,
+    /// Which little Groovys sit in the closed island's corner.
+    pub island_minis: IslandMinis,
+}
+
+/// The little Groovys in the closed island's corner: one per running task
+/// (on by default) and one per look (off by default).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct IslandMinis {
+    pub tasks: bool,
+    pub looks: bool,
+}
+
+impl Default for IslandMinis {
+    fn default() -> Self {
+        Self { tasks: true, looks: false }
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -330,6 +351,8 @@ impl Default for Settings {
             hatch_done: false,
             wake_to_name: false,
             growth_rule: "days".into(),
+            island_depth: "normal".into(),
+            island_minis: IslandMinis::default(),
         }
     }
 }
@@ -833,7 +856,9 @@ mod tests {
   "seasonalEarned": ["pumpkinCap", "batWingBand"],
   "hatchDone": true,
   "wakeToName": true,
-  "growthRule": "days"
+  "growthRule": "days",
+  "islandDepth": "tall",
+  "islandMinis": { "tasks": false, "looks": true }
 }"##;
 
     fn custom() -> Value {
@@ -1573,6 +1598,8 @@ mod tests {
                 "hatchDone",
                 "wakeToName",
                 "growthRule",
+                "islandDepth",
+                "islandMinis",
             ]
         );
         let _ = std::fs::remove_dir_all(&dir);

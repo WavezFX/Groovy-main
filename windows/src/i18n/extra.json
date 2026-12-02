@@ -21708,6 +21708,116 @@
    "pt-BR": "Mudo, ensurdecer, a chamada e quem está falando vêm do app do Discord neste PC, só enquanto o bloco do Discord aparece ou quando você pede. As mensagens vêm das notificações do Windows do Discord e ficam na memória. O Groovy abre a conversa e escreve um rascunho da resposta; você pressiona Enter. Ele nunca usa o token da sua conta do Discord.",
    "ru": "Выключение микрофона и звука, звонок и кто говорит берутся из приложения Discord на этом ПК, только пока видна плитка Discord или вы просите. Сообщения берутся из уведомлений Windows от Discord и хранятся только в памяти. Groovy открывает беседу и пишет черновик ответа; Enter нажимаете вы. Токен вашей учётной записи Discord никогда не используется.",
    "id": "Bisu, tuli, panggilan, dan siapa yang berbicara diambil dari aplikasi Discord di PC ini, hanya saat ubin Discord tampil atau saat Anda meminta. Pesan berasal dari notifikasi Windows Discord dan hanya disimpan di memori. Groovy membuka percakapan dan menyusun draf balasan; Anda yang menekan Enter. Groovy tidak pernah memakai token akun Discord Anda."
+  },
+  "Island depth": {
+   "zh-Hans": "岛的深度",
+   "hi": "आइलैंड की गहराई",
+   "es": "Profundidad de la isla",
+   "ar": "عمق الجزيرة",
+   "fr": "Profondeur de l’île",
+   "bn": "আইল্যান্ডের গভীরতা",
+   "pt-BR": "Profundidade da ilha",
+   "ru": "Глубина острова",
+   "id": "Kedalaman pulau"
+  },
+  "How far down the screen the open island can reach.": {
+   "zh-Hans": "打开的岛最多能向下延伸到屏幕的哪里。",
+   "hi": "खुला आइलैंड स्क्रीन पर कितना नीचे तक जा सकता है।",
+   "es": "Hasta dónde puede bajar la isla abierta en la pantalla.",
+   "ar": "إلى أي مدى يمكن أن تمتد الجزيرة المفتوحة نحو أسفل الشاشة.",
+   "fr": "Jusqu’où l’île ouverte peut descendre sur l’écran.",
+   "bn": "খোলা আইল্যান্ড স্ক্রিনের কতটা নিচে যেতে পারে।",
+   "pt-BR": "Até onde a ilha aberta pode descer na tela.",
+   "ru": "Насколько низко может опускаться открытый остров.",
+   "id": "Seberapa jauh pulau yang terbuka bisa turun di layar."
+  },
+  "Normal": {
+   "zh-Hans": "正常",
+   "hi": "सामान्य",
+   "es": "Normal",
+   "ar": "عادي",
+   "fr": "Normale",
+   "bn": "স্বাভাবিক",
+   "pt-BR": "Normal",
+   "ru": "Обычный",
+   "id": "Normal"
+  },
+  "Tall": {
+   "zh-Hans": "高",
+   "hi": "लंबा",
+   "es": "Alta",
+   "ar": "طويل",
+   "fr": "Haute",
+   "bn": "লম্বা",
+   "pt-BR": "Alta",
+   "ru": "Высокий",
+   "id": "Tinggi"
+  },
+  "Little Groovys": {
+   "zh-Hans": "小 Groovy",
+   "hi": "छोटे Groovy",
+   "es": "Groovys pequeños",
+   "ar": "Groovy الصغار",
+   "fr": "Petits Groovy",
+   "bn": "ছোট Groovy",
+   "pt-BR": "Groovys pequenos",
+   "ru": "Маленькие Groovy",
+   "id": "Groovy kecil"
+  },
+  "Small Groovys in the closed island's corner: one for each running task, and one for each look.": {
+   "zh-Hans": "关闭的岛角落里的小 Groovy：每个运行中的任务一个，每个造型一个。",
+   "hi": "बंद आइलैंड के कोने में छोटे Groovy: हर चल रहे काम के लिए एक, और हर लुक के लिए एक।",
+   "es": "Groovys pequeños en la esquina de la isla cerrada: uno por cada tarea en curso y uno por cada estilo.",
+   "ar": "Groovy صغار في زاوية الجزيرة المغلقة: واحد لكل مهمة قيد التشغيل، وواحد لكل مظهر.",
+   "fr": "De petits Groovy dans le coin de l’île fermée : un par tâche en cours, et un par look.",
+   "bn": "বন্ধ আইল্যান্ডের কোণে ছোট Groovy: প্রতিটি চলমান কাজের জন্য একটি, আর প্রতিটি লুকের জন্য একটি।",
+   "pt-BR": "Groovys pequenos no canto da ilha fechada: um para cada tarefa em andamento e um para cada visual.",
+   "ru": "Маленькие Groovy в углу закрытого острова: по одному на каждую текущую задачу и на каждый образ.",
+   "id": "Groovy kecil di sudut pulau yang tertutup: satu untuk setiap tugas yang berjalan, dan satu untuk setiap tampilan."
+  },
+  "Looks": {
+   "zh-Hans": "造型",
+   "hi": "लुक",
+   "es": "Estilos",
+   "ar": "المظاهر",
+   "fr": "Looks",
+   "bn": "লুক",
+   "pt-BR": "Visuais",
+   "ru": "Образы",
+   "id": "Tampilan"
+  },
+  "Recording": {
+   "zh-Hans": "录制中",
+   "hi": "रिकॉर्डिंग",
+   "es": "Grabando",
+   "ar": "جارٍ التسجيل",
+   "fr": "Enregistrement",
+   "bn": "রেকর্ডিং",
+   "pt-BR": "Gravando",
+   "ru": "Запись",
+   "id": "Merekam"
+  },
+  "Uploading": {
+   "zh-Hans": "上传中",
+   "hi": "अपलोड हो रहा है",
+   "es": "Subiendo",
+   "ar": "جارٍ الرفع",
+   "fr": "Envoi",
+   "bn": "আপলোড হচ্ছে",
+   "pt-BR": "Enviando",
+   "ru": "Загрузка",
+   "id": "Mengunggah"
+  },
+  "{n} more": {
+   "zh-Hans": "还有 {n} 个",
+   "hi": "{n} और",
+   "es": "{n} más",
+   "ar": "{n} أخرى",
+   "fr": "{n} de plus",
+   "bn": "আরও {n}টি",
+   "pt-BR": "Mais {n}",
+   "ru": "Ещё {n}",
+   "id": "{n} lagi"
   }
  }
 }

@@ -17,6 +17,8 @@ use crate::platform::{self, cursor_physical, left_button_down};
 /// Logical size of the full window — the largest island view, like the macOS panel.
 pub const PANEL_W: f64 = 720.0;
 pub const PANEL_H: f64 = 320.0;
+/// The open island's ceiling with the "Tall" depth (on the largest screens).
+pub const PANEL_MAX_H: f64 = 720.0;
 /// Logical size of the invisible strip that wakes the island when it is hidden.
 pub const STRIP_W: f64 = 240.0;
 pub const STRIP_H: f64 = 6.0;
@@ -303,7 +305,14 @@ mod display_tests {
     fn the_window_is_the_size_the_island_asked_for_within_the_panel() {
         assert_eq!(fitted_size(None), (PANEL_W, PANEL_H));
         assert_eq!(fitted_size(Some((184.4, 32.0))), (185.0, 32.0));
-        assert_eq!(fitted_size(Some((900.0, 500.0))), (PANEL_W, PANEL_H));
+        // Taller than the usual panel is allowed (Island depth), up to its ceiling.
+        assert_eq!(fitted_size(Some((900.0, 500.0))), (PANEL_W, 500.0));
+        assert_eq!(fitted_size(Some((900.0, 5000.0))), (PANEL_W, PANEL_MAX_H));
+        // Never past 60 % of the screen it is on, nor under the usual panel.
+        assert_eq!(island_max_h(1080.0), 648.0);
+        assert_eq!(island_max_h(400.0), PANEL_H);
+        assert_eq!(island_max_h(2160.0), PANEL_MAX_H);
+        assert_eq!(island_max_h(f64::NAN), PANEL_H);
         assert_eq!(fitted_size(Some((0.0, -3.0))), (1.0, 1.0));
         assert_eq!(fitted_size(Some((f64::NAN, 30.0))), (PANEL_W, PANEL_H));
         // A smaller window stays under the middle of where the panel would be.
@@ -406,9 +415,18 @@ static FIT: Mutex<Option<(f64, f64)>> = Mutex::new(None);
 
 /// The window's logical size when it is not the wake strip: what the page
 /// asked for, within the panel.
+/// The tallest the island's window may be on a screen `screen_h` logical
+/// pixels high: 60 % of it, never less than the panel's usual height.
+pub fn island_max_h(screen_h: f64) -> f64 {
+    if !screen_h.is_finite() || screen_h <= 0.0 {
+        return PANEL_H;
+    }
+    (screen_h * 0.6).floor().clamp(PANEL_H, PANEL_MAX_H)
+}
+
 pub fn fitted_size(fit: Option<(f64, f64)>) -> (f64, f64) {
     match fit {
-        Some((w, h)) if w.is_finite() && h.is_finite() => (w.ceil().clamp(1.0, PANEL_W), h.ceil().clamp(1.0, PANEL_H)),
+        Some((w, h)) if w.is_finite() && h.is_finite() => (w.ceil().clamp(1.0, PANEL_W), h.ceil().clamp(1.0, PANEL_MAX_H)),
         _ => (PANEL_W, PANEL_H),
     }
 }
@@ -419,6 +437,8 @@ fn bounds(app: &AppHandle, m: &Monitor, collapsed: bool) -> (i32, i32, u32, u32)
     let mp = *m.position();
     let ms = *m.size();
     let (lw, lh) = if collapsed { (STRIP_W, STRIP_H) } else { fitted_size(*FIT.lock().unwrap()) };
+    // A taller island (Settings → Island depth) never reaches past 60 % of this screen.
+    let lh = lh.min(island_max_h(ms.height as f64 / scale));
     let pw = (lw * scale).round().max(1.0) as u32;
     let ph = (lh * scale).round().max(1.0) as u32;
     // Along the top edge where the user dragged it (centre by default); a

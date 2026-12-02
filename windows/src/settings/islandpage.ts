@@ -14,7 +14,8 @@ import { parseSkin } from "../mochi/skins";
 import { lookSprite, spriteCanvas } from "../mochi/sprites";
 import { N_, t } from "../i18n/i18n";
 import { clear, h } from "../views/dom";
-import { btn, statusPill } from "../hub/ui";
+import { btn, statusPill, toggle } from "../hub/ui";
+import { DEPTHS, parseDepth, parseMiniPrefs, type IslandDepth } from "../core/islandprefs";
 import { tileMark, tileName, tilesCard } from "./tilesgrid";
 
 export const ISLAND_STRINGS = {
@@ -38,7 +39,18 @@ export const ISLAND_STRINGS = {
   connect: N_("+ Connect an account"),
   noAccounts: N_("No accounts yet"),
   signIn: N_("Sign in again"),
+  depth: N_("Island depth"),
+  depthLine: N_("How far down the screen the open island can reach."),
+  compact: N_("Compact"),
+  normal: N_("Normal"),
+  tall: N_("Tall"),
+  minis: N_("Little Groovys"),
+  minisLine: N_("Small Groovys in the closed island's corner: one for each running task, and one for each look."),
+  minisTasks: N_("Tasks"),
+  minisLooks: N_("Looks"),
 };
+
+const DEPTH_LABELS: Record<IslandDepth, string> = { compact: ISLAND_STRINGS.compact, normal: ISLAND_STRINGS.normal, tall: ISLAND_STRINGS.tall };
 
 export async function islandPage(settings: Settings, save: () => Promise<void> | void, redrawBelow: () => void, go: (page: string) => void, connected: Record<string, boolean> = {}): Promise<HTMLElement> {
   const root = h("div", { class: "hub-i", "data-own": "" });
@@ -105,8 +117,34 @@ export async function islandPage(settings: Settings, save: () => Promise<void> |
     });
     const feelRow = (name: string, line: string | null, control: HTMLElement) =>
       h("div", { class: "hub-home-row" }, h("div", { class: "hub-b-text" }, h("span", { class: "hub-b-name", text: name }), line ? h("span", { class: "hub-b-detail", text: line }) : null), control);
+    // Island depth (the owner, Dec 2026): applied live, on the screen the island is on.
+    const depth = parseDepth(settings.islandDepth);
+    const depthSeg = h("div", { class: "hub-segmented", role: "radiogroup", "aria-label": t(ISLAND_STRINGS.depth) });
+    for (const id of DEPTHS) {
+      const b = h("button", { class: id === depth ? "on" : "", type: "button", role: "radio", "aria-checked": String(id === depth), text: t(DEPTH_LABELS[id]) });
+      b.addEventListener("click", () => {
+        settings.islandDepth = id;
+        void save();
+        draw();
+      });
+      depthSeg.append(b);
+    }
+    // Which little Groovys show: tasks on, looks off unless chosen.
+    const minis = parseMiniPrefs(settings.islandMinis);
+    const minisCtl = h("div", { class: "hub-i-minis" },
+      h("label", {}, h("span", { text: t(ISLAND_STRINGS.minisTasks) }), toggle(minis.tasks, (v) => {
+        settings.islandMinis = { ...parseMiniPrefs(settings.islandMinis), tasks: v };
+        void save();
+      })),
+      h("label", {}, h("span", { text: t(ISLAND_STRINGS.minisLooks) }), toggle(minis.looks, (v) => {
+        settings.islandMinis = { ...parseMiniPrefs(settings.islandMinis), looks: v };
+        void save();
+      })),
+    );
     const feel = h("div", { class: "hub-card hub-b-list" },
       feelRow(t(ISLAND_STRINGS.glass), null, seg),
+      feelRow(t(ISLAND_STRINGS.depth), t(ISLAND_STRINGS.depthLine), depthSeg),
+      feelRow(t(ISLAND_STRINGS.minis), t(ISLAND_STRINGS.minisLine), minisCtl),
       feelRow(t(ISLAND_STRINGS.opens), settings.openOnHover === false ? t(ISLAND_STRINGS.clickLine) : t(ISLAND_STRINGS.hoverLine), opens),
       feelRow(t(ISLAND_STRINGS.closes), null, closes),
     );

@@ -2,7 +2,14 @@
 // Groovy). Each one is a canvas with its own BotEngine in the flat "mini" style;
 // the island's frame loop calls tickMiniBots() while any of them is shown.
 import { BotEngine, hexToRGB } from "./engine";
+import { duration } from "../core/motion";
 import type { AgentTask } from "../core/state";
+
+/** What a mini is drawn from: a task, or anything shaped like one (a look, a call). */
+export type MiniSource = Pick<AgentTask, "id" | "color" | "state"> & Partial<Pick<AgentTask, "emote" | "miniEye">>;
+
+/** How long a quiet mini moves after its state or colour changes, then it holds still. */
+export const QUIET_MOVE_MS = 900;
 
 interface Mini {
   engine: BotEngine;
@@ -11,6 +18,17 @@ interface Mini {
   taskId: string;
   /** Read each frame: whether this one sways to the music. */
   dancing?: () => boolean;
+  /**
+   * Quiet minis (the island's corner) are drawn once and move only for a
+   * moment after their state or colour changes: nothing to draw at rest.
+   */
+  quiet: boolean;
+  /** Quiet: performance.now() until which it moves; 0 once drawn at rest. */
+  moveUntil: number;
+  /** Quiet: it still needs its first (or a last, settled) frame. */
+  stale: boolean;
+  state: string;
+  color: string;
 }
 
 const minis = new Map<HTMLCanvasElement, Mini>();
@@ -23,7 +41,7 @@ const ratio = () => Math.min(2, window.devicePixelRatio || 1);
  * it. The engine draws the body at 60 % of its canvas, so the canvas is
  * `bodySize / 0.6` across, centred on the slot and overflowing it.
  */
-export function createMiniBot(task: AgentTask, bodySize: number, dancing?: () => boolean): HTMLElement {
+export function createMiniBot(task: MiniSource, bodySize: number, dancing?: () => boolean, quiet = false): HTMLElement {
   const slot = document.createElement("span");
   slot.className = "mini";
   slot.style.width = slot.style.height = `${bodySize}px`;
@@ -44,7 +62,7 @@ export function createMiniBot(task: AgentTask, bodySize: number, dancing?: () =>
     engine.permanentEye = engine.eyeOverride = task.miniEye;
     engine.eyeOverrideUntil = Number.POSITIVE_INFINITY;
   }
-  minis.set(canvas, { engine, size, taskId: task.id, dancing });
+  minis.set(canvas, { engine, size, taskId: task.id, dancing, quiet, moveUntil: quiet ? now() + duration(QUIET_MOVE_MS) : 0, stale: true, state: task.state, color: task.color });
   return slot;
 }
 
@@ -53,15 +71,31 @@ export function pruneMiniBots() {
   for (const canvas of [...minis.keys()]) if (!canvas.isConnected) minis.delete(canvas);
 }
 
-/** Follows each task's state and colour. */
-export function syncMiniBotStates(tasks: AgentTask[]) {
+const now = () => (typeof performance !== "undefined" ? performance.now() : Date.now());
+
+/** Follows each task's state and colour. A quiet mini moves again only when one of them changes. */
+export function syncMiniBotStates(tasks: MiniSource[]) {
   const byId = new Map(tasks.map((t) => [t.id, t]));
   for (const m of minis.values()) {
     const task = byId.get(m.taskId);
     if (!task) continue;
+    if (m.quiet && task.state === m.state && task.color === m.color) continue;
+    if (m.quiet) {
+      m.moveUntil = now() + duration(QUIET_MOVE_MS);
+      m.stale = true;
+    }
+    m.state = task.state;
+    m.color = task.color;
     m.engine.setState(task.state);
     m.engine.bodyColor = hexToRGB(task.color);
   }
+}
+
+/** Whether a quiet mini is still moving (the frame loop keeps going for it). */
+export function miniBotsMoving(): boolean {
+  const t = now();
+  for (const [canvas, m] of minis) if (m.quiet && canvas.isConnected && (m.moveUntil > t || m.stale)) return true;
+  return false;
 }
 
 /** Steps and redraws every mini on the page. */
@@ -69,6 +103,13 @@ export function tickMiniBots(dt: number) {
   const r = ratio();
   for (const [canvas, m] of minis) {
     if (!canvas.isConnected) continue; // not on the page (yet): pruneMiniBots() forgets it
+    if (m.quiet) {
+      // At rest: the last frame stays on the canvas, nothing is drawn.
+      if (m.moveUntil <= now()) {
+        if (!m.stale) continue;
+        m.stale = false; // one settled frame, then still
+      }
+    }
     const x = canvas.getContext("2d");
     if (!x) continue;
     m.engine.setDancing(m.dancing?.() ?? false);

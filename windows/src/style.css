@@ -174,17 +174,77 @@ body {
   width: 0;
 }
 
-/* Compact 2×2 mini grid, to the right of the notch. */
+/* The little Groovys in the closed island's corner (the owner, Dec 2026): up
+   to 3 × 2, the last a "+N" when there are more. Clickable only while shown. */
 #mini-grid {
   position: absolute;
-  width: 29px;
+  width: 45px;
   height: 29px;
   display: grid;
-  grid-template-columns: 13px 13px;
+  grid-template-columns: repeat(3, 13px);
   grid-auto-rows: 13px;
   gap: 3px;
+  justify-content: end;
+  align-content: center;
+  direction: rtl; /* fills from the right edge, so one mini sits where the corner is */
   pointer-events: none;
   transition: opacity 0.25s ease-in-out;
+}
+#mini-grid.on { pointer-events: auto; }
+.mini-btn {
+  position: relative;
+  direction: ltr;
+  width: 13px;
+  height: 13px;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+/* A 17 px target round each 13 px mini: the gaps belong to a mini too. */
+.mini-btn::before {
+  content: "";
+  position: absolute;
+  inset: -2px;
+}
+.mini-btn:focus-visible {
+  outline: 1.5px solid rgba(255, 255, 255, 0.85);
+  outline-offset: 1px;
+}
+.mini-more {
+  font: 600 8px/13px system-ui, sans-serif;
+  color: rgba(255, 255, 255, 0.85);
+  background: rgba(255, 255, 255, 0.16);
+  letter-spacing: -0.2px;
+}
+.mini-more:hover { background: rgba(255, 255, 255, 0.26); }
+/* The hovered mini's name, to the left of the corner, inside the closed island. */
+#mini-label {
+  position: absolute;
+  top: 0;
+  height: 32px;
+  max-width: 150px;
+  display: flex;
+  align-items: center;
+  font: 500 11px/1 system-ui, sans-serif;
+  color: rgba(255, 255, 255, 0.92);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+  opacity: 0;
+  transform: translateX(4px);
+  transition: opacity 0.15s ease, transform 0.15s ease;
+}
+#mini-label.on { opacity: 1; transform: none; }
+@media (prefers-reduced-motion: reduce) {
+  #mini-label { transition: none; transform: none; }
 }
 
 /* A mini Groovy: the slot is the body, the canvas is larger and overflows it so
