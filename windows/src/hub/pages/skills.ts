@@ -44,7 +44,8 @@ function errorText(e: unknown): string {
 const chips = (items: string[]) => h("div", { class: "hub-chips" }, ...items.map((i) => h("span", { class: "hub-chip", text: i })));
 
 /** "Claude Code, Codex +3" */
-function agentsText(agents: string[]): string {
+function agentsText(all: string[]): string {
+  const agents = [...all].sort((a, b) => Number(b === "Claude Code") - Number(a === "Claude Code"));
   return agents.length > 2 ? `${agents.slice(0, 2).join(", ")} +${agents.length - 2}` : agents.join(", ");
 }
 
@@ -513,7 +514,7 @@ export async function skillsPage(page: HTMLElement, ctx: HubContext) {
           h("label", { for: `scan-${i}`, class: "hub-skill-name", text: s.skill }),
           have ? h("span", { class: "hub-tag", text: t("Already added: adding replaces it") }) : null),
         h("p", { class: "hub-skills-desc", text: s.frontmatter.description ?? t("No description: its SKILL.md doesn't say what it does.") }),
-        h("div", { class: "hub-skill-meta", text: t("{0} files · {1}", { 0: s.files.length + 1, 1: s.url }) }),
+        h("div", { class: "hub-skill-meta", text: t("{0} files · {1}", { 0: s.files.length + 1, 1: s.source.replace(/^https:\/\/github\.com\/([^/]+\/[^/]+)\/tree\/[^/]+\/?/, "$1/") }) }),
         ...warnings(s),
         skillMd(s.content));
     });

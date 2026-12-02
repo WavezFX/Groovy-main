@@ -203,7 +203,6 @@ export function permissionsView(opts: PermissionsOptions = {}): HTMLElement {
         h("div", { class: "hub-perm-name", text: t(tool.label) }),
         h("div", { class: "hub-perm-what", text: t(tool.description) }),
         h("div", { class: "hub-perm-uses", text: t("Used by: {0}", { 0: uses }) }),
-        tool.alwaysAsks ? h("div", { class: "hub-perm-uses", text: t("Closing apps always asks first: unsaved work could be lost.") }) : null,
       ),
       h("div", { class: "hub-perm-control" },
         choice(tool, async (p) => {
