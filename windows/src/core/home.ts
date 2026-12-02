@@ -97,6 +97,34 @@ export function pagesOf<T>(cells: T[], perPage: number, add: T): T[][] {
   return pages;
 }
 
+/**
+ * A page change asked for by a dot, the wheel, a swipe or a key. Pages wrap
+ * round. A grown tile never traps the pages (the owner, Dec 2026: with Spotify
+ * open there was no way to the second page): it folds, then the page turns.
+ * `fold` is true when the grown tile must fold first.
+ */
+export function turnPage(page: number, count: number, to: number, grown: boolean): { page: number; fold: boolean } {
+  if (count < 1) return { page: 0, fold: false };
+  const next = ((Math.trunc(to) % count) + count) % count;
+  const current = Math.min(Math.max(0, page), count - 1);
+  if (next === current && !grown) return { page: current, fold: false };
+  return { page: next, fold: grown };
+}
+
+/** Which way a key turns the tiles' pages: -1, +1, or 0 for keys that don't. */
+export function pageKey(key: string): -1 | 0 | 1 {
+  switch (key) {
+    case "ArrowRight":
+    case "PageDown":
+      return 1;
+    case "ArrowLeft":
+    case "PageUp":
+      return -1;
+    default:
+      return 0;
+  }
+}
+
 // ── Tiles that expand (round 3D item 8, docs/design/settings-v2/IslandTiles) ──
 
 /** A tile grown in the island: Spotify to 4, the others to 6 (Mail to all 8). */

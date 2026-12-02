@@ -14,7 +14,7 @@ import { Bridge } from "../core/bridge";
 import { FlowBridge } from "../core/flow";
 import { readPulse } from "../core/github";
 import {
-  CELLS_F, PlayerHold, expandedLayout, expandsTo, pagesOf, upNext, type Expanded, type Meeting, type UpNext, type UpNextInput,
+  CELLS_F, PlayerHold, expandedLayout, expandsTo, pageKey, pagesOf, turnPage, upNext, type Expanded, type Meeting, type UpNext, type UpNextInput,
 } from "../core/home";
 import { EASE_OUT, MOTION, duration } from "../core/motion";
 import type { IslandViewName } from "../core/layout";
@@ -254,19 +254,36 @@ export function buildHome(actions: ViewActions): ViewHost {
   let pageCount = 1;
   /** Which way the last page change went, for the slide (round 3E item 1). */
   let turned = 0;
+  /**
+   * Every page stays reachable from a grown tile too (the owner, Dec 2026:
+   * with Spotify open he was stuck on the first page): it folds, and the page turns.
+   */
   const turn = (to: number) => {
-    if (pageCount < 2 || State.homeExpanded) return;
-    const next = ((to % pageCount) + pageCount) % pageCount;
-    if (next === page) return;
-    turned = next > page ? 1 : -1;
-    page = next;
+    if (pageCount < 2) return;
+    const grownNow = State.mode === "expanded" && State.homeExpanded !== null;
+    const r = turnPage(page, pageCount, to, grownNow);
+    if (r.page === page && !r.fold) return;
+    turned = r.page === page ? 0 : r.page > page ? 1 : -1;
+    page = r.page;
     lastGrid = "";
+    if (r.fold) {
+      State.homeExpanded = null;
+      State.notify();
+      return;
+    }
     draw();
   };
+  /** Inside a grown tile, its own controls and lists keep the wheel and drags. */
+  const ownsGesture = (target: EventTarget | null, horizontal: boolean) =>
+    target instanceof Element && (
+      !!target.closest("input, textarea, select, [contenteditable], [role=slider]")
+      || (State.homeExpanded !== null && !horizontal && !!target.closest(".grow-panel"))
+    );
   // The wheel, and a horizontal swipe over the tiles, change pages too.
   let wheelAt = 0;
   right.addEventListener("wheel", (e) => {
-    if (pageCount < 2 || State.homeExpanded) return;
+    if (pageCount < 2) return;
+    if (ownsGesture(e.target, Math.abs(e.deltaX) > Math.abs(e.deltaY))) return;
     e.preventDefault();
     const now = Date.now();
     if (now - wheelAt < 350) return;
@@ -275,7 +292,8 @@ export function buildHome(actions: ViewActions): ViewHost {
   }, { passive: false });
   let swipeFrom: { x: number; y: number } | null = null;
   right.addEventListener("pointerdown", (e) => {
-    swipeFrom = { x: e.clientX, y: e.clientY };
+    // A drag on a grown tile's slider or list is not a swipe.
+    swipeFrom = ownsGesture(e.target, false) || (State.homeExpanded !== null && (e.target as Element | null)?.closest?.(".grow-panel")) ? null : { x: e.clientX, y: e.clientY };
   });
   right.addEventListener("pointerup", (e) => {
     if (!swipeFrom) return;
@@ -283,6 +301,15 @@ export function buildHome(actions: ViewActions): ViewHost {
     const dy = e.clientY - swipeFrom.y;
     swipeFrom = null;
     if (Math.abs(dx) > 40 && Math.abs(dx) > Math.abs(dy) * 1.5) turn(page + (dx < 0 ? 1 : -1));
+  });
+  // Keys: ← → and Page Up / Page Down, whenever the tiles are on screen and
+  // the key isn't typed into a field or a slider.
+  window.addEventListener("keydown", (e) => {
+    const dir = pageKey(e.key);
+    if (!dir || e.altKey || e.ctrlKey || e.metaKey || State.view !== "home" || State.mode !== "expanded" || pageCount < 2) return;
+    if (ownsGesture(e.target, true)) return;
+    e.preventDefault();
+    turn(page + dir);
   });
 
   const fold = () => {
@@ -399,7 +426,13 @@ export function buildHome(actions: ViewActions): ViewHost {
       }
       grown(exp).sync?.();
       if (stripOn) grown("strip").sync?.();
-      dots.hidden = true;
+      // The dots stay while a tile is grown: one folds it and turns to that page.
+      // The lit dot is the page the grown tile lives on.
+      const all = pagesOf(cells, CELLS_F, ADD);
+      pageCount = all.length;
+      const home = tile ? all.findIndex((p) => p.includes(tile)) : -1;
+      page = home >= 0 ? home : Math.min(page, pageCount - 1);
+      drawDots();
       return;
     }
     if (stripOn) {
@@ -432,8 +465,16 @@ export function buildHome(actions: ViewActions): ViewHost {
       grid.animate([{ transform: `translateX(${turned * 24}px)`, opacity: 0.4 }, { transform: "none", opacity: 1 }], { duration: duration(MOTION.unfold), easing: EASE_OUT });
     }
     turned = 0;
-    clear(dots);
+    drawDots();
+  }
+
+  let lastDots = "";
+  function drawDots() {
+    const key = `${page}/${pageCount}`;
     dots.hidden = pageCount < 2;
+    if (key === lastDots) return;
+    lastDots = key;
+    clear(dots);
     for (let i = 0; i < pageCount; i++) {
       // An 8 px dot in a 32 × 32 px button.
       const dot = h("button", { class: i === page ? "on" : "", role: "tab", "aria-selected": String(i === page), "aria-label": t("Page {n}", { n: i + 1 }) }, h("i"));
