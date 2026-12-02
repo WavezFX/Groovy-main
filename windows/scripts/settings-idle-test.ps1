@@ -11,6 +11,8 @@
 #   4. (round 4F item 8) opened again, three pages visited, closed by the user
 #      (the window's close message): 10 s later, the total and the renderers
 #      against the island's idle just before (done when within 5 MB, one renderer).
+#   5. (Settings boards) opened in front on each page with a board, 10 s each:
+#      the total per page and the highest, report only.
 # It reports; it fails only if Groovy dies or Settings never opens.
 
 #
@@ -139,6 +141,20 @@ try {
       $after3 = Get-Total $proc.Id
       $metrics["4F item 8: 30 s after the user closed Settings (MB)"] = "$($after3.Total), $($after3.Renderers) renderers ($($after3.Parts)); $([math]::Round($after3.Total - $before.Total, 1)) MB against before"
     }
+
+    # Settings boards (report only): Settings opened in front on each page
+    # that has a board, 10 s each; the highest is the number to compare.
+    $highest = 0.0
+    foreach ($page in "dictation", "wardrobe", "brains", "speaking", "island", "skills", "accounts") {
+      Start-Process -FilePath $Exe -ArgumentList "--settings", $page | Out-Null
+      Start-Sleep -Seconds 10
+      $on = Get-Total $proc.Id
+      $metrics["boards: Settings open on $page, in front, 10 s (MB)"] = "$($on.Total), $($on.Renderers) renderers ($($on.Parts))"
+      if ($on.Total -gt $highest) { $highest = $on.Total }
+    }
+    $metrics["boards: highest with Settings open on a board page (MB, limit $BudgetMB)"] = [math]::Round($highest, 1)
+    $hwnd = [Groovy.Win]::FindWindowW($null, "Settings — Groovy")
+    if ($hwnd -ne [IntPtr]::Zero) { [void][Groovy.Win]::PostMessageW($hwnd, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero); Start-Sleep -Seconds 3 }
     $proc.Refresh()
     if ($proc.HasExited) { throw "Groovy exited during the Settings idle test (code $($proc.ExitCode))" }
   }
