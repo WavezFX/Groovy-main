@@ -2,7 +2,7 @@
 // discord.rs, the compact face, and the tile kind on the island.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { EMPTY_DISCORD, discordFace, parseDiscord, speakers } from "../src/core/discord.ts";
+import { EMPTY_DISCORD, discordFace, groupNotes, nextStep, parseCheck, parseDiscord, speakers } from "../src/core/discord.ts";
 import { parseTiles, tile } from "../src/core/tiles.ts";
 import { expandsTo } from "../src/core/home.ts";
 
@@ -46,9 +46,41 @@ test("the Discord tile is one of a kind, kept by parseTiles, and grows", () => {
   assert.equal(expandsTo(tile("discord")), "discord");
 });
 
-test("Discord's notifications aren't mail, and notes are capped at five", async () => {
+test("Discord's notifications aren't mail, and notes are capped at twenty", async () => {
   const { isMailNotification } = await import("../src/core/tiles.ts");
   assert.equal(isMailNotification("Discord", []), false);
-  const notes = Array.from({ length: 9 }, (_, i) => ({ id: i, title: "Sam", body: "hi" }));
-  assert.equal(parseDiscord({ notes }).notes.length, 5);
+  const notes = Array.from({ length: 29 }, (_, i) => ({ id: i, title: "Sam", body: "hi" }));
+  assert.equal(parseDiscord({ notes }).notes.length, 20);
+});
+
+// Round 8 item 2: grouped messages, unread count, quick hop, the setup checklist.
+test("messages are grouped by server, group and direct messages", () => {
+  const s = parseDiscord({ notes: [
+    { id: 1, title: "Sam (#general, Fans)", who: "Sam", place: "Fans", channel: "#general", body: "a" },
+    { id: 2, title: "Jo", who: "Jo", place: "", channel: "", body: "b" },
+    { id: 3, title: "Rae (#art, Fans)", who: "Rae", place: "Fans", channel: "#art", body: "c" },
+    { id: 4, title: "Old", body: "no who from an older Groovy" },
+  ] });
+  const g = groupNotes(s.notes);
+  assert.deepEqual(g.map((x) => [x.label, x.notes.map((n) => n.id)]), [["Fans", [1, 3]], ["Direct messages", [2, 4]]]);
+  assert.equal(s.notes[3].who, "Old", "the title stands in for who");
+});
+
+test("the unread count shows on the face; the quick hop drops bad channels", () => {
+  assert.match(discordFace(ready({ unread: 3 })).sub, /^3 new · /);
+  assert.equal(parseDiscord({ unread: -2 }).unread, 0);
+  assert.equal(parseDiscord({ unread: 500 }).unread, 99);
+  const s = parseDiscord({ nearby: [{ id: "c2", name: "Gaming" }, { name: "no id" }, 5, null] });
+  assert.deepEqual(s.nearby.map((c) => c.name), ["Gaming"]);
+  assert.match(discordFace(ready({ status: "bad-client-id", message: "Discord doesn't know that client ID" })).sub, /client ID/);
+});
+
+test("the setup checklist says which step is next", () => {
+  const c = (o) => parseCheck(o);
+  assert.equal(nextStep(c({})), 1, "Discord isn't open");
+  assert.equal(nextStep(c({ running: true })), 2);
+  assert.equal(nextStep(c({ running: true, setUp: true })), 3);
+  assert.equal(nextStep(c({ running: true, setUp: true, authorised: true })), 4);
+  assert.equal(nextStep(c({ running: true, setUp: true, authorised: true, working: true })), 0);
+  assert.equal(c({ user: 5, message: null }).user, null);
 });

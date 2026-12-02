@@ -15,7 +15,7 @@ import { ICONS } from "./icons";
 import { SYSTEM_EVERY_MS, bytes, connectAccount, mailTime, remindersBody, speed } from "./panel";
 import { playOrOpen, seek, setFlag } from "./spotify";
 import { Mail, watchDiscord } from "./tiles";
-import { Discord, discordFace } from "../core/discord";
+import { Discord, discordFace, groupNotes } from "../core/discord";
 import { errorText, showError } from "./toast";
 
 /** Groovy's own limit, shown against what he uses (round 3D item 7). */
@@ -524,39 +524,51 @@ export function discordGrown(back: () => void): Grown {
   const mute = big(ICONS.micOff);
   const deafen = big(ICONS.speakerOff);
   const leave = h("button", { class: "grow-btn grow-dleave", type: "button" }, svg(ICONS.phone, 13), h("span", { text: t("Leave call") })) as HTMLButtonElement;
+  const open = h("button", { class: "grow-btn", type: "button", text: t("Open Discord") }) as HTMLButtonElement;
   const people = h("div", { class: "grow-dpeople" });
+  // Round 8: the server's other voice channels, one click to hop.
+  const hop = h("div", { class: "grow-dhop" });
   const note = h("div", { class: "grow-note" });
-  // Discord's Windows notifications (round 6 item 4): Reply opens the conversation in Discord.
+  // Discord's Windows notifications (round 6 item 4), grouped by server, group and DMs (round 8).
   const messages = h("div", { class: "grow-dnotes" });
+  const after = (p: Promise<unknown>) => void p.then(() => Bridge.discordWatch()).then((s) => {
+    if (s) Discord.set(s);
+    State.notify();
+  }, showError);
   const act = (a: "mute" | "unmute" | "deafen" | "undeafen" | "leave") => (e: Event) => {
     e.stopPropagation();
-    void Bridge.discordVoice(a).then(() => Bridge.discordWatch()).then((s) => {
-      if (s) Discord.set(s);
-      State.notify();
-    }, showError);
+    after(Bridge.discordVoice(a));
   };
   mute.addEventListener("click", (e) => act(Discord.state.mute ? "unmute" : "mute")(e));
   deafen.addEventListener("click", (e) => act(Discord.state.deaf ? "undeafen" : "deafen")(e));
   leave.addEventListener("click", act("leave"));
+  open.addEventListener("click", (e) => {
+    e.stopPropagation();
+    void Bridge.discordVoice("open").catch(showError);
+  });
   const head = h("div", { class: "grow-head" }, backButton(t("Back"), back), title, status);
   const el = h("div", { class: "grow-panel grow-discord" },
     head,
     h("div", { class: "grow-dbuttons" }, mute, deafen),
     people,
+    hop,
     messages,
     note,
-    h("div", { class: "grow-actions" }, leave),
+    h("div", { class: "grow-actions" }, open, leave),
   );
   let drawn = "";
   return {
     el,
     shown(on) {
       drawn = "";
-      if (on) watchDiscord(true);
+      if (on) {
+        watchDiscord(true);
+        void Bridge.discordSeen();
+      }
     },
     sync() {
       const s = Discord.state;
-      const key = JSON.stringify([s.status, s.mute, s.deaf, s.channel, s.members, s.message, s.notes]);
+      const key = JSON.stringify([s.status, s.mute, s.deaf, s.channel, s.members, s.message, s.notes, s.nearby]);
       if (key === drawn) return;
       drawn = key;
       const ready = s.status === "ready";
@@ -574,22 +586,41 @@ export function discordGrown(back: () => void): Grown {
       for (const m of s.members.slice(0, 8)) {
         people.append(h("span", {
           class: `grow-dperson${m.speaking ? " speaking" : ""}${m.muted || m.deafened ? " quiet" : ""}`,
-          title: m.name,
+          title: m.speaking ? t("Talking now: {names}.", { names: m.name }) : m.name,
         }, h("i", { text: (m.name.trim()[0] ?? "?").toUpperCase() }), h("span", { text: m.me ? t("You") : m.name })));
       }
+      clear(hop);
+      if (ready) {
+        for (const c of s.nearby.slice(0, 4)) {
+          const b = h("button", { class: "grow-chip", type: "button", title: t("Join {channel}", { channel: c.name }) }, h("span", { text: `🔊 ${c.name}` }));
+          b.addEventListener("click", (e) => {
+            e.stopPropagation();
+            after(Bridge.discordJoin(c.id).then((said) => {
+              note.textContent = said;
+            }));
+          });
+          hop.append(b);
+        }
+      }
       clear(messages);
-      for (const n of s.notes.slice(0, 3)) {
-        const reply = h("button", { class: "grow-btn", type: "button", text: t("Reply") });
-        reply.addEventListener("click", (e) => {
-          e.stopPropagation();
-          void Bridge.discordReply(n.id).then((said) => {
-            note.textContent = said;
-          }, showError);
-        });
-        messages.append(h("div", { class: "grow-dnote" },
-          h("span", {}, h("b", { text: n.title }), document.createTextNode(` ${n.body}`)),
-          reply,
-        ));
+      let shown = 0;
+      for (const g of groupNotes(s.notes)) {
+        if (shown >= 4) break;
+        messages.append(h("div", { class: "grow-dgroup", text: g.label }));
+        for (const n of g.notes.slice(0, 2)) {
+          if (shown++ >= 4) break;
+          const reply = h("button", { class: "grow-btn", type: "button", text: t("Reply") });
+          reply.addEventListener("click", (e) => {
+            e.stopPropagation();
+            void Bridge.discordReply(n.id).then((said) => {
+              note.textContent = said;
+            }, showError);
+          });
+          messages.append(h("div", { class: "grow-dnote" },
+            h("span", {}, h("b", { text: n.channel ? `${n.who} · ${n.channel}` : n.who }), document.createTextNode(` ${n.body}`)),
+            reply,
+          ));
+        }
       }
       note.textContent = ready || s.notes.length ? "" : discordFace(s).sub;
     },

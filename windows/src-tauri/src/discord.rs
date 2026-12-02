@@ -1186,6 +1186,10 @@ pub async fn discord_voice(action: String) -> Result<String, String> {
         "leave" => Voice::Leave,
         "who" => Voice::Who,
         "speaking" => Voice::Speaking,
+        "open" => {
+            crate::platform::open_url("discord://");
+            return Ok(t("Opening Discord."));
+        }
         _ => return Err("unknown action".into()),
     };
     act(v).await.map_err(|f| f.say())

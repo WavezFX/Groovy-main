@@ -21577,39 +21577,6 @@
    "ru": "Секрет клиента сохранён",
    "id": "Rahasia klien tersimpan"
   },
-  "Not set up yet.": {
-   "zh-Hans": "尚未设置。",
-   "hi": "अभी सेट नहीं है।",
-   "es": "Aún no está configurado.",
-   "ar": "لم يُضبط بعد.",
-   "fr": "Pas encore configuré.",
-   "bn": "এখনও সেট আপ হয়নি।",
-   "pt-BR": "Ainda não configurado.",
-   "ru": "Ещё не настроено.",
-   "id": "Belum disiapkan."
-  },
-  "Connected: Groovy is approved in Discord.": {
-   "zh-Hans": "已连接：Groovy 已在 Discord 中获批。",
-   "hi": "कनेक्ट: Discord में Groovy को मंज़ूरी मिली है।",
-   "es": "Conectado: Groovy está aprobado en Discord.",
-   "ar": "متصل: Groovy معتمد في Discord.",
-   "fr": "Connecté : Groovy est autorisé dans Discord.",
-   "bn": "সংযুক্ত: Discord-এ Groovy অনুমোদিত।",
-   "pt-BR": "Conectado: o Groovy está aprovado no Discord.",
-   "ru": "Подключено: Groovy разрешён в Discord.",
-   "id": "Terhubung: Groovy disetujui di Discord."
-  },
-  "Saved. Press Connect and approve Groovy in Discord.": {
-   "zh-Hans": "已保存。按“连接”，并在 Discord 中批准 Groovy。",
-   "hi": "सहेजा गया। कनेक्ट दबाएँ और Discord में Groovy को मंज़ूरी दें।",
-   "es": "Guardado. Pulsa Conectar y aprueba a Groovy en Discord.",
-   "ar": "تم الحفظ. اضغط اتصال ووافق على Groovy في Discord.",
-   "fr": "Enregistré. Appuyez sur Connecter et autorisez Groovy dans Discord.",
-   "bn": "সংরক্ষিত। সংযোগ চাপুন এবং Discord-এ Groovy অনুমোদন করুন।",
-   "pt-BR": "Salvo. Pressione Conectar e aprove o Groovy no Discord.",
-   "ru": "Сохранено. Нажмите «Подключить» и разрешите Groovy в Discord.",
-   "id": "Tersimpan. Tekan Hubungkan dan setujui Groovy di Discord."
-  },
   "Saved.": {
    "zh-Hans": "已保存。",
    "hi": "सहेजा गया।",
@@ -21873,6 +21840,116 @@
    "pt-BR": "{who}: {text}",
    "ru": "{who}: {text}",
    "id": "{who}: {text}"
+  },
+  "Direct messages": {
+   "zh-Hans": "私信",
+   "hi": "सीधे संदेश",
+   "es": "Mensajes directos",
+   "ar": "الرسائل المباشرة",
+   "fr": "Messages privés",
+   "bn": "সরাসরি বার্তা",
+   "pt-BR": "Mensagens diretas",
+   "ru": "Личные сообщения",
+   "id": "Pesan langsung"
+  },
+  "{n} new": {
+   "zh-Hans": "{n} 条新消息",
+   "hi": "{n} नए",
+   "es": "{n} nuevos",
+   "ar": "{n} جديدة",
+   "fr": "{n} nouveaux",
+   "bn": "{n}টি নতুন",
+   "pt-BR": "{n} novas",
+   "ru": "Новых: {n}",
+   "id": "{n} baru"
+  },
+  "Open the Discord app on this PC": {
+   "zh-Hans": "在这台电脑上打开 Discord 应用",
+   "hi": "इस PC पर Discord ऐप खोलें",
+   "es": "Abre la app de Discord en este PC",
+   "ar": "افتح تطبيق Discord على هذا الكمبيوتر",
+   "fr": "Ouvrez l'app Discord sur ce PC",
+   "bn": "এই PC-তে Discord অ্যাপ খুলুন",
+   "pt-BR": "Abra o app do Discord neste PC",
+   "ru": "Откройте приложение Discord на этом ПК",
+   "id": "Buka aplikasi Discord di PC ini"
+  },
+  "Make your own Discord app": {
+   "zh-Hans": "创建你自己的 Discord 应用",
+   "hi": "अपना खुद का Discord ऐप बनाएँ",
+   "es": "Crea tu propia app de Discord",
+   "ar": "أنشئ تطبيق Discord خاصًا بك",
+   "fr": "Créez votre propre app Discord",
+   "bn": "নিজের Discord অ্যাপ বানান",
+   "pt-BR": "Crie seu próprio app do Discord",
+   "ru": "Создайте своё приложение Discord",
+   "id": "Buat aplikasi Discord Anda sendiri"
+  },
+  "Approve Groovy in Discord": {
+   "zh-Hans": "在 Discord 中批准 Groovy",
+   "hi": "Discord में Groovy को मंज़ूरी दें",
+   "es": "Aprueba Groovy en Discord",
+   "ar": "وافق على Groovy في Discord",
+   "fr": "Autorisez Groovy dans Discord",
+   "bn": "Discord-এ Groovy-কে অনুমোদন দিন",
+   "pt-BR": "Aprove o Groovy no Discord",
+   "ru": "Разрешите Groovy в Discord",
+   "id": "Setujui Groovy di Discord"
+  },
+  "Check voice control": {
+   "zh-Hans": "检查语音控制",
+   "hi": "वॉइस कंट्रोल जाँचें",
+   "es": "Comprueba el control de voz",
+   "ar": "تحقق من التحكم الصوتي",
+   "fr": "Vérifiez le contrôle vocal",
+   "bn": "ভয়েস কন্ট্রোল যাচাই করুন",
+   "pt-BR": "Verifique o controle de voz",
+   "ru": "Проверьте управление голосом",
+   "id": "Periksa kontrol suara"
+  },
+  "Working: signed in as {user}.": {
+   "zh-Hans": "正常：已登录为 {user}。",
+   "hi": "चल रहा है: {user} के रूप में साइन इन।",
+   "es": "Funciona: sesión iniciada como {user}.",
+   "ar": "يعمل: مسجّل الدخول باسم {user}.",
+   "fr": "Ça marche : connecté en tant que {user}.",
+   "bn": "কাজ করছে: {user} হিসেবে সাইন ইন।",
+   "pt-BR": "Funcionando: conectado como {user}.",
+   "ru": "Работает: вход выполнен как {user}.",
+   "id": "Berfungsi: masuk sebagai {user}."
+  },
+  "Working.": {
+   "zh-Hans": "正常。",
+   "hi": "चल रहा है।",
+   "es": "Funciona.",
+   "ar": "يعمل.",
+   "fr": "Ça marche.",
+   "bn": "কাজ করছে।",
+   "pt-BR": "Funcionando.",
+   "ru": "Работает.",
+   "id": "Berfungsi."
+  },
+  "Open Discord": {
+   "zh-Hans": "打开 Discord",
+   "hi": "Discord खोलें",
+   "es": "Abrir Discord",
+   "ar": "افتح Discord",
+   "fr": "Ouvrir Discord",
+   "bn": "Discord খুলুন",
+   "pt-BR": "Abrir o Discord",
+   "ru": "Открыть Discord",
+   "id": "Buka Discord"
+  },
+  "Join {channel}": {
+   "zh-Hans": "加入 {channel}",
+   "hi": "{channel} से जुड़ें",
+   "es": "Entrar a {channel}",
+   "ar": "انضم إلى {channel}",
+   "fr": "Rejoindre {channel}",
+   "bn": "{channel}-এ যোগ দিন",
+   "pt-BR": "Entrar em {channel}",
+   "ru": "Подключиться к {channel}",
+   "id": "Bergabung ke {channel}"
   }
  }
 }
