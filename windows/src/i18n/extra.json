@@ -21708,6 +21708,204 @@
    "pt-BR": "Mudo, ensurdecer, a chamada e quem está falando vêm do app do Discord neste PC, só enquanto o bloco do Discord aparece ou quando você pede. As mensagens vêm das notificações do Windows do Discord e ficam na memória. O Groovy abre a conversa e escreve um rascunho da resposta; você pressiona Enter. Ele nunca usa o token da sua conta do Discord.",
    "ru": "Выключение микрофона и звука, звонок и кто говорит берутся из приложения Discord на этом ПК, только пока видна плитка Discord или вы просите. Сообщения берутся из уведомлений Windows от Discord и хранятся только в памяти. Groovy открывает беседу и пишет черновик ответа; Enter нажимаете вы. Токен вашей учётной записи Discord никогда не используется.",
    "id": "Bisu, tuli, panggilan, dan siapa yang berbicara diambil dari aplikasi Discord di PC ini, hanya saat ubin Discord tampil atau saat Anda meminta. Pesan berasal dari notifikasi Windows Discord dan hanya disimpan di memori. Groovy membuka percakapan dan menyusun draf balasan; Anda yang menekan Enter. Groovy tidak pernah memakai token akun Discord Anda."
+  },
+  "Teach your agents new tricks": {
+   "zh-Hans": "教你的代理新本领",
+   "hi": "अपने एजेंटों को नए गुर सिखाएँ",
+   "es": "Enseña trucos nuevos a tus agentes",
+   "ar": "علّم وكلاءك حيلًا جديدة",
+   "fr": "Apprenez de nouveaux tours à vos agents",
+   "bn": "আপনার এজেন্টদের নতুন কৌশল শেখান",
+   "pt-BR": "Ensine truques novos aos seus agentes",
+   "ru": "Научите агентов новым трюкам",
+   "id": "Ajari agen Anda trik baru"
+  },
+  "Groovy reads the project, suggests skills that fit and drops the ones it no longer needs. The installed ones land here.": {
+   "zh-Hans": "Groovy 会读取项目，推荐合适的技能，并移除不再需要的技能。已安装的会出现在这里。",
+   "hi": "Groovy प्रोजेक्ट पढ़ता है, सही स्किल सुझाता है और जिनकी अब ज़रूरत नहीं उन्हें हटाता है। इंस्टॉल की गई स्किल यहाँ आती हैं।",
+   "es": "Groovy lee el proyecto, sugiere las habilidades que encajan y quita las que ya no necesita. Las instaladas aparecen aquí.",
+   "ar": "يقرأ Groovy المشروع ويقترح المهارات المناسبة ويزيل ما لم يعد يحتاجه. تظهر المهارات المثبّتة هنا.",
+   "fr": "Groovy lit le projet, propose les compétences qui conviennent et retire celles dont il n'a plus besoin. Celles qui sont installées arrivent ici.",
+   "bn": "Groovy প্রজেক্ট পড়ে, মানানসই স্কিল সুপারিশ করে এবং যেগুলো আর দরকার নেই সেগুলো সরায়। ইনস্টল করা স্কিল এখানে আসে।",
+   "pt-BR": "O Groovy lê o projeto, sugere as habilidades que combinam e remove as que ele não precisa mais. As instaladas aparecem aqui.",
+   "ru": "Groovy читает проект, предлагает подходящие навыки и убирает ненужные. Установленные появляются здесь.",
+   "id": "Groovy membaca proyek, menyarankan skill yang cocok, dan membuang yang tidak lagi diperlukan. Yang terpasang muncul di sini."
+  },
+  "Play the test phrase": {
+   "zh-Hans": "播放测试语句",
+   "hi": "टेस्ट वाक्य चलाएँ",
+   "es": "Reproducir la frase de prueba",
+   "ar": "تشغيل جملة الاختبار",
+   "fr": "Écouter la phrase de test",
+   "bn": "টেস্ট বাক্যটি চালান",
+   "pt-BR": "Tocar a frase de teste",
+   "ru": "Воспроизвести тестовую фразу",
+   "id": "Putar kalimat uji"
+  },
+  "Hear how Groovy sounds": {
+   "zh-Hans": "听听 Groovy 的声音",
+   "hi": "सुनें Groovy कैसा सुनाई देता है",
+   "es": "Escucha cómo suena Groovy",
+   "ar": "استمع إلى صوت Groovy",
+   "fr": "Écoutez la voix de Groovy",
+   "bn": "শুনুন Groovy কেমন শোনায়",
+   "pt-BR": "Ouça como o Groovy soa",
+   "ru": "Послушайте, как звучит Groovy",
+   "id": "Dengarkan suara Groovy"
+  },
+  "Pick a voice below, then play the test phrase: the wave follows every word he says.": {
+   "zh-Hans": "在下方选择一个声音，然后播放测试语句：波形会跟随他说的每个词。",
+   "hi": "नीचे एक आवाज़ चुनें, फिर टेस्ट वाक्य चलाएँ: तरंग उसके हर शब्द के साथ चलती है।",
+   "es": "Elige una voz abajo y reproduce la frase de prueba: la onda sigue cada palabra que dice.",
+   "ar": "اختر صوتًا بالأسفل، ثم شغّل جملة الاختبار: تتبع الموجة كل كلمة يقولها.",
+   "fr": "Choisissez une voix ci-dessous, puis écoutez la phrase de test : l'onde suit chaque mot qu'il dit.",
+   "bn": "নিচে একটি কণ্ঠ বেছে নিন, তারপর টেস্ট বাক্যটি চালান: তরঙ্গ তার বলা প্রতিটি শব্দ অনুসরণ করে।",
+   "pt-BR": "Escolha uma voz abaixo e toque a frase de teste: a onda acompanha cada palavra que ele diz.",
+   "ru": "Выберите голос ниже и воспроизведите тестовую фразу: волна следует за каждым его словом.",
+   "id": "Pilih suara di bawah, lalu putar kalimat uji: gelombangnya mengikuti setiap kata yang ia ucapkan."
+  },
+  "Connect a brain": {
+   "zh-Hans": "连接一个大脑",
+   "hi": "एक ब्रेन जोड़ें",
+   "es": "Conectar un cerebro",
+   "ar": "اربط عقلًا",
+   "fr": "Connecter un cerveau",
+   "bn": "একটি ব্রেন যুক্ত করুন",
+   "pt-BR": "Conectar um cérebro",
+   "ru": "Подключить мозг",
+   "id": "Hubungkan otak"
+  },
+  "Groovy thinks with {name}": {
+   "zh-Hans": "Groovy 正在用 {name} 思考",
+   "hi": "Groovy {name} से सोचता है",
+   "es": "Groovy piensa con {name}",
+   "ar": "يفكّر Groovy باستخدام {name}",
+   "fr": "Groovy pense avec {name}",
+   "bn": "Groovy {name} দিয়ে ভাবে",
+   "pt-BR": "O Groovy pensa com {name}",
+   "ru": "Groovy думает с помощью {name}",
+   "id": "Groovy berpikir dengan {name}"
+  },
+  "Give Groovy a brain": {
+   "zh-Hans": "给 Groovy 一个大脑",
+   "hi": "Groovy को एक ब्रेन दें",
+   "es": "Dale un cerebro a Groovy",
+   "ar": "امنح Groovy عقلًا",
+   "fr": "Donnez un cerveau à Groovy",
+   "bn": "Groovy-কে একটি ব্রেন দিন",
+   "pt-BR": "Dê um cérebro ao Groovy",
+   "ru": "Дайте Groovy мозг",
+   "id": "Beri Groovy sebuah otak"
+  },
+  "Every brain you connect orbits him. When one runs out, he moves on to the next in the Auto order.": {
+   "zh-Hans": "你连接的每个大脑都会绕着他转。一个用完时，他会换到自动顺序中的下一个。",
+   "hi": "आप जो भी ब्रेन जोड़ते हैं, वह उसके चारों ओर घूमता है। एक खत्म होने पर वह ऑटो क्रम में अगले पर चला जाता है।",
+   "es": "Cada cerebro que conectas gira a su alrededor. Cuando uno se agota, pasa al siguiente del orden automático.",
+   "ar": "كل عقل تربطه يدور حوله. عندما ينفد أحدها، ينتقل إلى التالي في الترتيب التلقائي.",
+   "fr": "Chaque cerveau connecté tourne autour de lui. Quand l'un est épuisé, il passe au suivant dans l'ordre automatique.",
+   "bn": "আপনি যে ব্রেনই যুক্ত করেন, সেটি তাকে ঘিরে ঘোরে। একটি ফুরিয়ে গেলে সে অটো ক্রমের পরেরটিতে যায়।",
+   "pt-BR": "Cada cérebro que você conecta gira em volta dele. Quando um se esgota, ele passa para o próximo da ordem automática.",
+   "ru": "Каждый подключённый мозг вращается вокруг него. Когда один исчерпан, он переходит к следующему в автоматическом порядке.",
+   "id": "Setiap otak yang Anda hubungkan mengorbit di sekelilingnya. Saat satu habis, ia pindah ke berikutnya dalam urutan Otomatis."
+  },
+  "Your island, live": {
+   "zh-Hans": "你的岛，实时预览",
+   "hi": "आपका आइलैंड, लाइव",
+   "es": "Tu isla, en vivo",
+   "ar": "جزيرتك، مباشرة",
+   "fr": "Votre île, en direct",
+   "bn": "আপনার আইল্যান্ড, লাইভ",
+   "pt-BR": "Sua ilha, ao vivo",
+   "ru": "Ваш остров вживую",
+   "id": "Pulau Anda, langsung"
+  },
+  "Point at the mini island to open it. The glass, the tiles and the timings below change it as you choose.": {
+   "zh-Hans": "把指针移到迷你岛上即可展开。下方的玻璃、磁贴和时间设置会随你的选择实时改变它。",
+   "hi": "मिनी आइलैंड पर पॉइंटर ले जाएँ, वह खुल जाएगा। नीचे का ग्लास, टाइलें और समय आपके चुनते ही उसे बदल देते हैं।",
+   "es": "Apunta a la mini isla para abrirla. El cristal, los mosaicos y los tiempos de abajo la cambian según eliges.",
+   "ar": "أشر إلى الجزيرة المصغّرة لفتحها. يغيّرها الزجاج والبلاطات والتوقيتات أدناه كما تختار.",
+   "fr": "Pointez la mini île pour l'ouvrir. Le verre, les tuiles et les délais ci-dessous la changent à mesure que vous choisissez.",
+   "bn": "মিনি আইল্যান্ডে পয়েন্টার রাখুন, সেটি খুলবে। নিচের গ্লাস, টাইল ও সময় আপনার বাছাই অনুযায়ী তাকে বদলায়।",
+   "pt-BR": "Aponte para a mini ilha para abri-la. O vidro, os blocos e os tempos abaixo a mudam conforme você escolhe.",
+   "ru": "Наведите на мини-остров, чтобы открыть его. Стекло, плитки и время ниже меняют его по вашему выбору.",
+   "id": "Arahkan ke pulau mini untuk membukanya. Kaca, ubin, dan waktu di bawah mengubahnya sesuai pilihan Anda."
+  },
+  "Discord settings": {
+   "zh-Hans": "Discord 设置",
+   "hi": "Discord सेटिंग्स",
+   "es": "Ajustes de Discord",
+   "ar": "إعدادات Discord",
+   "fr": "Réglages Discord",
+   "bn": "Discord সেটিংস",
+   "pt-BR": "Configurações do Discord",
+   "ru": "Настройки Discord",
+   "id": "Pengaturan Discord"
+  },
+  "Connect Discord": {
+   "zh-Hans": "连接 Discord",
+   "hi": "Discord जोड़ें",
+   "es": "Conectar Discord",
+   "ar": "اربط Discord",
+   "fr": "Connecter Discord",
+   "bn": "Discord যুক্ত করুন",
+   "pt-BR": "Conectar o Discord",
+   "ru": "Подключить Discord",
+   "id": "Hubungkan Discord"
+  },
+  "Your apps, linked to Groovy": {
+   "zh-Hans": "你的应用，已连到 Groovy",
+   "hi": "आपके ऐप, Groovy से जुड़े",
+   "es": "Tus apps, conectadas a Groovy",
+   "ar": "تطبيقاتك، مرتبطة بـ Groovy",
+   "fr": "Vos apps, reliées à Groovy",
+   "bn": "আপনার অ্যাপ, Groovy-র সাথে যুক্ত",
+   "pt-BR": "Seus apps, ligados ao Groovy",
+   "ru": "Ваши приложения, связанные с Groovy",
+   "id": "Aplikasi Anda, terhubung ke Groovy"
+  },
+  "Bring your apps to Groovy": {
+   "zh-Hans": "把你的应用连到 Groovy",
+   "hi": "अपने ऐप Groovy से जोड़ें",
+   "es": "Trae tus apps a Groovy",
+   "ar": "اربط تطبيقاتك بـ Groovy",
+   "fr": "Reliez vos apps à Groovy",
+   "bn": "আপনার অ্যাপ Groovy-তে আনুন",
+   "pt-BR": "Traga seus apps para o Groovy",
+   "ru": "Подключите приложения к Groovy",
+   "id": "Hubungkan aplikasi Anda ke Groovy"
+  },
+  "Mail, Discord and your other services, each with its tile on the island. Keys stay in Windows' own credential store.": {
+   "zh-Hans": "邮件、Discord 和你的其他服务，各自在岛上有一个磁贴。密钥保存在 Windows 自带的凭据存储中。",
+   "hi": "मेल, Discord और आपकी दूसरी सेवाएँ, हर एक की आइलैंड पर अपनी टाइल। कुंजियाँ Windows के अपने क्रेडेंशियल स्टोर में रहती हैं।",
+   "es": "Correo, Discord y tus otros servicios, cada uno con su mosaico en la isla. Las claves se quedan en el almacén de credenciales de Windows.",
+   "ar": "البريد وDiscord وخدماتك الأخرى، لكل منها بلاطة على الجزيرة. تبقى المفاتيح في مخزن بيانات الاعتماد الخاص بـ Windows.",
+   "fr": "Mail, Discord et vos autres services, chacun avec sa tuile sur l'île. Les clés restent dans le coffre d'identifiants de Windows.",
+   "bn": "মেইল, Discord ও আপনার অন্যান্য সেবা, প্রতিটির আইল্যান্ডে নিজের টাইল। কী থাকে Windows-এর নিজস্ব ক্রেডেনশিয়াল স্টোরে।",
+   "pt-BR": "E-mail, Discord e seus outros serviços, cada um com seu bloco na ilha. As chaves ficam no armazenamento de credenciais do próprio Windows.",
+   "ru": "Почта, Discord и другие сервисы, у каждого своя плитка на острове. Ключи хранятся в хранилище учётных данных Windows.",
+   "id": "Email, Discord, dan layanan lain Anda, masing-masing dengan ubinnya di pulau. Kunci tetap di penyimpanan kredensial Windows sendiri."
+  },
+  "Dress him up": {
+   "zh-Hans": "给他换装",
+   "hi": "उसे सजाएँ",
+   "es": "Vístelo",
+   "ar": "ألبسه",
+   "fr": "Habillez-le",
+   "bn": "তাকে সাজান",
+   "pt-BR": "Vista o Groovy",
+   "ru": "Нарядите его",
+   "id": "Dandani dia"
+  },
+  "Point at anything in the wardrobe and Groovy tries it on here. Click to wear it; the island changes only then.": {
+   "zh-Hans": "把指针移到衣橱里的任何物品上，Groovy 就会在这里试穿。点击即可穿上；只有这时岛上才会改变。",
+   "hi": "अलमारी की किसी भी चीज़ पर पॉइंटर ले जाएँ, Groovy उसे यहाँ पहनकर देखता है। पहनाने के लिए क्लिक करें; आइलैंड तभी बदलता है।",
+   "es": "Apunta a cualquier cosa del armario y Groovy se la prueba aquí. Haz clic para ponérsela; la isla solo cambia entonces.",
+   "ar": "أشر إلى أي شيء في خزانة الملابس وسيجرّبه Groovy هنا. انقر ليرتديه؛ لا تتغيّر الجزيرة إلا حينها.",
+   "fr": "Pointez n'importe quel article de la garde-robe et Groovy l'essaie ici. Cliquez pour qu'il le porte ; l'île ne change qu'à ce moment-là.",
+   "bn": "আলমারির যেকোনো জিনিসে পয়েন্টার রাখুন, Groovy এখানে সেটি পরে দেখে। পরাতে ক্লিক করুন; আইল্যান্ড কেবল তখনই বদলায়।",
+   "pt-BR": "Aponte para qualquer item do guarda-roupa e o Groovy o experimenta aqui. Clique para ele vestir; a ilha só muda nessa hora.",
+   "ru": "Наведите на любую вещь в гардеробе, и Groovy примерит её здесь. Нажмите, чтобы надеть; остров изменится только тогда.",
+   "id": "Arahkan ke apa saja di lemari dan Groovy mencobanya di sini. Klik untuk memakainya; pulau baru berubah saat itu."
   }
  }
 }

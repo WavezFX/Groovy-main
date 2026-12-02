@@ -14,6 +14,7 @@ import {
 } from "../../core/skills";
 import type { HubContext } from "../shell";
 import { button, card, divider, label, row, select, shortCount } from "../ui";
+import { board, cardsScene } from "../board";
 
 const LAST = "groovy.skills.project";
 
@@ -41,6 +42,20 @@ const chips = (items: string[]) => h("div", { class: "hub-chips" }, ...items.map
 
 export async function skillsPage(page: HTMLElement, ctx: HubContext) {
   page.append(ctx.hero("skills", t("Skills"), t("Instruction packages for your coding agents: what this project could use, and what it could drop.")));
+  // The board (Settings boards): the project's skills drift in as cards.
+  const deck = cardsScene();
+  const boardActions = h("div", { class: "hub-board-slot" });
+  const top = board({
+    page: "skills",
+    accent: "#FBBF24",
+    second: "#F472B6",
+    motes: "sparks",
+    title: t("Teach your agents new tricks"),
+    text: t("Groovy reads the project, suggests skills that fit and drops the ones it no longer needs. The installed ones land here."),
+    actions: [boardActions],
+    scene: deck,
+  });
+  page.append(top.el);
   const body = h("div", {});
   page.append(body);
 
@@ -106,6 +121,10 @@ export async function skillsPage(page: HTMLElement, ctx: HubContext) {
   };
   drawPicker();
   body.append(card(picker), message, detail, content);
+  boardActions.append(button(t("Analyse now"), () => {
+    top.react("wow", 0.8);
+    void load(true);
+  }, "primary"));
 
   // ── Preview, then install ────────────────────────────────────────────────
   const showPreview = async (source: string, skill: string, installs?: number) => {
@@ -222,6 +241,8 @@ export async function skillsPage(page: HTMLElement, ctx: HubContext) {
       return;
     }
     if (token !== loading) return;
+    deck.set(installed.map((x) => x.name));
+    top.poke();
     say(recs.problems.length ? recs.problems.join(" ") : "", recs.problems.length > 0);
     const p = project;
 

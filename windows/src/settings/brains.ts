@@ -9,6 +9,7 @@ import type { Settings } from "../core/state";
 import { N_, t } from "../i18n/i18n";
 import { h, clear } from "../views/dom";
 import { btn, secretField, statusPill, type Status } from "../hub/ui";
+import { board, orbitScene, type OrbitNode } from "../hub/board";
 
 /** A brain the Auto order lists, by the id assistant.rs uses. */
 interface Brain {
@@ -97,6 +98,18 @@ export function accountPill(signedIn: boolean, keySet: boolean): { status: Statu
   if (keySet) return { status: "connected", text: BRAIN_STRINGS.keySet };
   return { status: "unset", text: BRAIN_STRINGS.notSetUp };
 }
+
+/** Each brain's mark on the Brains board (Settings boards). */
+const ORBIT: Record<string, { letter: string; color: string }> = {
+  anthropic: { letter: "C", color: "#E8A27C" },
+  google: { letter: "G", color: "#8AB4F8" },
+  openai: { letter: "O", color: "#C9D1CD" },
+  openrouter: { letter: "R", color: "#B7A6FF" },
+  "claude-code": { letter: "C", color: "#F0B892" },
+  codex: { letter: "X", color: "#DDE3E0" },
+  "gemini-cli": { letter: "G", color: "#A8C7FA" },
+  local: { letter: "L", color: "#7BD88F" },
+};
 
 const KEY_OF: Record<string, string> = {
   anthropic: "anthropic-api-key",
@@ -248,8 +261,39 @@ export async function brainsPage(settings: Settings, save: () => Promise<void> |
   // A subscription is in the order once its command-line tool is on this PC.
   const clis = (await Bridge.aiClis()) ?? { claudeCode: false, codex: false, gemini: false };
   const shown = (id: string) => (id === "claude-code" ? clis.claudeCode : id === "codex" ? clis.codex : id === "gemini-cli" ? clis.gemini : true);
+
+  // ── The board (Settings boards): connected brains orbit him ──
+  const orbit = orbitScene();
+  const nodes = (): OrbitNode[] => {
+    const order = autoOrder(a().brainOrder ?? []);
+    const cloud = CLOUDS.filter((b) => order.includes(b.id));
+    cloud.sort((x, y) => order.indexOf(x.id) - order.indexOf(y.id));
+    const on = (id: string) => (KEY_OF[id] ? !!keys[KEY_OF[id]] : shown(id));
+    const list = cloud.map((b) => ({ ...ORBIT[b.id], name: b.name, on: on(b.id) }));
+    list.push({ ...ORBIT.local, name: t("On this PC"), on: settings.chatProvider === "llamacpp" || a().localProvider !== "auto" });
+    // Connected first, so the one he thinks with leads.
+    return [...list.filter((n) => n.on), ...list.filter((n) => !n.on)];
+  };
+  orbit.set(nodes());
+  const lead = nodes().find((n) => n.on);
+  const connect = btn(t("Connect a brain"), () => {
+    list.scrollIntoView({ behavior: "smooth", block: "start" });
+    top.react("happy");
+  }, "primary");
+  const top = board({
+    page: "brains",
+    accent: "#B7A6FF",
+    second: "#7DD3FC",
+    motes: "drift",
+    title: lead ? t("Groovy thinks with {name}", { name: lead.name }) : t("Give Groovy a brain"),
+    text: t("Every brain you connect orbits him. When one runs out, he moves on to the next in the Auto order."),
+    actions: [connect],
+    scene: orbit,
+  });
   const drawOrder = () => {
     clear(orderCard);
+    orbit.set(nodes());
+    top.poke();
     const order = autoOrder(a().brainOrder ?? []);
     const entries = [...order.filter(shown).map((id) => CLOUDS.find((b) => b.id === id)!), { id: "local", name: t("On this PC"), kind: BRAIN_STRINGS.thisPc }];
     entries.forEach((b, i) => {
@@ -321,5 +365,5 @@ export async function brainsPage(settings: Settings, save: () => Promise<void> |
     orderCard,
     switches,
   );
-  return h("div", { class: "hub-b-grid" }, left, right);
+  return h("div", {}, top.el, h("div", { class: "hub-b-grid" }, left, right));
 }

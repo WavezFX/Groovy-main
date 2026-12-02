@@ -11,6 +11,7 @@ import { button, card, divider, label, row, segmented, select, toggle } from "..
 import { showError } from "../../views/toast";
 import { speak } from "../../voice/speak";
 import { modelsControl } from "./flowsettings";
+import { board, waveScene } from "../board";
 import { nameOf, wakeName } from "../../mochi/naming";
 
 const ELEVEN = "elevenlabs-api-key";
@@ -243,8 +244,18 @@ export async function speakingPage(page: HTMLElement, ctx: HubContext) {
   const offlinePreview = (gender: "female" | "male") => (ov === "kokoro" ? FlowBridge.kokoroPreview(gender) : FlowBridge.lightPreview(gender));
   const [herName, hisName] = ov === "kokoro" ? [t("Heart"), t("Michael")] : ["Ivy", "Leo"];
   const offlineDesc = ov === "kokoro" ? t("Kokoro · offline") : t("Light voice · offline");
+  // The board (Settings boards): the wave follows each sample as it plays.
+  const phrase = t("Hi, I'm Groovy. This is how I sound.");
+  const voiceWave = waveScene();
   const play = (audio: Promise<{ mime: string; data: string }>) =>
-    audio.then((a) => void new Audio(`data:${a.mime};base64,${a.data}`).play(), (e: unknown) => showError(e));
+    audio.then((a) => {
+      const sound = new Audio(`data:${a.mime};base64,${a.data}`);
+      sound.addEventListener("playing", () => {
+        voiceWave.say(phrase, Number.isFinite(sound.duration) ? sound.duration : 0);
+        top.poke();
+      }, { once: true });
+      void sound.play();
+    }, (e: unknown) => showError(e));
   type Card = { id: string; name: string; desc: string; seed: number; selected: boolean; pick: () => void; preview: () => void };
   const cards: Card[] = [
     { id: "fish", name: "Fish Audio", desc: fishReady ? t("Fish Audio · your pick") : t("Fish Audio · add your key below"), seed: 7,
@@ -262,8 +273,27 @@ export async function speakingPage(page: HTMLElement, ctx: HubContext) {
     { id: "system", name: t("Windows"), desc: t("System voice · built in"), seed: 5,
       selected: prefs.voicePick === "system",
       pick: () => void ctx.setPrefs((p) => { p.voicePick = "system"; p.voiceMode = "local"; }).then(() => ctx.navigate("speaking")),
-      preview: () => void speak(t("Hi, I'm Groovy. This is how I sound.")) },
+      preview: () => {
+        voiceWave.say(phrase, 0);
+        top.poke();
+        void speak(phrase);
+      } },
   ];
+  const hear = button(t("Play the test phrase"), () => {
+    (cards.find((c) => c.selected) ?? cards[1]).preview();
+    top.react("happy", 0.8);
+  }, "primary");
+  const top = board({
+    page: "speaking",
+    accent: "#5EEAD4",
+    second: "#A78BFA",
+    motes: "rise",
+    title: t("Hear how Groovy sounds"),
+    text: t("Pick a voice below, then play the test phrase: the wave follows every word he says."),
+    actions: [hear],
+    scene: voiceWave,
+  });
+  page.append(top.el);
   const grid = h("div", { class: "hub-v-cards" });
   for (const c of cards) {
     const playBtn = h("span", { class: "hub-v-play", role: "button", tabindex: "0", "aria-label": t("Play {name}", { name: c.name }) });

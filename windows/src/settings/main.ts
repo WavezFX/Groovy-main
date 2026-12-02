@@ -31,6 +31,7 @@ import { once } from "../core/lazy";
 import { colorDot } from "./colors";
 import { templatize } from "../hub/template";
 import { savedToast } from "../hub/ui";
+import { board, linksScene } from "../hub/board";
 import { renderDiff, statusDot } from "./parts";
 import {
   LANGUAGES, N_, isRtl, loadLanguage, onLanguageChange, resolveLanguage, setLanguage, systemLanguages, t, tn,
@@ -817,6 +818,40 @@ function declaredChanged() {
   settings.islandTiles = withServices(currentTiles(settings), d.activeIntegrations, d.mainPill);
   for (const redraw of declaredViews) redraw();
   void save();
+}
+
+/** Accounts' board (Settings boards): every app around Groovy, the connected
+ *  ones sending him little dots; its action goes to Discord. */
+async function accountsBoard(present: Record<string, boolean>, discord: HTMLElement): Promise<HTMLElement> {
+  const [{ parseDiscord, DISCORD_COLOR }, inboxes, state] = await Promise.all([
+    import("../core/discord"), Bridge.mailInboxes(), Bridge.discordState(),
+  ]);
+  const ds = parseDiscord(state);
+  const offered = new Set(availablePills().map((p) => p.id));
+  const apps = [
+    { name: t("Mail"), color: "#4C8DF6", on: (inboxes ?? []).length > 0 },
+    { name: "Discord", color: DISCORD_COLOR, on: ds.authorised || ds.status === "ready" },
+    ...INTEGRATIONS.filter((d) => offered.has(d.id) && d.fields.length).map((d) => ({ name: d.name, color: d.color, on: d.fields.every((f) => present[f.key]) })),
+  ];
+  const links = linksScene();
+  links.set(apps);
+  const count = apps.filter((a) => a.on).length;
+  const go = h("button", { class: "hub-btn primary", type: "button", text: ds.authorised ? t("Discord settings") : t("Connect Discord") });
+  go.addEventListener("click", () => {
+    discord.scrollIntoView({ behavior: "smooth", block: "start" });
+    top.react("happy", 0.8);
+  });
+  const top = board({
+    page: "accounts",
+    accent: DISCORD_COLOR,
+    second: "#4C8DF6",
+    motes: "drift",
+    title: count ? t("Your apps, linked to Groovy") : t("Bring your apps to Groovy"),
+    text: t("Mail, Discord and your other services, each with its tile on the island. Keys stay in Windows' own credential store."),
+    actions: [go],
+    scene: links,
+  });
+  return top.el;
 }
 
 function integrationsSection(present: Record<string, boolean>): HTMLElement {
@@ -1636,7 +1671,11 @@ async function render() {
       const [{ islandPage }, { islandSection }] = await PAGE.island();
       return [await islandPage(settings, () => void save(), () => hub?.redraw(), (p) => hub?.navigate(p), connected), islandSection(settings, () => void save()), activePillsSection(connected)];
     },
-    accounts: async () => [(await PAGE.mail()).mailSection(), (await PAGE.discord()).discordSection(), integrationsSection(present)],
+    accounts: async () => {
+      const mail = (await PAGE.mail()).mailSection();
+      const discord = (await PAGE.discord()).discordSection();
+      return [await accountsBoard(present, discord), mail, discord, integrationsSection(present)];
+    },
     memory: async () => [(await PAGE.memory()).memorySection(settings, () => void save(), toggle)],
     reminders: async () => [(await PAGE.tasks()).tasksSection()],
     music: async () => [(await PAGE.music()).musicSection()],

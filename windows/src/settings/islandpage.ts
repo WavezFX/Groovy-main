@@ -9,13 +9,11 @@ import { AUTO_CLOSE_CHOICES, CLICK_AWAY, nearestChoice } from "../core/autoclose
 import { glassStrength } from "../core/glass";
 import { availablePills, sanitizeDeclared } from "../core/pills";
 import { currentTiles, withServices } from "../core/tiles";
-import { lookGrowth, shownStage } from "../mochi/growth";
-import { parseSkin } from "../mochi/skins";
-import { lookSprite, spriteCanvas } from "../mochi/sprites";
 import { N_, t } from "../i18n/i18n";
 import { clear, h } from "../views/dom";
 import { btn, statusPill } from "../hub/ui";
-import { tileMark, tileName, tilesCard } from "./tilesgrid";
+import { tileColor, tileName, tilesCard } from "./tilesgrid";
+import { board, islandScene } from "../hub/board";
 
 export const ISLAND_STRINGS = {
   tiles: N_("Tiles"),
@@ -51,26 +49,36 @@ export async function islandPage(settings: Settings, save: () => Promise<void> |
     redrawBelow();
   });
 
+  // The board (Settings boards): the island, small and live, in the chosen
+  // style; the glass choice sits in it. Made once: draw() refills it.
+  const mini = islandScene();
+  const glassSlot = h("div", { class: "hub-board-slot" });
+  const top = board({
+    page: "island",
+    accent: "#7DD3FC",
+    second: "#F5F6F8",
+    motes: "grid",
+    title: t("Your island, live"),
+    text: t("Point at the mini island to open it. The glass, the tiles and the timings below change it as you choose."),
+    actions: [glassSlot],
+    scene: mini,
+  });
+
   const draw = () => {
     clear(root);
     const declared = sanitizeDeclared(settings);
     const cur = withServices(currentTiles(settings), declared.activeIntegrations, declared.mainPill);
 
-    // ── Preview ──
-    const look = parseSkin(settings.groovyLook);
-    const portrait = h("div", { class: "hub-i-face" });
-    requestAnimationFrame(() => portrait.append(spriteCanvas(lookSprite(look, shownStage(lookGrowth(settings)), 38, Math.min(2, window.devicePixelRatio || 1)), 38)));
-    const shown = cur.tiles.slice(0, 5);
+    // ── Preview: the board's mini island ──
     const solid = settings.islandStyle === "solid";
     const strength = glassStrength(settings.glassStrength);
-    const glass = solid ? "#15181c" : strength === "clear" ? "rgba(30,34,40,0.25)" : strength === "frosted" ? "rgba(22,26,32,0.62)" : "rgba(22,26,32,0.45)";
-    root.append(h("div", { class: "hub-i-preview", "aria-label": t("Preview") },
-      h("div", { class: "hub-i-island", style: `background:${glass}` },
-        portrait,
-        h("div", { class: "hub-i-words" }, h("span", { class: "hub-i-up", text: t(ISLAND_STRINGS.upNext) }), h("span", { class: "hub-b-name", text: t(ISLAND_STRINGS.hello) }), h("span", { class: "hub-b-detail", text: t(ISLAND_STRINGS.helloLine) })),
-        ...shown.map((x) => h("div", { class: "hub-i-mini" }, tileMark(x, 18), h("small", { text: tileName(x).split(" ")[0] }))),
-      ),
-    ));
+    mini.set({
+      solid,
+      tint: strength === "clear" ? 0 : strength === "frosted" ? 0.75 : 0.4,
+      tiles: cur.tiles.slice(0, 8).map((x) => ({ color: tileColor(x), name: tileName(x) })),
+    });
+    top.poke();
+    root.append(top.el);
 
     // ── Look and feel ──
     const seg = h("div", { class: "hub-segmented", role: "radiogroup", "aria-label": t(ISLAND_STRINGS.glass) });
@@ -85,6 +93,7 @@ export async function islandPage(settings: Settings, save: () => Promise<void> |
         }
         void save();
         draw();
+        top.react("happy", 0.8);
       });
       seg.append(b);
     }
@@ -105,8 +114,9 @@ export async function islandPage(settings: Settings, save: () => Promise<void> |
     });
     const feelRow = (name: string, line: string | null, control: HTMLElement) =>
       h("div", { class: "hub-home-row" }, h("div", { class: "hub-b-text" }, h("span", { class: "hub-b-name", text: name }), line ? h("span", { class: "hub-b-detail", text: line }) : null), control);
+    clear(glassSlot);
+    glassSlot.append(seg);
     const feel = h("div", { class: "hub-card hub-b-list" },
-      feelRow(t(ISLAND_STRINGS.glass), null, seg),
       feelRow(t(ISLAND_STRINGS.opens), settings.openOnHover === false ? t(ISLAND_STRINGS.clickLine) : t(ISLAND_STRINGS.hoverLine), opens),
       feelRow(t(ISLAND_STRINGS.closes), null, closes),
     );

@@ -12,10 +12,12 @@ import { clear, h } from "../views/dom";
 import { BotEngine } from "../mochi/engine";
 import { ACCESSORIES, OUTFIT_KEYS, available, isSeasonal, type Accessory, type Outfit } from "../mochi/wardrobe";
 import { SEASONS, SEASON_ITEMS, lockLabel, parseEarned, type Season } from "../mochi/seasons";
-import { GROWS_INTO, SKINS, SKIN_KEYS, parseSkin, type Skin } from "../mochi/skins";
+import { GROWS_INTO, SKINS, SKIN_KEYS, SKIN_STYLES, parseSkin, type Skin } from "../mochi/skins";
 import { chooseLook } from "../core/lookchoice";
 import { itemSprite, lookSprite, spriteCanvas } from "../mochi/sprites";
 import { Previewer } from "./preview";
+import { animate } from "../hub/hero";
+import { board, type Board } from "../hub/board";
 import { MAX_STAGE, clockLines, highestReached, lookGrowth, lookStarted, parseRule, progressLine, shownStage, stageStrip, unlocksIn } from "../mochi/growth";
 import {
   DEFAULT_APPEARANCE, SLOTS, SLOT_OF, clearSlot, combine, parseWardrobe, tryOn, wear, worn as wornOf, randomLook, readPack, writePack,
@@ -87,8 +89,12 @@ export function wardrobeSection(settings: Settings, save: () => void): HTMLEleme
   const PREVIEW = 200;
   const preview = h("canvas", { class: "studio-preview", width: PREVIEW, height: PREVIEW, "aria-label": t("Preview") }) as HTMLCanvasElement;
   const engine = new BotEngine();
-  let last = performance.now();
-  let raf = 0;
+  // The board on top (Settings boards), in the colours of the look shown.
+  let top: Board | null = null;
+  const tint = () => {
+    const look = SKIN_STYLES[previewer.current?.look ?? viewing];
+    top?.theme(look.iris, look.eyeInk);
+  };
   // A stage, a look or a locked item tried for 5 seconds (round 3E item 11):
   // the preview engine only; nothing is saved and the island never sees it.
   const previewNote = h("span", { class: "hub-w-preview-only", text: t("Preview only"), hidden: true });
@@ -106,30 +112,26 @@ export function wardrobeSection(settings: Settings, save: () => void): HTMLEleme
     engine.layers = worn.slice(1);
     engine.appearance = prefs.appearance;
   };
-  const frame = (now: number) => {
-    raf = 0;
-    if (!preview.isConnected) return;
-    const dt = Math.min(0.05, (now - last) / 1000);
-    last = now;
+  // Drawn from the Settings window's one loop (Settings boards): only while
+  // the board is on screen and the window focused; a still picture with
+  // reduced motion.
+  const loop = animate(preview, (dt) => {
     const dpr = Math.min(2, window.devicePixelRatio || 1);
     if (preview.width !== PREVIEW * dpr) {
       preview.width = PREVIEW * dpr;
       preview.height = PREVIEW * dpr;
     }
     const ctx = preview.getContext("2d");
-    if (ctx) {
-      engine.update(dt);
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      ctx.clearRect(0, 0, PREVIEW, PREVIEW);
-      engine.draw(ctx, PREVIEW, PREVIEW);
-    }
-    // Draw while something moves, else a few frames a second: blinking stays alive, the CPU stays idle.
-    if (engine.busy) raf = requestAnimationFrame(frame);
-    else setTimeout(() => (raf = requestAnimationFrame(frame)), 250);
-  };
+    if (!ctx) return;
+    engine.update(dt);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, PREVIEW, PREVIEW);
+    engine.draw(ctx, PREVIEW, PREVIEW);
+  });
   const kick = () => {
     dressPreview();
-    if (!raf) raf = requestAnimationFrame(frame);
+    tint();
+    loop.poke();
   };
   preview.addEventListener("click", () => engine.triggerEmote("happy", 1.2));
 
@@ -309,6 +311,15 @@ export function wardrobeSection(settings: Settings, save: () => void): HTMLEleme
     const cls = `hub-w-item${on ? " on" : ""}${lock ? " locked" : ""}`;
     const b = h("button", { class: cls, type: "button", title: lock ? `${t(OUTFIT_KEYS[item])} · ${lock}` : t(OUTFIT_KEYS[item]), "aria-pressed": String(on), "aria-disabled": lock ? "true" : "false" },
       iconCanvas(item, 34), h("span", { text: t(OUTFIT_KEYS[item]) }), lock ? h("small", { class: "hub-w-lock", text: lock }) : star(item)) as HTMLButtonElement;
+    // Settings boards: pointed at, he tries it on in the board (nothing saved).
+    b.addEventListener("pointerenter", () => {
+      if (on) return;
+      previewer.show({ item, locked: !!lock });
+      engine.triggerEmote("surprised", 0.6);
+    });
+    b.addEventListener("pointerleave", () => {
+      if (previewer.current?.item === item) previewer.stop();
+    });
     b.addEventListener("click", () => {
       // Still locked: it says when it comes, and nothing changes.
       // Still locked: tried on for 5 seconds, then it comes off (round 3E item 11).
@@ -504,13 +515,25 @@ export function wardrobeSection(settings: Settings, save: () => void): HTMLEleme
   drawAll();
   removeAll.className = "hub-w-remove";
   const stage = h("div", { class: "hub-w-stage-box" }, preview, previewNote);
+  const surprise = h("button", { class: "hub-btn primary", type: "button", text: t("Surprise me") });
+  surprise.addEventListener("click", () => random.click());
+  top = board({
+    page: "wardrobe",
+    accent: SKIN_STYLES[viewing].iris,
+    second: SKIN_STYLES[viewing].eyeInk,
+    motes: "sparks",
+    title: t("Dress him up"),
+    text: t("Point at anything in the wardrobe and Groovy tries it on here. Click to wear it; the island changes only then."),
+    actions: [surprise],
+    side: stage,
+  });
   return h(
     "section",
     { id: "wardrobe", class: "hub-w", "data-own": "" },
+    top.el,
     message,
     lookSeg,
-    h("div", { class: "hub-card hub-w-top", "aria-label": t("Look and growth") },
-      stage,
+    h("div", { class: "hub-card hub-w-top no-stage", "aria-label": t("Look and growth") },
       h("div", { class: "hub-w-timeline" }, growthRow, nameRow),
       stripBox,
     ),
