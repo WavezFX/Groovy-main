@@ -151,26 +151,6 @@ pub fn hash_dir(dir: &Path) -> Option<String> {
     Some(super::hex(ctx.finish().as_ref()))
 }
 
-/// What an update may do with one skill.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub enum UpdateCheck {
-    /// Unchanged since Groovy wrote it: safe to update.
-    Clean,
-    /// The user changed it: skip unless they say otherwise.
-    Edited,
-    /// Groovy never recorded it (installed by hand or before): treated as edited.
-    Unknown,
-}
-
-pub fn update_check(recorded: Option<&str>, current: Option<&str>) -> UpdateCheck {
-    match (recorded, current) {
-        (Some(r), Some(c)) if r == c => UpdateCheck::Clean,
-        (Some(_), _) => UpdateCheck::Edited,
-        (None, _) => UpdateCheck::Unknown,
-    }
-}
-
 /// Copies a folder (a skill) to `to`, which must not exist yet.
 pub fn copy_dir(from: &Path, to: &Path) -> Result<(), String> {
     if to.exists() {
@@ -222,14 +202,13 @@ mod tests {
         std::fs::write(skill.join("SKILL.md"), "---\nname: x\n---\nhi").unwrap();
         std::fs::write(skill.join("scripts/run.sh"), "echo").unwrap();
         let recorded = hash_dir(&skill).unwrap();
-        assert_eq!(update_check(Some(&recorded), hash_dir(&skill).as_deref()), UpdateCheck::Clean);
+        assert_eq!(hash_dir(&skill).as_deref(), Some(recorded.as_str()));
         std::fs::write(skill.join("SKILL.md"), "---\nname: x\n---\nmine").unwrap();
-        assert_eq!(update_check(Some(&recorded), hash_dir(&skill).as_deref()), UpdateCheck::Edited);
-        assert_eq!(update_check(None, hash_dir(&skill).as_deref()), UpdateCheck::Unknown);
+        assert_ne!(hash_dir(&skill).as_deref(), Some(recorded.as_str()));
         // A renamed file is a change too.
         std::fs::write(skill.join("SKILL.md"), "---\nname: x\n---\nhi").unwrap();
         std::fs::rename(skill.join("scripts/run.sh"), skill.join("scripts/go.sh")).unwrap();
-        assert_eq!(update_check(Some(&recorded), hash_dir(&skill).as_deref()), UpdateCheck::Edited);
+        assert_ne!(hash_dir(&skill).as_deref(), Some(recorded.as_str()));
     }
 
     #[test]
