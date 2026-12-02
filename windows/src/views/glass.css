@@ -1,0 +1,59 @@
+/* The island's glass, one per strength (core/glass.ts, looks and layout,
+   2 Dec 2026). Used by the island (body.glass, the tint and alpha from
+   main.ts) and by Settings → Island's preview (.glass-preview, the same
+   custom properties), so the preview is the island. Everything is static:
+   no animation, no filter on the island itself. tests/glass.test.mjs reads
+   this file for the contrast check. */
+body.glass #island,
+.glass-preview {
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.1), rgba(255, 255, 255, 0) 38%),
+    rgba(var(--glass-rgb, 20, 22, 28), var(--glass-a, 0.45));
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.18),
+    inset 0 1px 0 rgba(255, 255, 255, 0.26);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.45);
+}
+/* Looks and layout (2 Dec 2026): each strength its own glass (core/glass.ts).
+   All static: no animation, no filter, no extra layer. */
+/* Clear: see-through, a thin bright edge, no sheen; the text keeps a shadow. */
+body.glass[data-glass="clear"] #island,
+.glass-preview[data-glass="clear"] {
+  background: rgba(var(--glass-rgb, 14, 16, 20), var(--glass-a, 0.2));
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.34),
+    inset 0 1px 0 rgba(255, 255, 255, 0.42);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.75), 0 0 6px rgba(0, 0, 0, 0.45);
+}
+/* Balanced: a medium tint with soft depth: a sheen on top, a shaded bottom edge. */
+body.glass[data-glass="balanced"] #island,
+.glass-preview[data-glass="balanced"] {
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.12), rgba(255, 255, 255, 0) 42%),
+    linear-gradient(0deg, rgba(0, 0, 0, 0.22), rgba(0, 0, 0, 0) 30%),
+    rgba(var(--glass-rgb, 20, 22, 28), var(--glass-a, 0.48));
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.14),
+    inset 0 1px 0 rgba(255, 255, 255, 0.3),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.35);
+}
+/* Frosted: a strong, milky tint: a lighter blue-grey under a white haze. */
+body.glass[data-glass="frosted"] #island,
+.glass-preview[data-glass="frosted"] {
+  background:
+    radial-gradient(120% 90% at 50% 0%, rgba(255, 255, 255, 0.1), rgba(255, 255, 255, 0) 70%),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.16), rgba(255, 255, 255, 0.07)),
+    rgba(var(--glass-rgb, 46, 52, 64), var(--glass-a, 0.64));
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.24),
+    inset 0 1px 0 rgba(255, 255, 255, 0.36);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.55);
+}
+
+/* Solid: the black island. */
+.glass-preview[data-glass="solid"] { background: #000; box-shadow: none; }
+/* The preview's stand-in for Windows' blur behind the island: the plain blur
+   for Clear, acrylic for Balanced and Frosted (glass.rs). Settings only. */
+.glass-preview[data-glass="clear"] { backdrop-filter: blur(8px); }
+.glass-preview[data-glass="balanced"] { backdrop-filter: blur(18px); }
+.glass-preview[data-glass="frosted"] { backdrop-filter: blur(28px) saturate(1.15); }

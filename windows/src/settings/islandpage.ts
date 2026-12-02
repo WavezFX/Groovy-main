@@ -6,7 +6,8 @@
 import { Bridge, type MailInbox } from "../core/bridge";
 import type { Settings } from "../core/state";
 import { AUTO_CLOSE_CHOICES, CLICK_AWAY, nearestChoice } from "../core/autoclose";
-import { glassStrength } from "../core/glass";
+import { glassStrength, glassVars } from "../core/glass";
+import "../views/glass.css";
 import { availablePills, sanitizeDeclared } from "../core/pills";
 import { currentTiles, withServices } from "../core/tiles";
 import { lookGrowth, shownStage } from "../mochi/growth";
@@ -63,14 +64,25 @@ export async function islandPage(settings: Settings, save: () => Promise<void> |
     const shown = cur.tiles.slice(0, 5);
     const solid = settings.islandStyle === "solid";
     const strength = glassStrength(settings.glassStrength);
-    const glass = solid ? "#15181c" : strength === "clear" ? "rgba(30,34,40,0.25)" : strength === "frosted" ? "rgba(22,26,32,0.62)" : "rgba(22,26,32,0.45)";
-    root.append(h("div", { class: "hub-i-preview", "aria-label": t("Preview") },
-      h("div", { class: "hub-i-island", style: `background:${glass}` },
-        portrait,
-        h("div", { class: "hub-i-words" }, h("span", { class: "hub-i-up", text: t(ISLAND_STRINGS.upNext) }), h("span", { class: "hub-b-name", text: t(ISLAND_STRINGS.hello) }), h("span", { class: "hub-b-detail", text: t(ISLAND_STRINGS.helloLine) })),
-        ...shown.map((x) => h("div", { class: "hub-i-mini" }, tileMark(x, 18), h("small", { text: tileName(x).split(" ")[0] }))),
-      ),
-    ));
+    // The island's own glass (views/glass.css, core/glass.ts) over a stand-in
+    // desktop with detail behind it, so Clear, Balanced, Frosted and Solid
+    // look here as they do on the island (looks and layout, 2 Dec 2026).
+    const island = h("div", { class: "hub-i-island glass-preview", "data-glass": solid ? "solid" : strength },
+      portrait,
+      h("div", { class: "hub-i-words" }, h("span", { class: "hub-i-up", text: t(ISLAND_STRINGS.upNext) }), h("span", { class: "hub-b-name", text: t(ISLAND_STRINGS.hello) }), h("span", { class: "hub-b-detail", text: t(ISLAND_STRINGS.helloLine) })),
+      ...shown.map((x) => h("div", { class: "hub-i-mini" }, tileMark(x, 18), h("small", { text: tileName(x).split(" ")[0] }))),
+    );
+    if (!solid) {
+      const v = glassVars("blur", strength);
+      island.style.setProperty("--glass-rgb", v.rgb);
+      island.style.setProperty("--glass-a", v.a);
+    }
+    const desk = h("div", { class: "hub-i-desk", "aria-hidden": "true" },
+      h("div", { class: "hub-i-desk-win a" }, h("i"), h("i"), h("i")),
+      h("div", { class: "hub-i-desk-win b" }, h("i"), h("i")),
+      h("div", { class: "hub-i-desk-sun" }),
+    );
+    root.append(h("div", { class: "hub-i-preview", "aria-label": t("Preview") }, desk, island));
 
     // ── Look and feel ──
     const seg = h("div", { class: "hub-segmented", role: "radiogroup", "aria-label": t(ISLAND_STRINGS.glass) });
