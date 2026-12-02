@@ -223,6 +223,11 @@ This is the **one list** of everything to do, in order. Work from the top down. 
 - [x] 3. Settings, translations, privacy note
 - [x] 4. Lazy and light; checks (tests green; the build's idle/peak numbers to be read into STATUS.md, see "Round 7" there)
 
+## Looks and layout (owner, 2 Dec 2026; branch groovy-ai-looks-layout, notes in docs/ui/looks-layout/NOTES.md)
+- [x] 1. Layout & tiles: presets never overwrite Custom (each layout keeps its own tiles, reset for presets, safe migration, tests)
+- [x] 2. Look & feel: Clear, Balanced, Frosted and Solid each clearly distinct; the Settings preview drawn by the island's own CSS
+- [x] 3. Wardrobe fit: every item × look × stage checked; four fixes; before/after sheets in docs/ui/wardrobe/
+
 ## Later (don't start yet)
 - `editions/studio/STUDIO_EDITION_BETA.md` goes on its own branch, `studio-edition-beta`, after everything above is done and green.
 - **Discord and Instagram messaging:** plans in `docs/plans/DISCORD.md` and `docs/plans/MESSAGING.md` (approved 27 Nov 2026): Round 6 Discord, Round 7 Instagram (section 7 above).
