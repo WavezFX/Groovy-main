@@ -67,7 +67,7 @@ export const SECTIONS: NavSection[] = [
   { id: "ai", title: N_("AI"), pages: [
     p("brains", I.brains, N_("Brains"), N_("Which AI Groovy thinks with, and what he switches to when one runs out.")),
     p("memory", I.memory, N_("Memory"), N_("What Groovy remembers about you, on this computer only.")),
-    p("skills", I.skills, N_("Skills"), N_("Extra things Groovy can do, added and removed here.")),
+    p("skills", I.skills, N_("Skills"), N_("Instructions your coding agents follow: add, update and remove them.")),
   ] },
   { id: "voice", title: N_("Voice"), pages: [
     p("speaking", I.speaking, N_("Speaking"), N_("Pick his voice. Fish Audio goes first; Kokoro takes over offline so he's never silent."), N_("How Groovy sounds")),

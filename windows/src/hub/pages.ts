@@ -10,7 +10,6 @@ import { stylesPage } from "./pages/styles";
 import { flowSettingsPage } from "./pages/flowsettings";
 import { listeningPage, speakingPage } from "./pages/voice";
 import { homePage } from "./pages/home";
-import { skillsPage } from "./pages/skills";
 import { speechSetupPage } from "./pages/speechsetup";
 
 export const FLOW_PAGE_RENDERERS: Partial<Record<PageId, FlowPageRenderer>> = {
@@ -24,6 +23,7 @@ export const FLOW_PAGE_RENDERERS: Partial<Record<PageId, FlowPageRenderer>> = {
   home: homePage,
   listening: listeningPage,
   speaking: speakingPage,
-  skills: skillsPage,
+  // Loaded on its first visit only (owner, 2 Dec: lazy-load everything here).
+  skills: (page, ctx) => import("./pages/skills").then((m) => m.skillsPage(page, ctx)),
   speechsetup: speechSetupPage,
 };
