@@ -15,6 +15,7 @@
 // Adding a brain is one adapter and one line in `registry`.
 
 pub mod cli;
+pub mod signin;
 pub mod router;
 pub mod stream;
 pub mod switch;

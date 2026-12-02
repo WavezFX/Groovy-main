@@ -42,7 +42,10 @@ impl Brain for Cli {
     fn auth(&self) -> Auth {
         // Signed in: the tool is here and its own sign-in file is (round 4D
         // item 3). Only whether the file exists is looked at; it is never read.
-        Auth::Account { signed_in: path(self.id).is_some() && signed_in(self.id, &crate::platform::home_dir()) }
+        // What the tool's own status said last (brains/signin.rs), else
+        // whether its sign-in file exists. Signing in is the consent: no
+        // other switch is needed (owner, 2 Dec).
+        Auth::Account { signed_in: path(self.id).is_some() && super::signin::signed_in_now(self.id, &crate::platform::home_dir()) }
     }
     fn turn<'a>(&'a self, _ctx: Ctx<'a>, req: Request<'a>) -> Turn<'a> {
         Box::pin(async move {
@@ -244,9 +247,9 @@ fn result_text(content: &Value) -> String {
 /// The command-line tool of a subscription, when it is installed.
 pub fn path(tool: &str) -> Option<std::path::PathBuf> {
     match tool {
-        "claude-code" => crate::skills::cli::which("claude"),
-        "codex" => crate::skills::cli::which("codex"),
-        "gemini-cli" => crate::skills::cli::which("gemini"),
+        // Also where the official installers put them, when Groovy's PATH
+        // is older than the install (brains/signin.rs).
+        "claude-code" | "codex" | "gemini-cli" => super::signin::program(tool).and_then(super::signin::find),
         _ => None,
     }
 }
@@ -275,69 +278,6 @@ pub fn signed_in(tool: &str, home: &std::path::Path) -> bool {
     sign_in_files(tool).iter().any(|f| home.join(f).is_file())
 }
 
-/// The official install command, shown with Copy when the tool isn't here.
-pub fn install_command(tool: &str) -> Option<&'static str> {
-    match tool {
-        "claude-code" => Some("npm install -g @anthropic-ai/claude-code"),
-        "codex" => Some("npm install -g @openai/codex"),
-        "gemini-cli" => Some("npm install -g @google/gemini-cli"),
-        _ => None,
-    }
-}
-
-/// What starts the tool's own sign-in: it opens the user's browser itself.
-/// Groovy has no sign-in of its own and never asks for a password.
-pub fn sign_in_args(tool: &str) -> &'static [&'static str] {
-    match tool {
-        // Codex has a login command; Claude Code and the Gemini tool ask on first start.
-        "codex" => &["login"],
-        _ => &[],
-    }
-}
-
-/// One subscription's row on the Brains page.
-#[derive(serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Account {
-    id: &'static str,
-    installed: bool,
-    signed_in: bool,
-    install: Option<&'static str>,
-}
-
-/// The three subscriptions: installed, signed in, and how to install each.
-#[tauri::command]
-pub async fn brain_accounts() -> Vec<Account> {
-    tauri::async_runtime::spawn_blocking(|| {
-        let home = crate::platform::home_dir();
-        SUBSCRIPTIONS
-            .iter()
-            .map(|id| {
-                let installed = path(id).is_some();
-                Account { id, installed, signed_in: installed && signed_in(id, &home), install: install_command(id) }
-            })
-            .collect()
-    })
-    .await
-    .unwrap_or_default()
-}
-
-/// Opens the tool's own sign-in in a window of its own.
-#[tauri::command]
-pub async fn brain_sign_in(id: String) -> Result<(), String> {
-    let tool = SUBSCRIPTIONS.iter().copied().find(|t| *t == id).ok_or("Unknown brain")?;
-    let exe = path(tool).ok_or_else(|| format!("{tool} is not installed."))?;
-    let mut cmd = std::process::Command::new(exe);
-    cmd.args(sign_in_args(tool)).current_dir(crate::platform::home_dir());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NEW_CONSOLE: u32 = 0x0000_0010;
-        cmd.creation_flags(CREATE_NEW_CONSOLE);
-    }
-    cmd.spawn().map(|_| ()).map_err(|e| format!("{tool} didn't start: {e}"))
-}
-
 /// The subscriptions, by the ids the settings store.
 pub const SUBSCRIPTIONS: [&str; 3] = ["claude-code", "codex", "gemini-cli"];
 
@@ -352,12 +292,17 @@ pub(crate) async fn ask(tool: &'static str, prompt: String, timeout: Duration, o
     let dir = std::env::temp_dir().join("groovy-brain");
     let _ = std::fs::create_dir_all(&dir);
     let pictures = if sees(tool) { pictures } else { &[] };
-    if tool == "claude-code" && !pictures.is_empty() {
+    let result = if tool == "claude-code" && !pictures.is_empty() {
         let line = claude_input(&prompt, pictures);
-        return run_tool(tool, exe, args_for(tool, &[]), dir, line, timeout, on_delta, Output::ClaudeEvents).await;
-    }
-    let files = Pictures::write(pictures)?;
-    run_tool(tool, exe, args_for(tool, &files.paths), dir, prompt, timeout, on_delta, Output::Text).await
+        run_tool(tool, exe, args_for(tool, &[]), dir, line, timeout, on_delta, Output::ClaudeEvents).await
+    } else {
+        let files = Pictures::write(pictures)?;
+        run_tool(tool, exe, args_for(tool, &files.paths), dir, prompt, timeout, on_delta, Output::Text).await
+    };
+    // A limit, a plan without access or a lost sign-in shows on the brain's
+    // card with the next step (brains/signin.rs); an answer clears it.
+    super::signin::note_turn(tool, &result);
+    result
 }
 
 /// The tool's arguments: one answer, no shell, its own actions off.
@@ -472,7 +417,7 @@ pub(crate) async fn run_tool(
     let job = tauri::async_runtime::spawn_blocking(move || -> Result<(bool, String), String> {
         use std::io::{Read, Write};
         let mut cmd = std::process::Command::new(&exe);
-        cmd.args(args).current_dir(&dir).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
+        cmd.args(args).current_dir(&dir).env("PATH", super::signin::child_path()).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
         let mut child = crate::platform::no_console(&mut cmd).spawn().map_err(|e| format!("{tool} didn't start: {e}"))?;
         crate::platform::contain(&child);
         if let Some(mut stdin) = child.stdin.take() {
@@ -564,13 +509,13 @@ mod tests {
         let _ = std::fs::remove_dir_all(&home);
         for tool in SUBSCRIPTIONS {
             assert!(!signed_in(tool, &home), "{tool}");
-            assert!(install_command(tool).is_some_and(|c| c.starts_with("npm install -g ")));
         }
         std::fs::create_dir_all(home.join(".gemini")).unwrap();
         std::fs::write(home.join(".gemini/oauth_creds.json"), "{}").unwrap();
         assert!(signed_in("gemini-cli", &home));
         assert!(!signed_in("claude-code", &home));
-        assert_eq!(sign_in_args("codex"), ["login"]);
+        assert_eq!(super::super::signin::login_args("codex"), ["login"]);
+        assert_eq!(super::super::signin::login_args("claude-code"), ["auth", "login"]);
         let _ = std::fs::remove_dir_all(&home);
     }
 

@@ -119,11 +119,13 @@ pub fn order(prefs: &AssistantPrefs, chat_provider: &str, has_key: impl Fn(&str)
             push(Who::Cloud(c));
         }
     }
-    if prefs.ai_setup == "subscription" {
+    {
         // Sign in first (round 4D item 3): a signed-in account goes before
-        // a key for the same brain; the others after the keys.
+        // a key for the same brain; the others after the keys. Signing in is
+        // the consent (owner, 2 Dec): no setup choice is needed any more, only
+        // a plan the user turned off on its card stays out.
         for c in super::cli::SUBSCRIPTIONS {
-            if has_cli(c) {
+            if has_cli(c) && !prefs.plans_off.iter().any(|o| o == c) {
                 let who = Who::Cli(cli_id(c).unwrap());
                 let same = match c {
                     "claude-code" => Who::Claude,
@@ -488,10 +490,14 @@ mod tests {
             order(&p("hybrid", "auto", "local"), "openai", keys(&["google", "openai"]), none),
             vec![Who::Cloud("openai"), Who::Cloud("google"), Who::Local]
         );
-        // A subscription only when chosen at setup, and only if its CLI is installed.
+        // A signed-in subscription answers whatever was chosen at setup:
+        // signing in is the consent (owner, 2 Dec). Turned off on its card: not used.
         let cli = |t: &str| t == "codex";
         assert_eq!(order(&p("hybrid", "auto", "subscription"), "ollama", none, cli), vec![Who::Cli("codex")]);
-        assert!(order(&p("hybrid", "auto", "cloud"), "ollama", none, cli).is_empty());
+        assert_eq!(order(&p("hybrid", "auto", "cloud"), "ollama", none, cli), vec![Who::Cli("codex")]);
+        assert_eq!(order(&p("hybrid", "auto", ""), "ollama", keys(&["google"]), cli), vec![Who::Cloud("google"), Who::Cli("codex")]);
+        let off = AssistantPrefs { plans_off: vec!["codex".into()], ..p("hybrid", "auto", "") };
+        assert!(order(&off, "ollama", none, cli).is_empty());
         // Explicit choices.
         assert_eq!(order(&p("online", "claude", ""), "x", none, none), vec![Who::Claude]);
         assert_eq!(order(&p("hybrid", "claude", "local"), "x", none, none), vec![Who::Claude, Who::Local]);

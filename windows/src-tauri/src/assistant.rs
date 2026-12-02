@@ -73,6 +73,10 @@ pub struct AssistantPrefs {
     /// The router plugin's program (round 4D item 5, docs/ROUTER_PLUGIN.md).
     /// Defined but not enabled yet: empty, and the Settings row is disabled.
     pub router_plugin: String,
+    /// Signed-in plans the user turned off on their card in Brains
+    /// ("claude-code", "codex", "gemini-cli"). Signing in is the consent to
+    /// use a plan; this is the way to keep one signed in but unused.
+    pub plans_off: Vec<String>,
 }
 
 impl Default for AssistantPrefs {
@@ -101,12 +105,13 @@ impl Default for AssistantPrefs {
             switch_on_limit: true,
             job_brains: std::collections::BTreeMap::new(),
             router_plugin: String::new(),
+            plans_off: Vec::new(),
         }
     }
 }
 
 /// Who can answer the background features: "auto", a local model, a cloud key, or a subscription CLI.
-pub const BRAINS: &[&str] = &["auto", "local", "claude", "google", "openai", "openrouter", "claude-code", "codex"];
+pub const BRAINS: &[&str] = &["auto", "local", "claude", "google", "openai", "openrouter", "claude-code", "codex", "gemini-cli"];
 
 pub const PERSONALITIES: &[&str] = &["friendly", "professional", "sarcastic", "energetic", "quiet", "assistant"];
 pub const LOCAL_PROVIDERS: &[&str] = &["auto", "llamacpp", "ollama", "lmstudio", "custom"];
@@ -148,6 +153,7 @@ impl AssistantPrefs {
         one_of(&mut self.brain, BRAINS, &d.brain);
         one_of(&mut self.ai_setup, &["", "cloud", "subscription", "local"], &d.ai_setup);
         one_of(&mut self.performance_profile, &["lightweight", "balanced", "performance"], &d.performance_profile);
+        self.plans_off.retain(|p| crate::brains::cli::SUBSCRIPTIONS.contains(&p.as_str()));
         self.humour = self.humour.min(10);
         self.gpu_layers = self.gpu_layers.min(999);
         if self.local_model.contains(['/', '\\']) || self.local_model.contains("..") {

@@ -125,7 +125,7 @@ export interface AssistantPrefs {
   /** Online messages per day; 0 = no limit. */
   dailyOnlineLimit: number;
   /** What answers « Hey Groovy », cleans up dictation and summarises notes (brain_ai.rs). */
-  brain: "auto" | "local" | "claude" | "google" | "openai" | "openrouter" | "claude-code" | "codex";
+  brain: "auto" | "local" | "claude" | "google" | "openai" | "openrouter" | "claude-code" | "codex" | "gemini-cli";
   /** The AI setup's choice: "" (not asked yet), "cloud", "subscription" or "local" (assistant.rs). */
   aiSetup: "" | "cloud" | "subscription" | "local";
   memoryEnabled: boolean;
@@ -141,6 +141,8 @@ export interface AssistantPrefs {
   jobBrains: Record<string, string>;
   /** The router plugin's program (docs/ROUTER_PLUGIN.md); not enabled yet, always "". */
   routerPlugin: string;
+  /** Signed-in plans turned off on their card in Brains (assistant.rs); signing in is the consent. */
+  plansOff: string[];
 }
 
 export const DEFAULT_ASSISTANT: AssistantPrefs = {
@@ -167,6 +169,7 @@ export const DEFAULT_ASSISTANT: AssistantPrefs = {
   switchOnLimit: true,
   jobBrains: {},
   routerPlugin: "",
+  plansOff: [],
 };
 
 export interface Settings {

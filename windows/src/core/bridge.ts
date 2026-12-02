@@ -10,6 +10,38 @@ import type { RecapHistory, RecapPrefs } from "../recap/summary";
 import type { SpotifyState } from "./spotify";
 import { showError } from "../views/toast";
 
+/** One subscription's card (brains/signin.rs `Account`). */
+export interface BrainAccount {
+  id: string;
+  installed: boolean;
+  signedIn: boolean;
+  account: string | null;
+  plan: string | null;
+  withKey: boolean;
+  install: string | null;
+  problem: "limit" | "noAccess" | "signedOut" | null;
+  problemDetail: string | null;
+  signingIn: boolean;
+  installing: boolean;
+}
+
+/** An install's progress (brains/signin.rs `Install`). */
+export interface BrainInstall {
+  running: boolean;
+  step: number;
+  steps: number;
+  kind: string;
+  line: string;
+  done: boolean;
+  error: string | null;
+}
+
+/** A sign-in's progress (brains/signin.rs `SignIn`). */
+export type BrainSignIn =
+  | { state: "idle" | "waiting" | "cancelled" }
+  | { state: "signedIn"; account: string | null; plan: string | null }
+  | { state: "failed"; detail: string };
+
 export const IS_TAURI =
   typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
@@ -647,10 +679,19 @@ export const Bridge = {
   modelsStatus: () => call<ModelsStatus>("models_status"),
   /** Which subscription CLIs are installed (brain_ai.rs). */
   aiClis: () => call<{ claudeCode: boolean; codex: boolean; gemini: boolean }>("ai_clis"),
-  /** The subscriptions (round 4D item 3): installed, signed in, and the official install command. */
-  brainAccounts: () => call<{ id: string; installed: boolean; signedIn: boolean; install: string | null }[]>("brain_accounts"),
-  /** Opens the tool's own sign-in, which opens the browser itself. */
-  brainSignIn: (id: string) => call<void>("brain_sign_in", { id }),
+  /** The subscriptions (brains/signin.rs): installed, signed in as whom, the official install command, the last problem. */
+  brainAccounts: () => call<BrainAccount[]>("brain_accounts"),
+  /** The official install's commands, shown before the user agrees ("node": Node.js must be installed first). */
+  brainInstallPlan: (id: string) => callOrThrow<string[]>("brain_install_plan", { id }),
+  /** Runs the official install (the user agreed); follow it with brainInstallState. */
+  brainInstall: (id: string) => callOrThrow<void>("brain_install", { id }),
+  brainInstallState: (id: string) => call<BrainInstall>("brain_install_state", { id }),
+  /** Opens the tool's own sign-in, which opens the browser itself; follow it with brainSignInState. */
+  brainSignIn: (id: string) => callOrThrow<void>("brain_sign_in", { id }),
+  brainSignInState: (id: string) => call<BrainSignIn>("brain_sign_in_state", { id }),
+  brainSignInCancel: (id: string) => call<void>("brain_sign_in_cancel", { id }),
+  /** The tool's own sign-out. */
+  brainSignOut: (id: string) => callOrThrow<void>("brain_sign_out", { id }),
   modelsInstallRuntime: (id: string) => callOrThrow<string>("models_install_runtime", { id }),
   modelsDownload: (id: string) => callOrThrow<string>("models_download", { id }),
   modelsCancelDownload: () => call<void>("models_cancel_download"),
