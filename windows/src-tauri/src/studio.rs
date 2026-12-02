@@ -899,7 +899,7 @@ pub fn show(app: &AppHandle) {
     let url = crate::page_url(&app, "studio.html", None);
     let _ = std::thread::Builder::new().name("groovy-studio-window".into()).spawn(move || {
         match tauri::WebviewWindowBuilder::new(&app, LABEL, url)
-            .additional_browser_args(crate::BROWSER_ARGS)
+            .additional_browser_args(&crate::browser_args())
             .title(crate::i18n::t("Coding Studio — Groovy"))
             .inner_size(1200.0, 800.0)
             .min_inner_size(720.0, 480.0)

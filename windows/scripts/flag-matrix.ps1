@@ -1,10 +1,11 @@
 # Lighter WebView2 flags, each measured (FIXES_ROUND4F item 6).
 #
 # For each candidate flag, launches the CI exe in the frame test
-# (GROOVY_SMOKE_VIEW=frames) with WebView2's own environment switch,
-# WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS, set to Groovy's arguments (read from
+# (GROOVY_SMOKE_VIEW=frames) with GROOVY_BROWSER_ARGS (read only by the `ci`
+# build, lib.rs browser_args) set to Groovy's arguments (read from
 # tauri.conf.json, so the same as BROWSER_ARGS) plus the candidate; nothing in
-# the shipped exe changes. Prints, per candidate: the idle total 10 s after the
+# the shipped exe changes. (WebView2's own WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS
+# never reached the browser: every flag "applied False" in run 46708186893.) Prints, per candidate: the idle total 10 s after the
 # tour, the split by WebView2 process type, the renderer count, the frame p95
 # and longest frame, whether the browser process really got the flag, and the
 # total with Settings open on Brains in front (as in the peak test's cloud
@@ -62,6 +63,8 @@ $candidates = [ordered]@{
   "Edge extras off"               = "--disable-features=msEdgeCollections,msEdgeShopping,msEdgeTranslate,msImplicitSignin,msWebView2TextureStream,msEdgeSidebarV2,msEdgeAIFeatures,msAIComposeMode"
   "site isolation off"            = "--disable-site-isolation-trials --disable-features=IsolateOrigins,site-per-process"
   "partition alloc reclaim"       = "--enable-features=PartitionAllocMemoryReclaimer,PartitionAllocLargeEmptySlotSpanRing"
+  "GPU rasterization off"         = "--disable-gpu-rasterization"
+  "software compositing"          = "--disable-gpu"
   "lite + per-site + GPU caps"    = "--js-flags=--lite-mode --process-per-site --force-gpu-mem-available-mb=64 --force-gpu-mem-discardable-limit-mb=16"
 }
 
@@ -103,10 +106,10 @@ foreach ($name in $candidates.Keys) {
     Get-Process -Name groovy -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
     Start-Sleep -Seconds 2
     Remove-Item $report -ErrorAction SilentlyContinue
-    $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = With $flag
+    $env:GROOVY_BROWSER_ARGS = With $flag
     $env:GROOVY_SMOKE_VIEW = "frames"
     $proc = Start-Process -FilePath $Exe -PassThru
-    Remove-Item Env:GROOVY_SMOKE_VIEW, Env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS
+    Remove-Item Env:GROOVY_SMOKE_VIEW, Env:GROOVY_BROWSER_ARGS
     $deadline = (Get-Date).AddSeconds(60)
     while (-not (Test-Path $report) -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 500 }
     $p95 = "-"; $max = "-"

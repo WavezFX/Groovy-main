@@ -1021,6 +1021,30 @@ fn shortcuts_suspend(app: AppHandle, shared: State<Shared>, suspended: bool) {
 /// open (SpareRendererForSitePerProcess): one process less (round 3 §9).
 pub(crate) const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,SpareRendererForSitePerProcess --autoplay-policy=no-user-gesture-required";
 
+/// The arguments every window asks WebView2 for: BROWSER_ARGS, or in a `ci`
+/// build the flag matrix's candidate (GROOVY_BROWSER_ARGS, scripts/flag-matrix.ps1).
+/// WebView2's own WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS did not reach the
+/// browser when the app passes its arguments (runs 46708186893: "applied False").
+pub(crate) fn browser_args() -> String {
+    #[cfg(feature = "ci")]
+    if let Some(args) = std::env::var("GROOVY_BROWSER_ARGS").ok().filter(|a| !a.trim().is_empty()) {
+        return args;
+    }
+    BROWSER_ARGS.to_string()
+}
+
+/// The app's context; in a `ci` build the island (made from tauri.conf.json)
+/// asks for `browser_args()` like every other window.
+fn context() -> tauri::Context<tauri::Wry> {
+    #[allow(unused_mut)]
+    let mut ctx = tauri::generate_context!();
+    #[cfg(feature = "ci")]
+    for w in ctx.config_mut().app.windows.iter_mut() {
+        w.additional_browser_args = Some(browser_args());
+    }
+    ctx
+}
+
 /// A page of the app (`settings.html`, `studio.html`…), with an optional query.
 /// In a dev build the pages are served by Vite, so a second window needs the
 /// absolute dev URL; a bundled build resolves it inside the app bundle.
@@ -1063,7 +1087,7 @@ fn create_hub_window(app: &AppHandle, page: Option<&str>) {
     let url = page_url(&app, "settings.html", hub_query(page.or(remembered.as_deref())).as_deref());
     let _ = std::thread::Builder::new().name("groovy-hub-window".into()).spawn(move || {
         let built = WebviewWindowBuilder::new(&app, HUB_LABEL, url)
-            .additional_browser_args(BROWSER_ARGS)
+            .additional_browser_args(&browser_args())
             .title(i18n::t("Settings — Groovy"))
             .inner_size(920.0, 740.0)
             .min_inner_size(460.0, 480.0)
@@ -1934,7 +1958,7 @@ pub fn run() {
             glass::spawn_watch(handle.clone());
             Ok(())
         })
-        .build(tauri::generate_context!())
+        .build(context())
         .expect("error while building Groovy")
         .run(|app, event| {
             // Withdraw the phone link's announcement on the local network before the process ends.
