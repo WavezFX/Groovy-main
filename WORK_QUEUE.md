@@ -238,3 +238,10 @@ This is the **one list** of everything to do, in order. Work from the top down. 
 - **Instagram messaging:** plan in `docs/plans/MESSAGING.md` (owner to approve first): Round 7. Discord is Round 6 above (approved 27 Nov).
 - **Linux edition:** the owner wants Linux kept and expanded later. Don't remove or break the Linux code (`portal.rs`, `flow/os_linux.rs`, `platform/linux*.rs`, `linux/arch`); a Linux round comes after the Windows rounds.
 - The phone edition (Android smoothness, iOS and Mac): waiting on the owner for the Android app's source.
+
+## 8. Fixes round 8: `FIXES_ROUND8.md` (Discord v2 and creative apps). Branch `groovy-ai-apps-discord`.
+- [x] 1. Discord v2 connection and voice: clearer failures, "switch to <voice channel>", "who's speaking", "read my Discord messages", "reply to <name>", grouped notifications, quick hop
+- [ ] 2. Discord v2 tile (unread grouped by server/DM, speaking ring, quick actions, hop) and a guided setup with a live check in Settings
+- [ ] 3. Creative apps: one app-definition list, detection, recent projects, exports in progress or done, voice commands with no AI
+- [ ] 4. Creative apps tile, Settings, `docs/plans/CREATIVE_APPS.md`
+- [ ] 5. Translations and checks (Windows build)

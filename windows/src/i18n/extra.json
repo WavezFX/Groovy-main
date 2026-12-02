@@ -21708,6 +21708,171 @@
    "pt-BR": "Mudo, ensurdecer, a chamada e quem está falando vêm do app do Discord neste PC, só enquanto o bloco do Discord aparece ou quando você pede. As mensagens vêm das notificações do Windows do Discord e ficam na memória. O Groovy abre a conversa e escreve um rascunho da resposta; você pressiona Enter. Ele nunca usa o token da sua conta do Discord.",
    "ru": "Выключение микрофона и звука, звонок и кто говорит берутся из приложения Discord на этом ПК, только пока видна плитка Discord или вы просите. Сообщения берутся из уведомлений Windows от Discord и хранятся только в памяти. Groovy открывает беседу и пишет черновик ответа; Enter нажимаете вы. Токен вашей учётной записи Discord никогда не используется.",
    "id": "Bisu, tuli, panggilan, dan siapa yang berbicara diambil dari aplikasi Discord di PC ini, hanya saat ubin Discord tampil atau saat Anda meminta. Pesan berasal dari notifikasi Windows Discord dan hanya disimpan di memori. Groovy membuka percakapan dan menyusun draf balasan; Anda yang menekan Enter. Groovy tidak pernah memakai token akun Discord Anda."
+  },
+  "Discord can't find that channel.": {
+   "zh-Hans": "Discord 找不到那个频道。",
+   "hi": "Discord को वह चैनल नहीं मिला।",
+   "es": "Discord no encuentra ese canal.",
+   "ar": "لا يجد Discord تلك القناة.",
+   "fr": "Discord ne trouve pas ce salon.",
+   "bn": "Discord ওই চ্যানেলটি খুঁজে পাচ্ছে না।",
+   "pt-BR": "O Discord não encontra esse canal.",
+   "ru": "Discord не находит этот канал.",
+   "id": "Discord tidak menemukan saluran itu."
+  },
+  "Discord doesn't know that client ID: copy it again from the Developer Portal (OAuth2 → Client ID).": {
+   "zh-Hans": "Discord 不认识这个客户端 ID：请从开发者门户（OAuth2 → Client ID）重新复制。",
+   "hi": "Discord इस क्लाइंट ID को नहीं पहचानता: इसे Developer Portal (OAuth2 → Client ID) से फिर से कॉपी करें।",
+   "es": "Discord no reconoce ese ID de cliente: cópialo de nuevo desde el Developer Portal (OAuth2 → Client ID).",
+   "ar": "لا يعرف Discord معرّف العميل هذا: انسخه مرة أخرى من Developer Portal ‏(OAuth2 → Client ID).",
+   "fr": "Discord ne reconnaît pas cet ID client : recopiez-le depuis le Developer Portal (OAuth2 → Client ID).",
+   "bn": "Discord এই ক্লায়েন্ট ID চেনে না: Developer Portal (OAuth2 → Client ID) থেকে আবার কপি করুন।",
+   "pt-BR": "O Discord não reconhece esse ID do cliente: copie de novo no Developer Portal (OAuth2 → Client ID).",
+   "ru": "Discord не знает этот Client ID: скопируйте его снова в Developer Portal (OAuth2 → Client ID).",
+   "id": "Discord tidak mengenali client ID itu: salin lagi dari Developer Portal (OAuth2 → Client ID)."
+  },
+  "Discord isn't installed on this PC. Groovy works with the Discord app, not the website.": {
+   "zh-Hans": "这台电脑上没有安装 Discord。Groovy 配合 Discord 应用使用，而不是网页版。",
+   "hi": "इस PC पर Discord इंस्टॉल नहीं है। Groovy Discord ऐप के साथ काम करता है, वेबसाइट के साथ नहीं।",
+   "es": "Discord no está instalado en este PC. Groovy funciona con la app de Discord, no con la web.",
+   "ar": "Discord غير مثبّت على هذا الكمبيوتر. يعمل Groovy مع تطبيق Discord، لا مع الموقع.",
+   "fr": "Discord n'est pas installé sur ce PC. Groovy fonctionne avec l'app Discord, pas le site web.",
+   "bn": "এই PC-তে Discord ইনস্টল করা নেই। Groovy Discord অ্যাপের সঙ্গে কাজ করে, ওয়েবসাইটের সঙ্গে নয়।",
+   "pt-BR": "O Discord não está instalado neste PC. O Groovy funciona com o app do Discord, não com o site.",
+   "ru": "Discord не установлен на этом ПК. Groovy работает с приложением Discord, а не с сайтом.",
+   "id": "Discord belum terpasang di PC ini. Groovy bekerja dengan aplikasi Discord, bukan situs webnya."
+  },
+  "Discord says Groovy asked too often: wait a minute, then try again.": {
+   "zh-Hans": "Discord 说 Groovy 请求太频繁：请等一分钟再试。",
+   "hi": "Discord कहता है कि Groovy ने बहुत बार पूछा: एक मिनट रुककर फिर कोशिश करें।",
+   "es": "Discord dice que Groovy lo pidió demasiadas veces: espera un minuto y vuelve a intentarlo.",
+   "ar": "يقول Discord إن Groovy طلب كثيرًا: انتظر دقيقة ثم حاول مجددًا.",
+   "fr": "Discord dit que Groovy a demandé trop souvent : attendez une minute, puis réessayez.",
+   "bn": "Discord বলছে Groovy খুব ঘন ঘন চেয়েছে: এক মিনিট অপেক্ষা করে আবার চেষ্টা করুন।",
+   "pt-BR": "O Discord diz que o Groovy pediu vezes demais: espere um minuto e tente de novo.",
+   "ru": "Discord говорит, что Groovy обращался слишком часто: подождите минуту и попробуйте снова.",
+   "id": "Discord bilang Groovy terlalu sering meminta: tunggu semenit, lalu coba lagi."
+  },
+  "Discord took too long to join that channel. Try again.": {
+   "zh-Hans": "Discord 加入该频道用时太长。请再试一次。",
+   "hi": "Discord को उस चैनल से जुड़ने में बहुत देर लगी। फिर से कोशिश करें।",
+   "es": "Discord tardó demasiado en entrar a ese canal. Inténtalo de nuevo.",
+   "ar": "استغرق Discord وقتًا طويلًا للانضمام إلى تلك القناة. حاول مجددًا.",
+   "fr": "Discord a mis trop de temps à rejoindre ce salon. Réessayez.",
+   "bn": "ওই চ্যানেলে যোগ দিতে Discord অনেক সময় নিয়েছে। আবার চেষ্টা করুন।",
+   "pt-BR": "O Discord demorou demais para entrar nesse canal. Tente de novo.",
+   "ru": "Discord слишком долго подключался к этому каналу. Попробуйте ещё раз.",
+   "id": "Discord terlalu lama bergabung ke saluran itu. Coba lagi."
+  },
+  "No Discord messages yet. Groovy sees the ones Discord shows as Windows notifications while the Discord tile is on the island.": {
+   "zh-Hans": "还没有 Discord 消息。当 Discord 磁贴在岛上时，Groovy 会看到 Discord 以 Windows 通知显示的消息。",
+   "hi": "अभी कोई Discord संदेश नहीं। जब Discord टाइल आइलैंड पर हो, Groovy वे संदेश देखता है जो Discord Windows सूचनाओं के रूप में दिखाता है।",
+   "es": "Aún no hay mensajes de Discord. Groovy ve los que Discord muestra como notificaciones de Windows mientras el mosaico de Discord está en la isla.",
+   "ar": "لا توجد رسائل Discord بعد. يرى Groovy ما يعرضه Discord كإشعارات Windows أثناء وجود بلاطة Discord على الجزيرة.",
+   "fr": "Pas encore de messages Discord. Groovy voit ceux que Discord affiche en notifications Windows tant que la tuile Discord est sur l'île.",
+   "bn": "এখনও কোনো Discord বার্তা নেই। Discord টাইল আইল্যান্ডে থাকলে Discord যেগুলো Windows বিজ্ঞপ্তি হিসেবে দেখায়, Groovy সেগুলো দেখে।",
+   "pt-BR": "Ainda não há mensagens do Discord. O Groovy vê as que o Discord mostra como notificações do Windows enquanto o bloco do Discord está na ilha.",
+   "ru": "Сообщений Discord пока нет. Groovy видит те, что Discord показывает как уведомления Windows, пока плитка Discord на острове.",
+   "id": "Belum ada pesan Discord. Groovy melihat pesan yang ditampilkan Discord sebagai notifikasi Windows selama ubin Discord ada di pulau."
+  },
+  "Open the Discord app and sign in. Groovy works with the app, not the website.": {
+   "zh-Hans": "打开 Discord 应用并登录。Groovy 配合应用使用，而不是网页版。",
+   "hi": "Discord ऐप खोलें और साइन इन करें। Groovy ऐप के साथ काम करता है, वेबसाइट के साथ नहीं।",
+   "es": "Abre la app de Discord e inicia sesión. Groovy funciona con la app, no con la web.",
+   "ar": "افتح تطبيق Discord وسجّل الدخول. يعمل Groovy مع التطبيق، لا مع الموقع.",
+   "fr": "Ouvrez l'app Discord et connectez-vous. Groovy fonctionne avec l'app, pas le site web.",
+   "bn": "Discord অ্যাপ খুলে সাইন ইন করুন। Groovy অ্যাপের সঙ্গে কাজ করে, ওয়েবসাইটের সঙ্গে নয়।",
+   "pt-BR": "Abra o app do Discord e entre na conta. O Groovy funciona com o app, não com o site.",
+   "ru": "Откройте приложение Discord и войдите. Groovy работает с приложением, а не с сайтом.",
+   "id": "Buka aplikasi Discord dan masuk. Groovy bekerja dengan aplikasinya, bukan situs webnya."
+  },
+  "You said no in Discord. Press Connect to try again.": {
+   "zh-Hans": "你在 Discord 中拒绝了。按“连接”再试一次。",
+   "hi": "आपने Discord में मना कर दिया। फिर से कोशिश करने के लिए Connect दबाएँ।",
+   "es": "Dijiste que no en Discord. Pulsa Conectar para intentarlo de nuevo.",
+   "ar": "رفضتَ في Discord. اضغط «اتصال» للمحاولة مجددًا.",
+   "fr": "Vous avez refusé dans Discord. Appuyez sur Connecter pour réessayer.",
+   "bn": "আপনি Discord-এ না বলেছেন। আবার চেষ্টা করতে Connect চাপুন।",
+   "pt-BR": "Você recusou no Discord. Pressione Conectar para tentar de novo.",
+   "ru": "Вы отказали в Discord. Нажмите «Подключить», чтобы попробовать снова.",
+   "id": "Anda menolak di Discord. Tekan Hubungkan untuk mencoba lagi."
+  },
+  "I couldn't find a voice channel called “{name}”.": {
+   "zh-Hans": "我找不到名为“{name}”的语音频道。",
+   "hi": "मुझे “{name}” नाम का वॉइस चैनल नहीं मिला।",
+   "es": "No encontré un canal de voz llamado “{name}”.",
+   "ar": "لم أجد قناة صوتية باسم “{name}”.",
+   "fr": "Je n'ai pas trouvé de salon vocal nommé « {name} ».",
+   "bn": "“{name}” নামে কোনো ভয়েস চ্যানেল খুঁজে পাইনি।",
+   "pt-BR": "Não encontrei um canal de voz chamado “{name}”.",
+   "ru": "Я не нашёл голосовой канал «{name}».",
+   "id": "Saya tidak menemukan saluran suara bernama “{name}”."
+  },
+  "Joined {channel} on Discord.": {
+   "zh-Hans": "已在 Discord 加入 {channel}。",
+   "hi": "Discord पर {channel} से जुड़ गए।",
+   "es": "Entraste a {channel} en Discord.",
+   "ar": "انضممتَ إلى {channel} على Discord.",
+   "fr": "Vous avez rejoint {channel} sur Discord.",
+   "bn": "Discord-এ {channel}-এ যোগ দিয়েছেন।",
+   "pt-BR": "Você entrou em {channel} no Discord.",
+   "ru": "Вы подключились к {channel} в Discord.",
+   "id": "Bergabung ke {channel} di Discord."
+  },
+  "Nobody's talking right now in {channel}.": {
+   "zh-Hans": "{channel} 里现在没人说话。",
+   "hi": "{channel} में अभी कोई नहीं बोल रहा।",
+   "es": "Nadie está hablando ahora en {channel}.",
+   "ar": "لا أحد يتحدث الآن في {channel}.",
+   "fr": "Personne ne parle en ce moment dans {channel}.",
+   "bn": "{channel}-এ এখন কেউ কথা বলছে না।",
+   "pt-BR": "Ninguém está falando agora em {channel}.",
+   "ru": "Сейчас в {channel} никто не говорит.",
+   "id": "Tidak ada yang berbicara sekarang di {channel}."
+  },
+  "Talking now: {names}.": {
+   "zh-Hans": "正在说话：{names}。",
+   "hi": "अभी बोल रहे हैं: {names}।",
+   "es": "Hablando ahora: {names}.",
+   "ar": "يتحدث الآن: {names}.",
+   "fr": "En train de parler : {names}.",
+   "bn": "এখন কথা বলছেন: {names}।",
+   "pt-BR": "Falando agora: {names}.",
+   "ru": "Сейчас говорят: {names}.",
+   "id": "Sedang berbicara: {names}."
+  },
+  "{who} in {channel} on {place}: {text}": {
+   "zh-Hans": "{who}（{place} 的 {channel}）：{text}",
+   "hi": "{place} के {channel} में {who}: {text}",
+   "es": "{who} en {channel} de {place}: {text}",
+   "ar": "{who} في {channel} على {place}: {text}",
+   "fr": "{who} dans {channel} sur {place} : {text}",
+   "bn": "{place}-এর {channel}-এ {who}: {text}",
+   "pt-BR": "{who} em {channel} no {place}: {text}",
+   "ru": "{who} в {channel} на {place}: {text}",
+   "id": "{who} di {channel} pada {place}: {text}"
+  },
+  "{who} in {place}: {text}": {
+   "zh-Hans": "{who}（{place}）：{text}",
+   "hi": "{place} में {who}: {text}",
+   "es": "{who} en {place}: {text}",
+   "ar": "{who} في {place}: {text}",
+   "fr": "{who} dans {place} : {text}",
+   "bn": "{place}-এ {who}: {text}",
+   "pt-BR": "{who} em {place}: {text}",
+   "ru": "{who} в {place}: {text}",
+   "id": "{who} di {place}: {text}"
+  },
+  "{who}: {text}": {
+   "zh-Hans": "{who}：{text}",
+   "hi": "{who}: {text}",
+   "es": "{who}: {text}",
+   "ar": "{who}: {text}",
+   "fr": "{who} : {text}",
+   "bn": "{who}: {text}",
+   "pt-BR": "{who}: {text}",
+   "ru": "{who}: {text}",
+   "id": "{who}: {text}"
   }
  }
 }
