@@ -6,15 +6,15 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter};
 
 use super::analyze::{self, ProjectProfile};
 use super::cli::{self, Installed, Scope};
+use super::native::{self, LockEntry, Repo};
 use super::recommend::{self, Candidate, Recommendations};
-use super::store::{self, HistoryEntry, UpdateCheck};
+use super::store::{self, HistoryEntry, SourceRecord};
 
 /// Agents Groovy offers to install for; the CLI knows many more.
 pub const AGENTS: &[(&str, &str)] = &[
@@ -47,6 +47,8 @@ pub struct Status {
     pub cli_version: String,
     pub agents: Vec<(String, String)>,
     pub platform: String,
+    /// Windows Package Manager is there (one of the two ways to install Node.js).
+    pub winget: bool,
 }
 
 #[tauri::command]
@@ -60,30 +62,32 @@ pub async fn skills_status() -> Status {
         cli_version: cli::CLI_VERSION.into(),
         agents: AGENTS.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect(),
         platform: if cfg!(windows) { "windows" } else { "linux" }.into(),
+        winget: super::node::winget_available(),
     }
 }
 
-/// The user clicked "Install Node.js": winget on Windows (the system asks for
-/// approval again), else nodejs.org's download page.
+/// The user chose how to install Node.js and clicked Install: "winget"
+/// (Windows asks for approval) or "official" (nodejs.org's installer, checked,
+/// then opened for them to click through). Elsewhere, or when neither is
+/// possible, nodejs.org's download page opens. "installed" or "opened".
 #[tauri::command]
-pub async fn skills_install_node() -> Result<String, String> {
+pub async fn skills_install_node(method: Option<String>) -> Result<String, String> {
     #[cfg(windows)]
     {
-        let winget = blocking(|| {
-            let mut c = std::process::Command::new("winget");
-            c.args(["install", "--id", "OpenJS.NodeJS.LTS", "-e", "--accept-package-agreements", "--accept-source-agreements", "--disable-interactivity"]);
-            c.output().map_err(|e| e.to_string())
-        })
-        .await;
-        if let Ok(out) = winget {
-            if out.status.success() {
-                audit("node installed", serde_json::json!({ "with": "winget" }));
-                return Ok("installed".into());
-            }
-        }
+        let r = match method.as_deref() {
+            Some("winget") if super::node::winget_available() => super::node::with_winget().await,
+            Some("winget") | Some("official") | None => super::node::with_official_installer().await,
+            Some(_) => Err("Unknown way to install Node.js.".into()),
+        };
+        audit("node install", serde_json::json!({ "with": method, "ok": r.is_ok() }));
+        return r.map(|_| "installed".into());
     }
-    crate::platform::open_url("https://nodejs.org/en/download");
-    Ok("opened".into())
+    #[cfg(not(windows))]
+    {
+        let _ = method;
+        crate::platform::open_url("https://nodejs.org/en/download");
+        Ok("opened".into())
+    }
 }
 
 // ── Projects ─────────────────────────────────────────────────────────────────
@@ -141,40 +145,112 @@ pub async fn skills_pick_project(app: AppHandle) -> Result<Option<String>, Strin
 pub struct SkillView {
     #[serde(flatten)]
     pub installed: Installed,
+    /// One or two lines: its frontmatter's description, else a line of its body.
     pub description: String,
+    /// The description was made up from the body (the SKILL.md has none).
+    pub description_guessed: bool,
     pub skill_md: Option<String>,
-    /// The user changed it since Groovy installed or updated it.
+    /// The user changed it since Groovy (or the CLI) installed or updated it.
     pub edited: bool,
     pub allowed_tools: Vec<String>,
+    /// Files in it that agents may run.
+    pub scripts: Vec<String>,
+    /// When it was added or last updated (ms): Groovy's record, else its files' dates.
+    pub updated_at: Option<u64>,
 }
 
-fn describe(i: Installed, state: &store::ProjectState) -> SkillView {
-    let md = Path::new(&i.path).join("SKILL.md");
+fn home() -> PathBuf {
+    crate::platform::home_dir()
+}
+
+/// Whether the user changed a skill since it was written: against Groovy's
+/// hash, else the CLI's (in its lock); None when neither knows.
+fn edited(i: &Installed, state: &store::ProjectState, lock: Option<&LockEntry>) -> Option<bool> {
+    let dir = Path::new(&i.path);
+    // Every copy Groovy wrote (one per agent folder): a change to any is an edit.
+    let copies: Vec<(&String, &String)> = state
+        .hashes
+        .iter()
+        .filter(|(k, _)| Path::new(k.as_str()).file_name() == dir.file_name() && Path::new(k.as_str()).is_dir())
+        .collect();
+    if !copies.is_empty() {
+        return Some(copies.iter().any(|(k, h)| store::hash_dir(Path::new(k.as_str())).as_deref() != Some(h.as_str())));
+    }
+    let want = lock.and_then(|l| l.computed_hash.as_deref())?;
+    Some(native::cli_hash(dir).as_deref() != Some(want))
+}
+
+fn describe(mut i: Installed, state: &store::ProjectState, lock: &std::collections::BTreeMap<String, LockEntry>) -> SkillView {
+    let dir = PathBuf::from(&i.path);
+    let md = dir.join("SKILL.md");
     let text = std::fs::read_to_string(&md).unwrap_or_default();
     let fm = super::frontmatter(&text).unwrap_or_default();
-    let edited = state.hashes.get(&i.path).is_some_and(|h| store::hash_dir(Path::new(&i.path)).as_deref() != Some(h.as_str()));
+    let record = state.sources.get(&i.name);
+    if i.source.is_none() {
+        if let Some(r) = record {
+            i.source = Some(r.source.clone());
+            i.source_type = Some("github".into());
+            i.source_url = Some(format!("https://github.com/{}", r.source));
+        }
+    }
+    let (description, guessed) = match fm.description {
+        Some(d) => (super::cut(&d, 300), false),
+        None => (super::fallback_description(&text), true),
+    };
+    let mut scripts = Vec::new();
+    let mut stack = vec![dir.clone()];
+    while let Some(d) = stack.pop() {
+        for e in std::fs::read_dir(&d).into_iter().flatten().flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                if stack.len() < 50 {
+                    stack.push(p);
+                }
+            } else if let Ok(rel) = p.strip_prefix(&dir) {
+                let rel = rel.to_string_lossy().replace('\\', "/");
+                if super::is_script(&rel) && scripts.len() < 20 {
+                    scripts.push(rel);
+                }
+            }
+        }
+    }
+    scripts.sort();
+    let updated_at = record.map(|r| r.at).or_else(|| native::changed_at(&dir));
     SkillView {
-        description: fm.description.unwrap_or_default(),
+        description,
+        description_guessed: guessed,
         skill_md: md.is_file().then(|| md.to_string_lossy().into_owned()),
-        edited,
+        edited: edited(&i, state, lock.get(&i.name)).unwrap_or(false),
         allowed_tools: fm.allowed_tools,
+        scripts,
+        updated_at,
         installed: i,
     }
 }
 
+/// The skills on disk (no Node.js needed).
 fn list_blocking(project: &Path, scope: Scope) -> Result<Vec<Installed>, String> {
-    let out = cli::run(project, &cli::list_args(scope))?;
-    cli::parse_list(&out.stdout)
+    Ok(native::list(project, scope, &home()))
+}
+
+fn scope_lock(project: &Path, scope: Scope) -> std::collections::BTreeMap<String, LockEntry> {
+    match scope {
+        Scope::Project => native::read_lock(&native::lock_path(project)),
+        Scope::Global => native::read_lock(&native::global_lock_path(&home())),
+    }
 }
 
 #[tauri::command]
 pub async fn skills_list(project: String, scope: Option<Scope>) -> Result<Vec<SkillView>, String> {
     let project = super::project_dir(&project)?;
     let scope = scope.unwrap_or_default();
-    let p = project.clone();
-    let list = blocking(move || list_blocking(&p, scope)).await?;
-    let state = store::load(&project);
-    Ok(list.into_iter().map(|i| describe(i, &state)).collect())
+    blocking(move || {
+        let list = list_blocking(&project, scope)?;
+        let state = store::load(&project);
+        let lock = scope_lock(&project, scope);
+        Ok(list.into_iter().map(|i| describe(i, &state, &lock)).collect())
+    })
+    .await
 }
 
 // ── Search and preview ───────────────────────────────────────────────────────
@@ -230,33 +306,6 @@ fn previewed(token: &str, source: &str, skill: &str) -> bool {
     PREVIEWS.lock().unwrap().as_ref().and_then(|m| m.get(token)).is_some_and(|(s, k)| s == source && k == skill)
 }
 
-/// "owner/repo", "https://github.com/owner/repo(.git)", ".../tree/<ref>/<path>" →
-/// (owner, repo, ref, subpath).
-pub fn github_source(source: &str) -> Option<(String, String, String, String)> {
-    let s = source.trim().trim_end_matches('/');
-    let rest = s.strip_prefix("https://github.com/").or_else(|| s.strip_prefix("github.com/")).unwrap_or(s);
-    if rest.contains("://") || rest.starts_with('.') || rest.starts_with('/') || rest.contains('\\') {
-        return None;
-    }
-    let parts: Vec<&str> = rest.split('/').collect();
-    if parts.len() < 2 {
-        return None;
-    }
-    let ok = |x: &str| !x.is_empty() && x.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
-    let owner = parts[0];
-    let repo = parts[1].trim_end_matches(".git");
-    if !ok(owner) || !ok(repo) {
-        return None;
-    }
-    if parts.len() == 2 {
-        return Some((owner.into(), repo.into(), "HEAD".into(), String::new()));
-    }
-    if parts.len() >= 4 && parts[2] == "tree" && ok(parts[3]) {
-        return Some((owner.into(), repo.into(), parts[3].into(), parts[4..].join("/")));
-    }
-    None
-}
-
 /// In a repository's file list, the folder of `skill` (the one whose SKILL.md
 /// sits in a folder named after it, or whose frontmatter we can't see yet: the
 /// best path match), under `sub`.
@@ -281,50 +330,35 @@ pub fn find_skill_dir(paths: &[String], skill: &str, sub: &str) -> Option<String
     best.map(|p| p.trim_end_matches("SKILL.md").trim_end_matches('/').to_string())
 }
 
-async fn github_preview(owner: &str, repo: &str, reference: &str, sub: &str, skill: &str) -> Result<(String, String, Vec<String>), String> {
-    let client = reqwest::Client::builder().timeout(Duration::from_secs(20)).build().map_err(|e| e.to_string())?;
-    let auth = |r: reqwest::RequestBuilder| match crate::secrets::get("github-token").filter(|t| !t.trim().is_empty()) {
-        Some(t) => r.bearer_auth(t),
-        None => r,
-    };
-    let tree_url = format!("https://api.github.com/repos/{owner}/{repo}/git/trees/{reference}?recursive=1");
-    let resp = auth(client.get(&tree_url).header("User-Agent", "Groovy").header("Accept", "application/vnd.github+json"))
-        .send()
-        .await
-        .map_err(|e| format!("GitHub could not be reached: {e}"))?;
-    if !resp.status().is_success() {
-        return Err(format!("GitHub answered {} for {owner}/{repo}.", resp.status()));
-    }
-    let tree: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
-    let paths: Vec<String> = tree["tree"]
-        .as_array()
-        .map(|a| a.iter().filter(|e| e["type"] == "blob").filter_map(|e| e["path"].as_str().map(String::from)).collect())
-        .unwrap_or_default();
-    let dir = find_skill_dir(&paths, skill, sub).ok_or_else(|| format!("No skill named {skill} in {owner}/{repo}."))?;
+async fn github_preview(repo: &Repo, skill: &str) -> Result<(String, String, Vec<String>), String> {
+    let entries = native::tree(repo, false).await?;
+    let paths: Vec<String> = entries.iter().filter(|e| e.blob).map(|e| e.path.clone()).collect();
+    let dir = find_skill_dir(&paths, skill, &repo.sub).ok_or_else(|| format!("No skill named {skill} in {}.", repo.slug()))?;
     let md_path = if dir.is_empty() { "SKILL.md".to_string() } else { format!("{dir}/SKILL.md") };
-    let raw = format!("https://raw.githubusercontent.com/{owner}/{repo}/{reference}/{md_path}");
-    let resp = auth(client.get(&raw).header("User-Agent", "Groovy")).send().await.map_err(|e| e.to_string())?;
-    if !resp.status().is_success() {
-        return Err(format!("GitHub answered {} for {md_path}.", resp.status()));
-    }
-    let content = resp.text().await.map_err(|e| e.to_string())?;
+    let content = String::from_utf8_lossy(&native::fetch_all(repo, vec![md_path.clone()]).await?.remove(0)).into_owned();
     if content.len() > 1_000_000 {
         return Err("This SKILL.md is too large to show.".into());
     }
     let prefix = if dir.is_empty() { String::new() } else { format!("{dir}/") };
     let files: Vec<String> = paths.iter().filter_map(|p| p.strip_prefix(&prefix).map(String::from)).filter(|p| p != "SKILL.md").take(200).collect();
-    Ok((format!("https://github.com/{owner}/{repo}/blob/{reference}/{md_path}"), content, files))
+    Ok((format!("https://github.com/{}/blob/{}/{md_path}", repo.slug(), repo.reference), content, files))
 }
 
-fn local_preview(source: &str, skill: &str) -> Result<(String, String, Vec<String>), String> {
+/// The folder of a local source holding `skill`.
+fn local_skill_dir(source: &str, skill: &str) -> Result<PathBuf, String> {
     let root = PathBuf::from(source);
     if !root.is_absolute() || !root.is_dir() {
         return Err("Only GitHub sources and local folders can be previewed.".into());
     }
-    let candidates = [root.join(skill).join("SKILL.md"), root.join("skills").join(skill).join("SKILL.md"), root.join(".claude/skills").join(skill).join("SKILL.md"), root.join("SKILL.md")];
-    let md = candidates.iter().find(|p| p.is_file()).ok_or_else(|| format!("No skill named {skill} in {source}."))?;
-    let dir = md.parent().unwrap();
-    let content = std::fs::read_to_string(md).map_err(|e| e.to_string())?;
+    let candidates = [root.join(skill), root.join("skills").join(skill), root.join(".claude/skills").join(skill), root.clone()];
+    candidates.into_iter().find(|p| p.join("SKILL.md").is_file()).ok_or_else(|| format!("No skill named {skill} in {source}."))
+}
+
+fn local_preview(source: &str, skill: &str) -> Result<(String, String, Vec<String>), String> {
+    let skill_dir = local_skill_dir(source, skill)?;
+    let md = skill_dir.join("SKILL.md");
+    let dir = skill_dir.as_path();
+    let content = std::fs::read_to_string(&md).map_err(|e| e.to_string())?;
     let mut files = Vec::new();
     let mut stack = vec![dir.to_path_buf()];
     while let Some(d) = stack.pop() {
@@ -349,8 +383,8 @@ pub async fn skills_preview(source: String, skill: String, installs: Option<u64>
     if !cli::valid_source(&source) || !cli::valid_skill(&skill) {
         return Err("Not a valid skill.".into());
     }
-    let (url, content, files) = match github_source(&source) {
-        Some((owner, repo, reference, sub)) => github_preview(&owner, &repo, &reference, &sub, &skill).await?,
+    let (url, content, files) = match native::parse_repo(&source) {
+        Some(repo) => github_preview(&repo, &skill).await?,
         None => {
             let (s, k) = (source.clone(), skill.clone());
             blocking(move || local_preview(&s, &k)).await?
@@ -360,6 +394,50 @@ pub async fn skills_preview(source: String, skill: String, installs: Option<u64>
     let scripts = files.iter().filter(|f| super::is_script(f)).cloned().collect();
     let token = remember_preview(&source, &skill, &content);
     Ok(Preview { source, skill, url, content, frontmatter, files, scripts, installs, token })
+}
+
+/// What « Add from GitHub » found in a repository.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RepoScan {
+    /// "owner/repo"
+    pub repo: String,
+    pub reference: String,
+    pub folder: String,
+    pub skills: Vec<Preview>,
+    /// How many skills the repository has in all (only the first 40 are shown).
+    pub total: usize,
+}
+
+/// Looks for skills in a GitHub repository (or one of its folders), with each
+/// one's SKILL.md, files and scripts, ready to install. No token needed.
+#[tauri::command]
+pub async fn skills_scan_repo(input: String) -> Result<RepoScan, String> {
+    let repo = native::parse_repo(&input).ok_or("Type a GitHub repository as owner/repo, or paste its link.")?;
+    let (found, total) = native::scan(&repo).await?;
+    let skills = found
+        .into_iter()
+        .filter(|f| cli::valid_skill(&f.name))
+        .map(|f| {
+            let source = repo.source_for(&f.dir);
+            let frontmatter = super::frontmatter(&f.content).unwrap_or_default();
+            let scripts = f.files.iter().filter(|x| super::is_script(x)).cloned().collect();
+            let md = if f.dir.is_empty() { "SKILL.md".to_string() } else { format!("{}/SKILL.md", f.dir) };
+            let token = remember_preview(&source, &f.name, &f.content);
+            Preview {
+                url: format!("https://github.com/{}/blob/{}/{md}", repo.slug(), repo.reference),
+                source, skill: f.name, content: f.content, frontmatter, files: f.files, scripts, installs: None, token,
+            }
+        })
+        .collect();
+    Ok(RepoScan { repo: repo.slug(), reference: repo.reference.clone(), folder: repo.sub.clone(), skills, total })
+}
+
+/// Whether a token for private repositories is saved: the Skills page's own,
+/// or the GitHub integration's (used when there's no own one).
+#[tauri::command]
+pub fn skills_token_present() -> serde_json::Value {
+    serde_json::json!({ "own": crate::secrets::present("skills-github-token"), "github": crate::secrets::present("github-token") })
 }
 
 // ── Install, remove, update ──────────────────────────────────────────────────
@@ -388,6 +466,80 @@ fn record_hashes(project: &Path, state: &mut store::ProjectState, scope: Scope, 
     }
 }
 
+/// The agents' folders (in the project) a skill is written to, once each.
+fn target_dirs(project: &Path, agents: &[String]) -> Vec<PathBuf> {
+    let mut v: Vec<PathBuf> = Vec::new();
+    for a in agents {
+        let d = project.join(native::agent_dir(a));
+        if !v.contains(&d) {
+            v.push(d);
+        }
+    }
+    v
+}
+
+/// Writes a skill's files into each folder and records it: Groovy's hash and
+/// source, and the CLI's lock entry (with the CLI's folder hash).
+fn write_installed(project: &Path, name: &str, dirs: &[PathBuf], files: &[(String, Vec<u8>)], record: Option<SourceRecord>, mut lock: LockEntry, state: &mut store::ProjectState) -> Result<(), String> {
+    for d in dirs {
+        let target = d.join(name);
+        native::write_skill(&target, files)?;
+        if let Some(h) = store::hash_dir(&target) {
+            state.hashes.insert(target.to_string_lossy().into_owned(), h);
+        }
+    }
+    if let Some(first) = dirs.first() {
+        lock.computed_hash = native::cli_hash(&first.join(name));
+    }
+    native::lock_set(project, name, Some(&lock))?;
+    match record {
+        Some(r) => {
+            state.sources.insert(name.to_string(), r);
+        }
+        None => {
+            state.sources.remove(name);
+        }
+    }
+    Ok(())
+}
+
+/// Adds one previewed skill without Node.js: from GitHub (the folder the
+/// preview showed) or from a folder on this PC.
+async fn install_native(project: &Path, source: &str, skill: &str, agents: &[String]) -> Result<String, String> {
+    let dirs = target_dirs(project, agents);
+    let (files, record, lock) = match native::parse_repo(source) {
+        Some(repo) => {
+            let entries = native::tree(&repo, false).await?;
+            let paths: Vec<String> = entries.iter().filter(|e| e.blob).map(|e| e.path.clone()).collect();
+            let dir = find_skill_dir(&paths, skill, &repo.sub).ok_or_else(|| format!("No skill named {skill} in {}.", repo.slug()))?;
+            let (files, sha) = native::download(&repo, &dir, false).await?;
+            let md = if dir.is_empty() { "SKILL.md".to_string() } else { format!("{dir}/SKILL.md") };
+            let record = SourceRecord { source: repo.slug(), reference: repo.reference.clone(), dir, tree_sha: sha, at: store::now_ms() };
+            let lock = LockEntry {
+                source: repo.slug(),
+                reference: (repo.reference != "HEAD").then(|| repo.reference.clone()),
+                source_type: "github".into(),
+                skill_path: Some(md),
+                ..Default::default()
+            };
+            (files, Some(record), lock)
+        }
+        None => {
+            let (s, k) = (source.to_string(), skill.to_string());
+            let files = blocking(move || native::read_folder(&local_skill_dir(&s, &k)?)).await?;
+            (files, None, LockEntry { source: source.to_string(), source_type: "local".into(), ..Default::default() })
+        }
+    };
+    let (p, name) = (project.to_path_buf(), skill.to_string());
+    blocking(move || {
+        let mut state = store::load(&p);
+        write_installed(&p, &name, &dirs, &files, record, lock, &mut state)?;
+        store::save(&p, &state)?;
+        Ok(dirs.first().map(|d| d.join(&name).to_string_lossy().into_owned()).unwrap_or_default())
+    })
+    .await
+}
+
 #[tauri::command]
 pub async fn skills_install(app: AppHandle, request: InstallRequest) -> Result<Vec<cli::AddResult>, String> {
     let project = super::project_dir(&request.project)?;
@@ -396,52 +548,81 @@ pub async fn skills_install(app: AppHandle, request: InstallRequest) -> Result<V
     {
         return Err("Look at each skill before installing it.".into());
     }
-    let agents = if request.agents.is_empty() { vec!["claude-code".to_string()] } else { request.agents.clone() };
-    let args = cli::add_args(&request.source, &request.skills, &agents, request.scope, cfg!(windows))?;
-    let p = project.clone();
-    let req = request.clone();
-    let results = blocking(move || {
-        let out = cli::run(&p, &args)?;
-        let results = cli::parse_add(&out.stdout)?;
-        let installed: Vec<String> = results.iter().filter(|r| r.status == "installed").filter_map(|r| r.name.clone()).collect();
-        let mut state = store::load(&p);
-        record_hashes(&p, &mut state, req.scope, &installed);
-        if !installed.is_empty() {
-            state.record(HistoryEntry {
-                at: store::now_ms(), action: "install".into(), skills: installed, source: Some(req.source.clone()),
-                agents: agents.clone(), global: req.scope == Scope::Global, backups: vec![], previous: None, undone: false,
-            });
+    if !cli::valid_source(&request.source) || !request.skills.iter().all(|s| cli::valid_skill(s)) {
+        return Err("Not a valid skill.".into());
+    }
+    if request.scope == Scope::Global {
+        return Err("Skills are added to a project here.".into());
+    }
+    let agents: Vec<String> = if request.agents.is_empty() { vec!["claude-code".to_string()] } else { request.agents.clone() };
+    if let Some(bad) = agents.iter().find(|a| !AGENTS.iter().any(|(id, _)| id == a)) {
+        return Err(format!("Not an agent Groovy knows: {bad}"));
+    }
+    let mut results = Vec::new();
+    let mut installed = Vec::new();
+    for skill in &request.skills {
+        match install_native(&project, &request.source, skill, &agents).await {
+            Ok(path) => {
+                installed.push(skill.clone());
+                results.push(cli::AddResult { name: Some(skill.clone()), status: "installed".into(), path: Some(path), reason: None, error: None });
+            }
+            Err(e) => results.push(cli::AddResult { name: Some(skill.clone()), status: "failed".into(), path: None, reason: None, error: Some(e) }),
         }
-        store::save(&p, &state)?;
-        Ok(results)
-    })
-    .await?;
+    }
+    if !installed.is_empty() {
+        let (p, source, agents) = (project.clone(), request.source.clone(), agents.clone());
+        blocking(move || {
+            let mut state = store::load(&p);
+            state.record(HistoryEntry {
+                at: store::now_ms(), action: "install".into(), skills: installed, source: Some(source),
+                agents, global: false, backups: vec![], previous: None, undone: false,
+            });
+            store::save(&p, &state)
+        })
+        .await?;
+    }
     remember_project(&project);
     audit("skills installed", serde_json::json!({ "project": project, "source": request.source, "skills": request.skills }));
     let _ = app.emit("skills-changed", project.to_string_lossy());
     Ok(results)
 }
 
-fn remove_blocking(project: &Path, skills: &[String], agents: &[String], scope: Scope, record: bool) -> Result<Vec<(String, String)>, String> {
-    let args = cli::remove_args(skills, agents, scope)?;
-    // Back up first, so undo works.
-    let list = list_blocking(project, scope)?;
+/// Removes skills from every agent folder (copies kept in the project's
+/// skills trash first) and from the CLI's lock. Returns (copy, original) pairs.
+fn remove_blocking(project: &Path, skills: &[String], _agents: &[String], scope: Scope, record: bool) -> Result<Vec<(String, String)>, String> {
+    if let Some(bad) = skills.iter().find(|s| !cli::valid_skill(s)) {
+        return Err(format!("Not a valid skill name: {bad}"));
+    }
+    let home = home();
     let stamp = store::now_ms();
     let mut backups = Vec::new();
-    for i in list.iter().filter(|i| skills.contains(&i.name)) {
-        let to = store::trash(project).join(stamp.to_string()).join(&i.name);
-        store::copy_dir(Path::new(&i.path), &to)?;
-        backups.push((to.to_string_lossy().into_owned(), i.path.clone()));
+    let mut lock_before: Option<String> = None;
+    for name in skills {
+        let locs = native::locations(project, scope, &home, name);
+        for (i, loc) in locs.iter().enumerate() {
+            let to = store::trash(project).join(stamp.to_string()).join(i.to_string()).join(name);
+            store::copy_dir(loc, &to)?;
+            backups.push((to.to_string_lossy().into_owned(), loc.to_string_lossy().into_owned()));
+        }
+        for loc in &locs {
+            native::remove_path(loc)?;
+        }
+        if scope == Scope::Project {
+            let before = native::lock_set(project, name, None)?;
+            if lock_before.is_none() {
+                lock_before = before;
+            }
+        }
     }
-    cli::run(project, &args)?;
     let mut state = store::load(project);
     for (_, original) in &backups {
         state.hashes.remove(original);
     }
     if record {
         state.record(HistoryEntry {
-            at: stamp, action: "remove".into(), skills: skills.to_vec(), source: None, agents: agents.to_vec(),
-            global: scope == Scope::Global, backups: backups.clone(), previous: None, undone: false,
+            at: stamp, action: "remove".into(), skills: skills.to_vec(), source: None, agents: vec![],
+            global: scope == Scope::Global, backups: backups.clone(),
+            previous: lock_before.map(|t| (native::lock_path(project).to_string_lossy().into_owned(), t)), undone: false,
         });
     }
     store::save(project, &state)?;
@@ -458,48 +639,199 @@ pub async fn skills_remove(app: AppHandle, project: String, skills: Vec<String>,
     Ok(())
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UpdateReport {
     pub updated: Vec<String>,
-    /// Skipped: the user edited them (or Groovy never saw them unedited).
+    /// Skipped: the user edited them (or nobody knows whether they did).
     pub kept: Vec<String>,
+    /// Already the newest.
+    pub current: Vec<String>,
+    /// Added by the skills CLI from outside GitHub: they need Node.js to update.
+    pub needs_node: Vec<String>,
+    /// (skill, reason)
+    pub failed: Vec<(String, String)>,
     pub output: String,
 }
 
-/// Updates the project's skills, except those the user edited unless they're
-/// listed in `overwrite`.
+/// Where an installed skill can be updated from on GitHub: the repository,
+/// its folder there, and the folder's sha when Groovy wrote it (None: written
+/// by the CLI, so not known).
+fn github_origin(name: &str, state: &store::ProjectState, lock: Option<&LockEntry>) -> Option<(Repo, String, Option<String>)> {
+    if let Some(r) = state.sources.get(name) {
+        let mut repo = native::parse_repo(&r.source)?;
+        repo.reference = r.reference.clone();
+        repo.sub = r.dir.clone();
+        return Some((repo, r.dir.clone(), Some(r.tree_sha.clone()).filter(|s| !s.is_empty())));
+    }
+    let l = lock?;
+    if l.source_type != "github" {
+        return None;
+    }
+    let mut repo = native::parse_repo(&l.source)?;
+    if let Some(r) = &l.reference {
+        repo.reference = r.clone();
+    }
+    let dir = l.skill_path.as_deref()?.strip_suffix("SKILL.md")?.trim_end_matches('/').to_string();
+    repo.sub = dir.clone();
+    Some((repo, dir, None))
+}
+
+/// Whether updating may overwrite this skill: unchanged since it was written.
+fn clean(i: &Installed, state: &store::ProjectState, lock: Option<&LockEntry>) -> bool {
+    edited(i, state, lock) == Some(false)
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateInfo {
+    pub name: String,
+    /// "current", "available", "unknown" (Update fetches the newest anyway),
+    /// "gone" (no longer in its repository), "node" (needs the skills CLI),
+    /// "local" (made here: nothing to update from), "error".
+    pub state: String,
+    pub edited: bool,
+    pub detail: Option<String>,
+}
+
+/// Asks GitHub, once per repository, whether each skill has a newer version.
 #[tauri::command]
-pub async fn skills_update(app: AppHandle, project: String, overwrite: Option<Vec<String>>, scope: Option<Scope>) -> Result<UpdateReport, String> {
+pub async fn skills_check_updates(project: String) -> Result<Vec<UpdateInfo>, String> {
     let project = super::project_dir(&project)?;
-    let scope = scope.unwrap_or_default();
+    let p = project.clone();
+    let (list, state, lock) = blocking(move || Ok((list_blocking(&p, Scope::Project)?, store::load(&p), scope_lock(&p, Scope::Project)))).await?;
+    let mut trees: std::collections::HashMap<String, Result<Vec<native::Entry>, String>> = std::collections::HashMap::new();
+    let mut out = Vec::new();
+    for i in &list {
+        let l = lock.get(&i.name);
+        let edited = edited(i, &state, l).unwrap_or(false);
+        let info = |s: &str, detail: Option<String>| UpdateInfo { name: i.name.clone(), state: s.into(), edited, detail };
+        let Some((repo, dir, sha)) = github_origin(&i.name, &state, l) else {
+            out.push(info(if l.is_some_and(|l| l.source_type != "local") { "node" } else { "local" }, None));
+            continue;
+        };
+        let key = format!("{}@{}", repo.slug(), repo.reference);
+        if !trees.contains_key(&key) {
+            trees.insert(key.clone(), native::tree(&repo, true).await);
+        }
+        match &trees[&key] {
+            Err(e) => out.push(info("error", Some(e.clone()))),
+            Ok(entries) => match (native::dir_sha(entries, &dir), sha) {
+                (None, _) => out.push(info("gone", None)),
+                (Some(now), Some(was)) => out.push(info(if now == was { "current" } else { "available" }, None)),
+                (Some(_), None) => out.push(info("unknown", None)),
+            },
+        }
+    }
+    Ok(out)
+}
+
+/// Updates the project's skills (all, or `skills`) from GitHub, except those
+/// the user edited unless they're listed in `overwrite`. The old versions go
+/// to the skills trash, so Undo brings them back.
+#[tauri::command]
+pub async fn skills_update(app: AppHandle, project: String, overwrite: Option<Vec<String>>, scope: Option<Scope>, skills: Option<Vec<String>>) -> Result<UpdateReport, String> {
+    let project = super::project_dir(&project)?;
+    if scope.unwrap_or_default() == Scope::Global {
+        return Err("Skills are updated per project here.".into());
+    }
     let overwrite = overwrite.unwrap_or_default();
     let p = project.clone();
-    let report = blocking(move || {
-        let list = list_blocking(&p, scope)?;
-        let mut state = store::load(&p);
-        let (mut go, mut kept) = (Vec::new(), Vec::new());
-        for i in list.iter().filter(|i| i.source.is_some()) {
-            let check = store::update_check(state.hashes.get(&i.path).map(String::as_str), store::hash_dir(Path::new(&i.path)).as_deref());
-            if check == UpdateCheck::Clean || overwrite.contains(&i.name) {
-                go.push(i.name.clone());
-            } else {
-                kept.push(i.name.clone());
+    let (list, state, lock) = blocking(move || Ok((list_blocking(&p, Scope::Project)?, store::load(&p), scope_lock(&p, Scope::Project)))).await?;
+    let mut report = UpdateReport::default();
+    let mut via_cli = Vec::new();
+    let mut jobs = Vec::new();
+    for i in list.iter().filter(|i| skills.as_ref().is_none_or(|s| s.contains(&i.name))) {
+        let l = lock.get(&i.name);
+        let origin = github_origin(&i.name, &state, l);
+        if origin.is_none() && !l.is_some_and(|l| l.source_type != "local") {
+            continue; // made here: nothing to update from
+        }
+        if !clean(i, &state, l) && !overwrite.contains(&i.name) {
+            report.kept.push(i.name.clone());
+            continue;
+        }
+        match origin {
+            Some(o) => jobs.push((i.clone(), o)),
+            None => via_cli.push(i.name.clone()),
+        }
+    }
+    let stamp = store::now_ms();
+    let mut backups = Vec::new();
+    for (i, (repo, dir, sha)) in jobs {
+        let (files, now_sha) = match native::download(&repo, &dir, false).await {
+            Ok(x) => x,
+            Err(e) => {
+                report.failed.push((i.name.clone(), e));
+                continue;
             }
+        };
+        if sha.as_deref() == Some(now_sha.as_str()) {
+            report.current.push(i.name.clone());
+            continue;
         }
-        if go.is_empty() {
-            return Ok(UpdateReport { updated: vec![], kept, output: String::new() });
+        let (p, name) = (project.clone(), i.name.clone());
+        let record = SourceRecord { source: repo.slug(), reference: repo.reference.clone(), dir: dir.clone(), tree_sha: now_sha, at: store::now_ms() };
+        let mut lock_entry = lock.get(&i.name).cloned().unwrap_or_else(|| LockEntry { source: repo.slug(), source_type: "github".into(), ..Default::default() });
+        lock_entry.skill_path = Some(if dir.is_empty() { "SKILL.md".into() } else { format!("{dir}/SKILL.md") });
+        let n = backups.len();
+        let done = blocking(move || {
+            let locs = native::locations(&p, Scope::Project, &home(), &name);
+            let mut saved = Vec::new();
+            for (k, loc) in locs.iter().enumerate() {
+                let to = store::trash(&p).join(format!("{stamp}-update")).join((n + k).to_string()).join(&name);
+                store::copy_dir(loc, &to)?;
+                saved.push((to.to_string_lossy().into_owned(), loc.to_string_lossy().into_owned()));
+            }
+            let dirs: Vec<PathBuf> = locs.iter().filter_map(|l| l.parent().map(Path::to_path_buf)).collect();
+            let mut state = store::load(&p);
+            write_installed(&p, &name, &dirs, &files, Some(record), lock_entry, &mut state)?;
+            store::save(&p, &state)?;
+            Ok(saved)
+        })
+        .await;
+        match done {
+            Ok(saved) => {
+                backups.extend(saved);
+                report.updated.push(i.name.clone());
+            }
+            Err(e) => report.failed.push((i.name.clone(), e)),
         }
-        let out = cli::run(&p, &cli::update_args(&go, scope)?)?;
-        record_hashes(&p, &mut state, scope, &go);
-        state.record(HistoryEntry {
-            at: store::now_ms(), action: "update".into(), skills: go.clone(), source: None, agents: vec![],
-            global: scope == Scope::Global, backups: vec![], previous: None, undone: false,
-        });
-        store::save(&p, &state)?;
-        Ok(UpdateReport { updated: go, kept, output: cli::strip_ansi(&out.stdout).chars().take(4000).collect() })
-    })
-    .await?;
+    }
+    if !via_cli.is_empty() {
+        let node_ok = cli::node_version().and_then(|v| cli::parse_node_version(&v)).is_some_and(cli::node_new_enough);
+        if node_ok {
+            let (p, names) = (project.clone(), via_cli.clone());
+            match blocking(move || cli::run(&p, &cli::update_args(&names, Scope::Project)?)).await {
+                Ok(out) => {
+                    report.output = cli::strip_ansi(&out.stdout).chars().take(4000).collect();
+                    let (p, names) = (project.clone(), via_cli.clone());
+                    blocking(move || {
+                        let mut state = store::load(&p);
+                        record_hashes(&p, &mut state, Scope::Project, &names);
+                        store::save(&p, &state)
+                    })
+                    .await?;
+                    report.updated.extend(via_cli);
+                }
+                Err(e) => report.failed.extend(via_cli.into_iter().map(|n| (n, e.clone()))),
+            }
+        } else {
+            report.needs_node = via_cli;
+        }
+    }
+    if !report.updated.is_empty() {
+        let (p, updated, b) = (project.clone(), report.updated.clone(), backups);
+        blocking(move || {
+            let mut state = store::load(&p);
+            state.record(HistoryEntry {
+                at: stamp, action: "update".into(), skills: updated, source: None, agents: vec![],
+                global: false, backups: b, previous: None, undone: false,
+            });
+            store::save(&p, &state)
+        })
+        .await?;
+    }
     audit("skills updated", serde_json::json!({ "project": project, "updated": report.updated, "kept": report.kept }));
     let _ = app.emit("skills-changed", project.to_string_lossy());
     Ok(report)
@@ -510,7 +842,14 @@ pub async fn skills_update(app: AppHandle, project: String, overwrite: Option<Ve
 pub async fn skills_undo(app: AppHandle, project: String) -> Result<String, String> {
     let project = super::project_dir(&project)?;
     let p = project.clone();
-    let what = blocking(move || {
+    let what = blocking(move || undo_blocking(&p)).await?;
+    let _ = app.emit("skills-changed", project.to_string_lossy());
+    Ok(what)
+}
+
+fn undo_blocking(p: &Path) -> Result<String, String> {
+    let p = p.to_path_buf();
+    {
         let mut state = store::load(&p);
         let Some(entry) = state.last_undoable().cloned() else { return Err("Nothing to undo.".to_string()) };
         let scope = if entry.global { Scope::Global } else { Scope::Project };
@@ -522,6 +861,25 @@ pub async fn skills_undo(app: AppHandle, project: String) -> Result<String, Stri
                 for (backup, original) in &entry.backups {
                     store::copy_dir(Path::new(backup), Path::new(original))?;
                 }
+                // The CLI's lock as it was before.
+                if let Some((file, text)) = &entry.previous {
+                    if Path::new(file) == native::lock_path(&p) {
+                        std::fs::write(file, text).map_err(|e| e.to_string())?;
+                    }
+                }
+            }
+            "update" => {
+                for (backup, original) in &entry.backups {
+                    let original = Path::new(original);
+                    if std::fs::symlink_metadata(original).is_ok() {
+                        native::remove_path(original)?;
+                    }
+                    store::copy_dir(Path::new(backup), original)?;
+                }
+                for name in &entry.skills {
+                    state.sources.remove(name);
+                }
+                store::save(&p, &state)?;
             }
             "save" => {
                 let (file, previous) = entry.previous.clone().ok_or("Nothing to undo.")?;
@@ -537,31 +895,23 @@ pub async fn skills_undo(app: AppHandle, project: String) -> Result<String, Stri
         state = state2;
         store::save(&p, &state)?;
         Ok(entry.action)
-    })
-    .await?;
-    let _ = app.emit("skills-changed", project.to_string_lossy());
-    Ok(what)
+    }
 }
 
-/// A new skill in the project (`<project>/.claude/skills/<name>/SKILL.md`).
+/// A new skill in the project (`<project>/.claude/skills/<name>/SKILL.md`),
+/// from Groovy's template (no Node.js needed).
 #[tauri::command]
 pub async fn skills_init(app: AppHandle, project: String, name: String) -> Result<String, String> {
     let project = super::project_dir(&project)?;
-    let args = cli::init_args(&name)?;
-    let dir = project.join(".claude").join("skills");
-    let target = dir.join(&name).join("SKILL.md");
-    if target.exists() {
+    if !cli::valid_skill(&name) || name != native::sanitize_name(&name) {
+        return Err(format!("Not a valid skill name: {name} (lower case, digits and dashes)"));
+    }
+    let dir = project.join(native::CLAUDE_DIR).join(&name);
+    let target = dir.join("SKILL.md");
+    if dir.exists() {
         return Err(format!("{name} already exists."));
     }
-    let d = dir.clone();
-    blocking(move || {
-        std::fs::create_dir_all(&d).map_err(|e| e.to_string())?;
-        cli::run(&d, &args).map(|_| ())
-    })
-    .await?;
-    if !target.is_file() {
-        return Err("The skills CLI did not create the skill.".into());
-    }
+    native::write_skill(&dir, &[("SKILL.md".into(), native::template(&name).into_bytes())])?;
     let mut state = store::load(&project);
     state.record(HistoryEntry {
         at: store::now_ms(), action: "create".into(), skills: vec![name], source: None, agents: vec![], global: false,
@@ -822,19 +1172,6 @@ mod tests {
     }
 
     #[test]
-    fn github_sources() {
-        assert_eq!(github_source("vercel-labs/skills"), Some(("vercel-labs".into(), "skills".into(), "HEAD".into(), String::new())));
-        assert_eq!(
-            github_source("https://github.com/anthropics/skills/tree/main/skills/pdf"),
-            Some(("anthropics".into(), "skills".into(), "main".into(), "skills/pdf".into()))
-        );
-        assert_eq!(github_source("https://github.com/o/r.git"), Some(("o".into(), "r".into(), "HEAD".into(), String::new())));
-        assert_eq!(github_source("/home/me/skills"), None);
-        assert_eq!(github_source("https://gitlab.com/o/r"), None);
-        assert_eq!(github_source("o"), None);
-    }
-
-    #[test]
     fn skill_folders_are_found_in_a_tree() {
         let paths: Vec<String> = ["README.md", "skills/pdf/SKILL.md", "skills/pdf/scripts/fill.py", "skills/docx/SKILL.md", "examples/pdf/SKILL.md"]
             .iter()
@@ -870,30 +1207,94 @@ mod tests {
         assert!(local_preview("relative/path", "hello").is_err());
     }
 
-    /// The real CLI (needs Node ≥ 22.20 and npm's registry): add a local skill,
-    /// list it, remove it with a backup, undo. `cargo test -- --ignored skills_cli`.
+    #[test]
+    fn a_skill_is_added_listed_removed_and_brought_back_without_node() {
+        let src = super::super::TestDir::new("native-src");
+        let skill = src.path().join("skills/hello");
+        std::fs::create_dir_all(skill.join("scripts")).unwrap();
+        std::fs::write(skill.join("SKILL.md"), "---\nname: hello\n---\n# Hello\n\nGreets people politely in any language.\n").unwrap();
+        std::fs::write(skill.join("scripts/run.sh"), "echo hi\n").unwrap();
+        let project = super::super::TestDir::new("native-project");
+        let p = super::super::project_dir(&project.path().to_string_lossy()).unwrap();
+        let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        let source = src.path().to_string_lossy().into_owned();
+        tauri::async_runtime::block_on(install_native(&p, &source, "hello", &s(&["claude-code", "cursor"]))).unwrap();
+        let state = store::load(&p);
+        let lock = scope_lock(&p, Scope::Project);
+        let views: Vec<SkillView> = list_blocking(&p, Scope::Project).unwrap().into_iter().map(|i| describe(i, &state, &lock)).collect();
+        assert_eq!(views.len(), 1);
+        let v = &views[0];
+        assert_eq!(v.description, "Greets people politely in any language.");
+        assert!(v.description_guessed && !v.edited);
+        assert_eq!(v.scripts, vec!["scripts/run.sh"]);
+        assert_eq!(v.installed.source.as_deref(), Some(source.as_str()));
+        assert!(v.updated_at.is_some());
+        assert_eq!(v.installed.agents.len(), 6, "Claude Code and the agents of .agents/skills");
+        // An edit is noticed (against Groovy's hash), so updates keep it.
+        std::fs::write(p.join(".claude/skills/hello/SKILL.md"), "---\nname: hello\ndescription: Mine.\n---\n").unwrap();
+        let i = list_blocking(&p, Scope::Project).unwrap().remove(0);
+        let state = store::load(&p);
+        assert_eq!(edited(&i, &state, lock.get("hello")), Some(true));
+        // Removed from both folders and the lock; undo brings all of it back.
+        remove_blocking(&p, &s(&["hello"]), &[], Scope::Project, true).unwrap();
+        assert!(list_blocking(&p, Scope::Project).unwrap().is_empty());
+        assert!(!scope_lock(&p, Scope::Project).contains_key("hello"));
+        assert_eq!(undo_blocking(&p).unwrap(), "remove");
+        assert!(p.join(".agents/skills/hello/SKILL.md").is_file() && p.join(".claude/skills/hello/SKILL.md").is_file());
+        assert!(scope_lock(&p, Scope::Project).contains_key("hello"));
+        // (skills_install records the install; install_native alone doesn't.)
+        assert!(undo_blocking(&p).is_err());
+    }
+
+    #[test]
+    fn updates_know_where_a_skill_came_from() {
+        let mut state = store::ProjectState::default();
+        state.sources.insert("pdf".into(), SourceRecord { source: "o/r".into(), reference: "main".into(), dir: "skills/pdf".into(), tree_sha: "abc".into(), at: 1 });
+        let (repo, dir, sha) = github_origin("pdf", &state, None).unwrap();
+        assert_eq!((repo.slug().as_str(), repo.reference.as_str(), dir.as_str(), sha.as_deref()), ("o/r", "main", "skills/pdf", Some("abc")));
+        let cli = LockEntry { source: "a/b".into(), source_type: "github".into(), skill_path: Some("x/SKILL.md".into()), ..Default::default() };
+        let (repo, dir, sha) = github_origin("x", &state, Some(&cli)).unwrap();
+        assert_eq!((repo.slug().as_str(), repo.reference.as_str(), dir.as_str(), sha), ("a/b", "HEAD", "x", None));
+        let gitlab = LockEntry { source: "https://gitlab.com/a/b.git".into(), source_type: "gitlab".into(), ..Default::default() };
+        assert!(github_origin("y", &state, Some(&gitlab)).is_none());
+    }
+
+    /// Groovy and the real CLI share skills (needs Node ≥ 22.20 and npm's
+    /// registry): what the CLI adds, Groovy lists and removes; what Groovy
+    /// adds, the CLI lists with its source and hash.
+    /// `cargo test -- --ignored skills_cli`.
     #[test]
     #[ignore]
     fn skills_cli_end_to_end() {
         let src = super::super::TestDir::new("cli-src");
         let skill = src.path().join("skills/hello-groovy");
-        std::fs::create_dir_all(&skill).unwrap();
+        std::fs::create_dir_all(skill.join("scripts")).unwrap();
         std::fs::write(skill.join("SKILL.md"), "---\nname: hello-groovy\ndescription: Says hello. Use when greeting.\n---\n# Hello\n").unwrap();
+        std::fs::write(skill.join("scripts/Run.sh"), "echo hi\n").unwrap();
+        std::fs::write(skill.join("README.md"), "read me\n").unwrap();
         let project = super::super::TestDir::new("cli-project");
         let p = super::super::project_dir(&project.path().to_string_lossy()).unwrap();
         let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        // The CLI adds; Groovy sees it, with the CLI's hash matching its own.
         let args = cli::add_args(&src.path().to_string_lossy(), &s(&["hello-groovy"]), &s(&["claude-code"]), Scope::Project, true).unwrap();
-        let out = cli::run(&p, &args).unwrap();
-        let added = cli::parse_add(&out.stdout).unwrap();
+        let added = cli::parse_add(&cli::run(&p, &args).unwrap().stdout).unwrap();
         assert!(added.iter().any(|r| r.status == "installed"), "{added:?}");
         let list = list_blocking(&p, Scope::Project).unwrap();
         let installed = list.iter().find(|i| i.name == "hello-groovy").expect("listed");
-        assert!(Path::new(&installed.path).join("SKILL.md").is_file());
+        let lock = native::read_lock(&native::lock_path(&p));
+        assert_eq!(native::cli_hash(Path::new(&installed.path)), lock["hello-groovy"].computed_hash, "the same folder hash as the CLI");
+        // Groovy removes; the CLI no longer lists it.
         let backups = remove_blocking(&p, &s(&["hello-groovy"]), &[], Scope::Project, true).unwrap();
-        assert_eq!(backups.len(), 1);
         assert!(Path::new(&backups[0].0).join("SKILL.md").is_file());
-        assert!(!list_blocking(&p, Scope::Project).unwrap().iter().any(|i| i.name == "hello-groovy"));
-        let state = store::load(&p);
-        assert_eq!(state.history.last().unwrap().action, "remove");
+        let cli_list = cli::parse_list(&cli::run(&p, &cli::list_args(Scope::Project)).unwrap().stdout).unwrap();
+        assert!(!cli_list.iter().any(|i| i.name == "hello-groovy"), "{cli_list:?}");
+        assert!(!native::read_lock(&native::lock_path(&p)).contains_key("hello-groovy"));
+        // Groovy adds (from the folder, as a preview would); the CLI lists it.
+        let token = remember_preview(&src.path().to_string_lossy(), "hello-groovy", "");
+        assert!(previewed(&token, &src.path().to_string_lossy(), "hello-groovy"));
+        tauri::async_runtime::block_on(install_native(&p, &src.path().to_string_lossy(), "hello-groovy", &s(&["claude-code", "codex"]))).unwrap();
+        let cli_list = cli::parse_list(&cli::run(&p, &cli::list_args(Scope::Project)).unwrap().stdout).unwrap();
+        assert!(cli_list.iter().any(|i| i.name == "hello-groovy"), "{cli_list:?}");
+        assert!(p.join(".agents/skills/hello-groovy/SKILL.md").is_file() && p.join(".claude/skills/hello-groovy/scripts/Run.sh").is_file());
     }
 }

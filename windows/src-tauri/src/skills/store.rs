@@ -26,6 +26,24 @@ pub struct ProjectState {
     /// Off by default: install from the trusted owners below without asking.
     pub auto_approve: bool,
     pub trusted_owners: Vec<String>,
+    /// Skill name → where Groovy got it, for updates without Node.js.
+    pub sources: BTreeMap<String, SourceRecord>,
+}
+
+/// Where a skill Groovy added came from on GitHub, and when.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SourceRecord {
+    /// "owner/repo"
+    pub source: String,
+    /// Branch or tag; "HEAD" is the default branch.
+    pub reference: String,
+    /// The skill's folder in the repository ("" for its root).
+    pub dir: String,
+    /// The folder's sha on GitHub when Groovy last wrote it: changes with any file in it.
+    pub tree_sha: String,
+    /// When Groovy added or last updated it (ms).
+    pub at: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -100,7 +118,7 @@ impl ProjectState {
 
     /// The last change that can still be undone.
     pub fn last_undoable(&mut self) -> Option<&mut HistoryEntry> {
-        self.history.iter_mut().rev().find(|h| !h.undone && matches!(h.action.as_str(), "install" | "remove" | "save"))
+        self.history.iter_mut().rev().find(|h| !h.undone && matches!(h.action.as_str(), "install" | "remove" | "save" | "update"))
     }
 }
 
@@ -223,6 +241,9 @@ mod tests {
         s.record(e("install"));
         s.record(e("remove"));
         s.record(e("update"));
+        s.record(e("fork"));
+        assert_eq!(s.last_undoable().unwrap().action, "update");
+        s.last_undoable().unwrap().undone = true;
         assert_eq!(s.last_undoable().unwrap().action, "remove");
         s.last_undoable().unwrap().undone = true;
         assert_eq!(s.last_undoable().unwrap().action, "install");

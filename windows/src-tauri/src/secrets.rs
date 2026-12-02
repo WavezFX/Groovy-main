@@ -16,6 +16,8 @@ pub const KNOWN_KEYS: &[&str] = &[
     "n8n-api-key",
     "vercel-token",
     "github-token",
+    // Settings → Skills: private GitHub repositories (optional; public ones need none).
+    "skills-github-token",
     "stripe-api-key",
     "resend-api-key",
     "notion-api-key",
