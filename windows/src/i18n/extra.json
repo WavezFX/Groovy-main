@@ -21950,6 +21950,193 @@
    "pt-BR": "Entrar em {channel}",
    "ru": "Подключиться к {channel}",
    "id": "Bergabung ke {channel}"
+  },
+  "I couldn't find a recent project. Open one in the app once, or add its folder to the app list (Settings → Creative apps).": {
+   "zh-Hans": "我找不到最近的项目。请先在应用中打开一次项目，或把它的文件夹加入应用列表（设置 → 创意应用）。",
+   "hi": "मुझे कोई हाल का प्रोजेक्ट नहीं मिला। ऐप में एक बार कोई प्रोजेक्ट खोलें, या उसका फ़ोल्डर ऐप सूची में जोड़ें (सेटिंग्स → क्रिएटिव ऐप्स)।",
+   "es": "No encontré ningún proyecto reciente. Abre uno en la app una vez, o añade su carpeta a la lista de apps (Ajustes → Apps creativas).",
+   "ar": "لم أجد مشروعًا حديثًا. افتح مشروعًا في التطبيق مرة، أو أضف مجلده إلى قائمة التطبيقات (الإعدادات → التطبيقات الإبداعية).",
+   "fr": "Je n'ai trouvé aucun projet récent. Ouvrez-en un une fois dans l'app, ou ajoutez son dossier à la liste des apps (Réglages → Apps créatives).",
+   "bn": "কোনো সাম্প্রতিক প্রজেক্ট পাইনি। অ্যাপে একবার একটি প্রজেক্ট খুলুন, বা তার ফোল্ডার অ্যাপ তালিকায় যোগ করুন (সেটিংস → ক্রিয়েটিভ অ্যাপ)।",
+   "pt-BR": "Não encontrei nenhum projeto recente. Abra um no app uma vez ou adicione a pasta dele à lista de apps (Configurações → Apps criativos).",
+   "ru": "Я не нашёл недавних проектов. Откройте проект в приложении хотя бы раз или добавьте его папку в список приложений (Настройки → Творческие приложения).",
+   "id": "Saya tidak menemukan proyek terbaru. Buka satu proyek di aplikasinya sekali, atau tambahkan foldernya ke daftar aplikasi (Pengaturan → Aplikasi kreatif)."
+  },
+  "I couldn't find an export from the last two weeks in the export folders (Settings → Creative apps).": {
+   "zh-Hans": "在导出文件夹中找不到最近两周的导出（设置 → 创意应用）。",
+   "hi": "एक्सपोर्ट फ़ोल्डरों में पिछले दो हफ़्तों का कोई एक्सपोर्ट नहीं मिला (सेटिंग्स → क्रिएटिव ऐप्स)।",
+   "es": "No encontré ninguna exportación de las últimas dos semanas en las carpetas de exportación (Ajustes → Apps creativas).",
+   "ar": "لم أجد تصديرًا من الأسبوعين الماضيين في مجلدات التصدير (الإعدادات → التطبيقات الإبداعية).",
+   "fr": "Je n'ai trouvé aucun export des deux dernières semaines dans les dossiers d'export (Réglages → Apps créatives).",
+   "bn": "এক্সপোর্ট ফোল্ডারে গত দুই সপ্তাহের কোনো এক্সপোর্ট পাইনি (সেটিংস → ক্রিয়েটিভ অ্যাপ)।",
+   "pt-BR": "Não encontrei nenhuma exportação das últimas duas semanas nas pastas de exportação (Configurações → Apps criativos).",
+   "ru": "Я не нашёл экспортов за последние две недели в папках экспорта (Настройки → Творческие приложения).",
+   "id": "Saya tidak menemukan ekspor dari dua minggu terakhir di folder ekspor (Pengaturan → Aplikasi kreatif)."
+  },
+  "I don't know that app.": {
+   "zh-Hans": "我不认识那个应用。",
+   "hi": "मैं उस ऐप को नहीं जानता।",
+   "es": "No conozco esa app.",
+   "ar": "لا أعرف ذلك التطبيق.",
+   "fr": "Je ne connais pas cette app.",
+   "bn": "আমি ওই অ্যাপটি চিনি না।",
+   "pt-BR": "Não conheço esse app.",
+   "ru": "Я не знаю это приложение.",
+   "id": "Saya tidak mengenal aplikasi itu."
+  },
+  "Nothing is being written now, and there's no recent export.": {
+   "zh-Hans": "现在没有正在写入的文件，也没有最近的导出。",
+   "hi": "अभी कुछ नहीं लिखा जा रहा, और कोई हाल का एक्सपोर्ट नहीं है।",
+   "es": "Ahora no se está escribiendo nada y no hay exportaciones recientes.",
+   "ar": "لا شيء يُكتب الآن، ولا يوجد تصدير حديث.",
+   "fr": "Rien n'est en cours d'écriture et il n'y a pas d'export récent.",
+   "bn": "এখন কিছু লেখা হচ্ছে না, আর কোনো সাম্প্রতিক এক্সপোর্টও নেই।",
+   "pt-BR": "Nada está sendo gravado agora e não há exportação recente.",
+   "ru": "Сейчас ничего не записывается, и недавних экспортов нет.",
+   "id": "Tidak ada yang sedang ditulis, dan tidak ada ekspor terbaru."
+  },
+  "That file isn't in the list any more.": {
+   "zh-Hans": "那个文件已不在列表中。",
+   "hi": "वह फ़ाइल अब सूची में नहीं है।",
+   "es": "Ese archivo ya no está en la lista.",
+   "ar": "لم يعد ذلك الملف في القائمة.",
+   "fr": "Ce fichier n'est plus dans la liste.",
+   "bn": "ফাইলটি আর তালিকায় নেই।",
+   "pt-BR": "Esse arquivo não está mais na lista.",
+   "ru": "Этого файла больше нет в списке.",
+   "id": "File itu sudah tidak ada di daftar."
+  },
+  "Groovy can't list {app}'s projects: {allows}": {
+   "zh-Hans": "Groovy 无法列出 {app} 的项目：{allows}",
+   "hi": "Groovy {app} के प्रोजेक्ट सूचीबद्ध नहीं कर सकता: {allows}",
+   "es": "Groovy no puede listar los proyectos de {app}: {allows}",
+   "ar": "لا يستطيع Groovy عرض مشاريع {app}: {allows}",
+   "fr": "Groovy ne peut pas lister les projets de {app} : {allows}",
+   "bn": "Groovy {app}-এর প্রজেক্টের তালিকা দিতে পারে না: {allows}",
+   "pt-BR": "O Groovy não consegue listar os projetos do {app}: {allows}",
+   "ru": "Groovy не может показать проекты {app}: {allows}",
+   "id": "Groovy tidak dapat menampilkan proyek {app}: {allows}"
+  },
+  "Nothing is being written now. The last export is {name}, {when}.": {
+   "zh-Hans": "现在没有正在写入的文件。最近的导出是 {name}，{when}。",
+   "hi": "अभी कुछ नहीं लिखा जा रहा। आख़िरी एक्सपोर्ट {name} है, {when}।",
+   "es": "Ahora no se está escribiendo nada. La última exportación es {name}, {when}.",
+   "ar": "لا شيء يُكتب الآن. آخر تصدير هو {name}، {when}.",
+   "fr": "Rien n'est en cours d'écriture. Le dernier export est {name}, {when}.",
+   "bn": "এখন কিছু লেখা হচ্ছে না। শেষ এক্সপোর্ট {name}, {when}।",
+   "pt-BR": "Nada está sendo gravado agora. A última exportação é {name}, {when}.",
+   "ru": "Сейчас ничего не записывается. Последний экспорт: {name}, {when}.",
+   "id": "Tidak ada yang sedang ditulis. Ekspor terakhir adalah {name}, {when}."
+  },
+  "Opening {app}.": {
+   "zh-Hans": "正在打开 {app}。",
+   "hi": "{app} खोल रहे हैं।",
+   "es": "Abriendo {app}.",
+   "ar": "جارٍ فتح {app}.",
+   "fr": "Ouverture de {app}.",
+   "bn": "{app} খোলা হচ্ছে।",
+   "pt-BR": "Abrindo o {app}.",
+   "ru": "Открываю {app}.",
+   "id": "Membuka {app}."
+  },
+  "Opening {name} in {app}.": {
+   "zh-Hans": "正在用 {app} 打开 {name}。",
+   "hi": "{app} में {name} खोल रहे हैं।",
+   "es": "Abriendo {name} en {app}.",
+   "ar": "جارٍ فتح {name} في {app}.",
+   "fr": "Ouverture de {name} dans {app}.",
+   "bn": "{app}-এ {name} খোলা হচ্ছে।",
+   "pt-BR": "Abrindo {name} no {app}.",
+   "ru": "Открываю {name} в {app}.",
+   "id": "Membuka {name} di {app}."
+  },
+  "Opening {name}.": {
+   "zh-Hans": "正在打开 {name}。",
+   "hi": "{name} खोल रहे हैं।",
+   "es": "Abriendo {name}.",
+   "ar": "جارٍ فتح {name}.",
+   "fr": "Ouverture de {name}.",
+   "bn": "{name} খোলা হচ্ছে।",
+   "pt-BR": "Abrindo {name}.",
+   "ru": "Открываю {name}.",
+   "id": "Membuka {name}."
+  },
+  "Showing {name} in its folder.": {
+   "zh-Hans": "正在其文件夹中显示 {name}。",
+   "hi": "{name} को उसके फ़ोल्डर में दिखा रहे हैं।",
+   "es": "Mostrando {name} en su carpeta.",
+   "ar": "جارٍ عرض {name} في مجلده.",
+   "fr": "Affichage de {name} dans son dossier.",
+   "bn": "{name}-কে তার ফোল্ডারে দেখানো হচ্ছে।",
+   "pt-BR": "Mostrando {name} na pasta dele.",
+   "ru": "Показываю {name} в его папке.",
+   "id": "Menampilkan {name} di foldernya."
+  },
+  "Still being written: {names}.": {
+   "zh-Hans": "仍在写入：{names}。",
+   "hi": "अभी भी लिखा जा रहा है: {names}।",
+   "es": "Todavía se está escribiendo: {names}.",
+   "ar": "لا يزال يُكتب: {names}.",
+   "fr": "Encore en cours d'écriture : {names}.",
+   "bn": "এখনও লেখা হচ্ছে: {names}।",
+   "pt-BR": "Ainda sendo gravado: {names}.",
+   "ru": "Ещё записывается: {names}.",
+   "id": "Masih ditulis: {names}."
+  },
+  "Your last export is {name}, {when}, in {folder}. I've shown it.": {
+   "zh-Hans": "你最近的导出是 {name}，{when}，位于 {folder}。我已显示它。",
+   "hi": "आपका आख़िरी एक्सपोर्ट {name} है, {when}, {folder} में। मैंने उसे दिखा दिया है।",
+   "es": "Tu última exportación es {name}, {when}, en {folder}. Te la he mostrado.",
+   "ar": "آخر تصدير لك هو {name}، {when}، في {folder}. لقد عرضته.",
+   "fr": "Votre dernier export est {name}, {when}, dans {folder}. Je l'ai affiché.",
+   "bn": "আপনার শেষ এক্সপোর্ট {name}, {when}, {folder}-এ। আমি সেটি দেখিয়েছি।",
+   "pt-BR": "Sua última exportação é {name}, {when}, em {folder}. Já mostrei.",
+   "ru": "Ваш последний экспорт: {name}, {when}, в {folder}. Я его показал.",
+   "id": "Ekspor terakhir Anda adalah {name}, {when}, di {folder}. Sudah saya tampilkan."
+  },
+  "{app} has no documented way to open a project from outside: I opened {app} and showed {name} in its folder. Open it from File → Open.": {
+   "zh-Hans": "{app} 没有从外部打开项目的公开方法：我已打开 {app} 并在文件夹中显示 {name}。请通过 文件 → 打开 来打开它。",
+   "hi": "{app} में बाहर से प्रोजेक्ट खोलने का कोई दस्तावेज़ित तरीका नहीं है: मैंने {app} खोला और {name} को उसके फ़ोल्डर में दिखाया। इसे File → Open से खोलें।",
+   "es": "{app} no tiene una forma documentada de abrir un proyecto desde fuera: abrí {app} y mostré {name} en su carpeta. Ábrelo desde Archivo → Abrir.",
+   "ar": "لا توجد في {app} طريقة موثّقة لفتح مشروع من الخارج: فتحت {app} وعرضت {name} في مجلده. افتحه من ملف ← فتح.",
+   "fr": "{app} n'a pas de moyen documenté d'ouvrir un projet de l'extérieur : j'ai ouvert {app} et affiché {name} dans son dossier. Ouvrez-le via Fichier → Ouvrir.",
+   "bn": "{app}-এ বাইরে থেকে প্রজেক্ট খোলার কোনো নথিভুক্ত উপায় নেই: আমি {app} খুলেছি এবং {name}-কে তার ফোল্ডারে দেখিয়েছি। File → Open থেকে খুলুন।",
+   "pt-BR": "O {app} não tem um jeito documentado de abrir um projeto de fora: abri o {app} e mostrei {name} na pasta. Abra pelo Arquivo → Abrir.",
+   "ru": "У {app} нет документированного способа открыть проект извне: я открыл {app} и показал {name} в папке. Откройте его через «Файл → Открыть».",
+   "id": "{app} tidak punya cara terdokumentasi untuk membuka proyek dari luar: saya membuka {app} dan menampilkan {name} di foldernya. Buka lewat File → Open."
+  },
+  "{app} isn't installed (or Groovy can't find it).": {
+   "zh-Hans": "{app} 未安装（或 Groovy 找不到它）。",
+   "hi": "{app} इंस्टॉल नहीं है (या Groovy उसे ढूँढ नहीं पा रहा)।",
+   "es": "{app} no está instalado (o Groovy no lo encuentra).",
+   "ar": "{app} غير مثبّت (أو لا يجده Groovy).",
+   "fr": "{app} n'est pas installé (ou Groovy ne le trouve pas).",
+   "bn": "{app} ইনস্টল করা নেই (বা Groovy খুঁজে পাচ্ছে না)।",
+   "pt-BR": "O {app} não está instalado (ou o Groovy não o encontra).",
+   "ru": "{app} не установлен (или Groovy его не находит).",
+   "id": "{app} tidak terpasang (atau Groovy tidak dapat menemukannya)."
+  },
+  "{name} is still being written, in {folder}. I've shown it.": {
+   "zh-Hans": "{name} 仍在写入，位于 {folder}。我已显示它。",
+   "hi": "{name} अभी भी लिखा जा रहा है, {folder} में। मैंने उसे दिखा दिया है।",
+   "es": "{name} todavía se está escribiendo, en {folder}. Te lo he mostrado.",
+   "ar": "لا يزال {name} يُكتب، في {folder}. لقد عرضته.",
+   "fr": "{name} est encore en cours d'écriture, dans {folder}. Je l'ai affiché.",
+   "bn": "{name} এখনও লেখা হচ্ছে, {folder}-এ। আমি সেটি দেখিয়েছি।",
+   "pt-BR": "{name} ainda está sendo gravado, em {folder}. Já mostrei.",
+   "ru": "{name} ещё записывается, в {folder}. Я его показал.",
+   "id": "{name} masih ditulis, di {folder}. Sudah saya tampilkan."
+  },
+  "{n} days ago": {
+   "zh-Hans": "{n} 天前",
+   "hi": "{n} दिन पहले",
+   "es": "hace {n} días",
+   "ar": "قبل {n} أيام",
+   "fr": "il y a {n} jours",
+   "bn": "{n} দিন আগে",
+   "pt-BR": "há {n} dias",
+   "ru": "{n} дн. назад",
+   "id": "{n} hari lalu"
   }
  }
 }

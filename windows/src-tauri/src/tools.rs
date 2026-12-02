@@ -125,6 +125,8 @@ pub enum Call {
     WebSearch(String),
     Browser(crate::browser::Action),
     Pc(crate::pc::Action),
+    /// Creative apps (round 8): open one, its last project, the last export, renders.
+    Creative(crate::creative::Ask),
     OpenApp(String),
     OpenFolder(KnownFolder),
     SearchFiles(String),
@@ -162,6 +164,8 @@ impl Call {
             Call::Browser(crate::browser::Action::Press(_)) => "browser_click",
             Call::Browser(_) => "browser",
             Call::Pc(a) => a.tool(),
+            Call::Creative(crate::creative::Ask::Open(_)) => "open_app",
+            Call::Creative(_) => "recent_files",
             Call::OpenApp(_) => "open_app",
             Call::OpenFolder(_) => "open_folder",
             Call::SearchFiles(_) => "search_files",
@@ -178,6 +182,7 @@ impl Call {
             Call::WebSearch(q) => json!({ "query": q }),
             Call::Browser(a) => json!({ "action": format!("{a:?}") }),
             Call::Pc(a) => json!({ "action": format!("{a:?}") }),
+            Call::Creative(a) => json!({ "action": format!("{a:?}") }),
             Call::OpenApp(a) => json!({ "app": a }),
             Call::OpenFolder(f) => json!({ "folder": f }),
             Call::SearchFiles(q) => json!({ "query": q }),
@@ -195,6 +200,8 @@ impl Call {
             Call::Browser(crate::browser::Action::Press(name)) => tf("Press “{name}” on the page in front?", &[("name", name)]),
             Call::Browser(_) => t("Use the browser in front?"),
             Call::Pc(a) => a.describe(),
+            Call::Creative(crate::creative::Ask::Open(a)) => tf("Open {app}?", &[("app", a)]),
+            Call::Creative(_) => t("Open a recent file?"),
             Call::OpenApp(a) => tf("Open {app}?", &[("app", a)]),
             Call::OpenFolder(f) => tf("Open your {folder} folder?", &[("folder", &format!("{f:?}"))]),
             Call::SearchFiles(q) => tf("Search your folders for files named “{query}”?", &[("query", q)]),
@@ -436,6 +443,10 @@ pub fn parse(text: &str) -> Option<Call> {
             other => other,
         }));
     }
+    // Creative apps (round 8): "open FilmCraft", "open my last EffectCraft project", "where's my last export".
+    if let Some(ask) = crate::creative::parse_said(t) {
+        return Some(Call::Creative(ask));
+    }
     // The PC: windows, sound, Discord, Spotify, recent files, Windows settings,
     // the clipboard and typing (round 4 item 5).
     if let Some(action) = crate::pc::parse(t, &cased) {
@@ -560,6 +571,7 @@ fn run(call: &Call) -> String {
         Call::WebSearch(q) => crate::browser::search(q),
         Call::Browser(action) => crate::browser::act(action),
         Call::Pc(action) => crate::pc::run(action),
+        Call::Creative(ask) => crate::creative::run(ask),
         Call::OpenFolder(f) => match folder_path(*f) {
             Some(p) if p.is_dir() => {
                 crate::platform::reveal_folder(&p.to_string_lossy());
@@ -761,7 +773,7 @@ fn open_app(name: &str) -> Result<String, String> {
 }
 
 #[cfg(windows)]
-fn launch(path: &Path) -> Result<(), String> {
+pub(crate) fn launch(path: &Path) -> Result<(), String> {
     // Explorer opens a shortcut exactly as a double-click would.
     let mut cmd = std::process::Command::new("explorer.exe");
     cmd.arg(path);
@@ -769,7 +781,7 @@ fn launch(path: &Path) -> Result<(), String> {
 }
 
 #[cfg(not(windows))]
-fn launch(path: &Path) -> Result<(), String> {
+pub(crate) fn launch(path: &Path) -> Result<(), String> {
     let id = path.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
     std::process::Command::new("gtk-launch").arg(id).spawn().map(|_| ()).map_err(|e| e.to_string())
 }
