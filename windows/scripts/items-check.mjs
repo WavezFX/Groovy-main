@@ -170,7 +170,7 @@ const found = await page.evaluate(async () => {
             const edge = slot === "head" ? b.y1 - ref.y1 : b.y0 - ref.y0;
             // Round 3M: his head is a 3D model, so a nod moves the front of a ring by depth × (sin(tilt) - sin(rest tilt)).
             // A wide brim is a wider ring, so its front moves further with a nod.
-            const brim = { strawSunHat: 1.9, bucketHat: 1.42 }[item] ?? 1;
+            const brim = { strawSunHat: 1.55, bucketHat: 1.42 }[item] ?? 1;
             const nod = 0.8 * b.rx * brim * Math.abs(Math.sin(0.2 - pitch) - Math.sin(0.2)) * 1.15;
             if (Math.abs(edge) > tol + nod) bad.push(`${Math.abs(yaw) > 0.7 ? "warning: " : ""}${where}: ${edge < 0 ? "floats" : "sinks"} ${Math.round(Math.abs(edge))} px`);
           }

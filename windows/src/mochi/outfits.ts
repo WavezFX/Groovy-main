@@ -302,7 +302,13 @@ const BOARD_EYES = { l: 38, r: 62, y: 62 } as const;
 const FACE_REACH = 24;
 /** Half the width of a hat's art on the board, where it is narrower than his rim. */
 /** Hats whose drawing sits above the board's rim line: how far (board units) to lower them onto his crown. */
-const SEAT_DROP: Partial<Record<Accessory, number>> = { beretPin: 6, miniTopHat: 5, twigAntlers: -4 };
+const SEAT_DROP: Partial<Record<Accessory, number>> = { beretPin: 6, miniTopHat: 5, twigAntlers: -4, antenna: 1 };
+/**
+ * Board units an item sits to his left (negative) or right of the middle of his head. The
+ * antenna stood exactly where his sprout grows, so from stage 2 the leaves hid it (looks
+ * and layout, 2 Dec 2026): it now stands off to one side, the growth art untouched.
+ */
+const SEAT_SHIFT: Partial<Record<Accessory, number>> = { antenna: 17 };
 const HAT_HALF: Partial<Record<Accessory, number>> = { acornCap: 28, backwardsCap: 26, leafCrown: 31 };
 /** The board point the pool ring hangs from: his middle. */
 const ANCHOR = { middle: [50, 80] } as const;
@@ -606,14 +612,14 @@ export function placeItem(ctx: Ctx, item: Accessory, H: Head) {
     const fit = slot === "head" ? Math.max(1, ((CAP.has(item) ? 1.06 : 0.92) * seat.hw) / (HAT_HALF[item] ?? seat.hw)) : 1;
     // The seat is the ring's front point on his head model, so it follows his turn and nod.
     const F = ringPoint(H, ring.cy, ring.a, 0);
-    ctx.translate(ring.cx + F.x * (slot === "head" ? (CAP.has(item) ? 0.12 : 0.5) : 1), F.y + (item === "neckPhones" ? 8 * sy : 0)); // its cups hang low on his chest
+    ctx.translate(ring.cx + F.x * (slot === "head" ? (CAP.has(item) ? 0.12 : 0.5) : 1), F.y + (item === "neckPhones" ? 3.5 * sy : 0)); // its cups rest against his lower sides (were 8: they hung below him; the neck line holds at 3.5)
     // Worn parts lag and swing from their seat: hats tip against the motion, dangling parts hang from it.
     const sw = H.swing ?? 0;
     ctx.rotate(slot === "head" ? -H.physDx * 0.1 - sw * (LOOSE.has(item) ? 0.9 : 0.3) : sw * (HANGING.has(item) ? 0.5 : 0.2));
     // Dangling parts stretch a little when he hops (the body's own squash already scales everything).
     const hop = slot === "neck" ? 1 + H.physDy * 0.12 : 1;
     ctx.scale((ring.a / seat.hw) * kx * fit, sy * (slot === "head" ? Math.min(fit, 1.15) : 1) * hop);
-    ctx.translate(-50, -seat.y + (slot === "head" ? SEAT_DROP[item] ?? 0 : 0));
+    ctx.translate(-50 + (slot === "head" ? SEAT_SHIFT[item] ?? 0 : 0), -seat.y + (slot === "head" ? SEAT_DROP[item] ?? 0 : 0));
     return;
   }
   const [ax, ay] = ANCHOR.middle;
@@ -850,7 +856,8 @@ const CAP_FORM: Record<string, CapForm> = {
   pumpkinCap: { seat: -0.38, s: 1.1, h: 0.82, lobes: 7 },
   mushroomCap: { seat: -0.46, s: 1.34, h: 0.88, lobes: 0 },
   bucketHat: { seat: -0.44, s: 1.06, h: 0.6, lobes: 0, brim: 1.42 },
-  strawSunHat: { seat: -0.5, s: 1.04, h: 0.48, lobes: 0, brim: 1.9 },
+  // Looks and layout (2 Dec 2026): the brim was 1.9, almost twice his width, past the island's edge.
+  strawSunHat: { seat: -0.5, s: 1.04, h: 0.48, lobes: 0, brim: 1.55 },
   bobbleBeanie: { seat: -0.32, s: 1.08, h: 0.86, lobes: 0 },
   eggshellHat: { seat: -0.42, s: 1.06, h: 0.74, lobes: 0, zig: 11 },
   watermelonCap: { seat: -0.4, s: 1.08, h: 0.74, lobes: 0 },
@@ -1081,13 +1088,15 @@ function drawCapBack(ctx: Ctx, item: Accessory, H: Head) {
   if (c.brim) drawBrim(ctx, H, cx, seatY, a * c.brim, false, cMid, cLo);
   if (c.peak) {
     // The peak sticks out from the back of the edge and turns with him.
+    // Looks and layout (2 Dec 2026): shorter (was 1.75 × the edge) and bent down a little,
+    // as a real peak is, so seen level and turned it is a peak, not a thin red line sticking out.
     const y = seatY + H.ry * 0.02;
     const inner: P3[] = [];
     const outer: P3[] = [];
     for (let k = 0; k <= 16; k++) {
       const t = Math.PI + (k / 16 - 0.5) * 1.5;
       inner.push(ringPoint(H, y, a, t));
-      outer.push(ringPoint(H, y, a * 1.75, Math.PI + (k / 16 - 0.5) * 1.1));
+      outer.push(ringPoint(H, y + H.ry * 0.14, a * 1.5, Math.PI + (k / 16 - 0.5) * 1.1));
     }
     ctx.beginPath();
     [...inner, ...outer.reverse()].forEach((q, i) => (i ? ctx.lineTo(q.x + cx, q.y) : ctx.moveTo(q.x + cx, q.y)));
