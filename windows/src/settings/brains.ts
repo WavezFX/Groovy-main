@@ -7,7 +7,7 @@
 import { Bridge } from "../core/bridge";
 import type { Settings } from "../core/state";
 import { N_, t } from "../i18n/i18n";
-import { h, clear } from "../views/dom";
+import { h, clear, svg } from "../views/dom";
 import { btn, secretField, statusPill, type Status } from "../hub/ui";
 import { planCard, type Plan } from "./signin";
 
@@ -251,7 +251,7 @@ export async function brainsPage(settings: Settings, save: () => Promise<void> |
     const entries = [...order.filter(shown).map((id) => CLOUDS.find((b) => b.id === id)!), { id: "local", name: t("On this PC"), kind: BRAIN_STRINGS.thisPc }];
     entries.forEach((b, i) => {
       const up = h("button", { class: "hub-icon", type: "button", "aria-label": t(BRAIN_STRINGS.moveUp), title: t(BRAIN_STRINGS.moveUp) });
-      up.innerHTML = '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M6 14l6-6 6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+      up.append(svg("M6 14l6-6 6 6", 16, { stroke: 2 }));
       const fixed = b.id === "local" || i === 0;
       (up as HTMLButtonElement).disabled = fixed;
       up.addEventListener("click", () => {
