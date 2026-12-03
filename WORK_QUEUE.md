@@ -244,4 +244,4 @@ This is the **one list** of everything to do, in order. Work from the top down. 
 - [x] 2. Discord v2 tile (unread grouped by server/DM, speaking ring, quick actions, hop) and a guided setup with a live check in Settings
 - [x] 3. Creative apps: one app-definition list, detection, recent projects, exports in progress or done, voice commands with no AI
 - [x] 4. Creative apps tile, Settings, `docs/plans/CREATIVE_APPS.md`
-- [ ] 5. Translations and checks (Windows build)
+- [x] 5. Translations and checks (Windows build: run 46990259262, idle 18.7 MB, peak 275 MB; see STATUS)
