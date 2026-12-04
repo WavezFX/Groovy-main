@@ -39,7 +39,7 @@ test("presets, adding, moving, resizing and removing", () => {
   let t = applyPreset(DEFAULT_TILES, "everyday");
   assert.equal(t.tiles[0].kind, "mail");
   t = addTile(t, tile("site", "https://example.com"));
-  assert.equal(t.preset, "custom");
+  assert.equal(t.preset, "everyday", "an edit stays on its layout (2 Dec 2026)");
   assert.equal(addTile(t, tile("site", "https://example.com")), null, "no duplicates");
   assert.equal(addTile(t, tile("site", "ftp://x")), null, "a website is http(s)");
   const last = t.tiles.at(-1).id;
@@ -118,7 +118,7 @@ test("hiding an app keeps it to show again; removing it forgets it", () => {
   const hidden = hideTile(cur, app.id);
   assert.ok(!hidden.tiles.some((x) => x.id === app.id));
   assert.deepEqual(hidden.hidden.map((x) => x.id), [app.id]);
-  assert.equal(hidden.preset, "custom");
+  assert.equal(hidden.preset, "developer", "an edit stays on its layout");
   const back = showTile(hidden, app.id);
   assert.deepEqual(back.tiles.map((x) => x.id), ["system", app.id], "back at the end");
   assert.equal(back.hidden.length, 0);
@@ -146,4 +146,72 @@ test("the Tiles list shows the island's tiles in order, then everything else on 
   assert.ok(list.some((e) => e.tile.kind === "service" && e.tile.target === "integration_github" && !e.shown));
   assert.ok(!list.some((e) => e.tile.target === "integration_spotify"), "Spotify is the Music tile");
   assert.equal(new Set(list.map((e) => e.tile.id)).size, list.length, "each once");
+});
+
+// Owner, 2 Dec 2026: picking Developer or Everyday wiped the Custom layout.
+import { presetEdited, resetPreset, PRESETS } from "../src/core/tiles.ts";
+
+const ids = (t) => t.tiles.map((x) => x.id);
+
+test("switching layouts never overwrites Custom", () => {
+  let t = applyPreset(DEFAULT_TILES, "custom");
+  t = addTile(t, tile("site", "https://mine.example"));
+  t = addTile(t, tile("clipboard"));
+  const mine = ids(t);
+  t = applyPreset(t, "developer");
+  assert.deepEqual(ids(t), PRESETS.developer().map((x) => x.id));
+  t = applyPreset(t, "everyday");
+  assert.deepEqual(ids(t), PRESETS.everyday().map((x) => x.id));
+  t = applyPreset(t, "custom");
+  assert.deepEqual(ids(t), mine, "Custom comes back as the user left it");
+  // Through settings.json too.
+  const back = parseTiles(JSON.parse(JSON.stringify(applyPreset(t, "developer"))));
+  assert.deepEqual(ids(applyPreset(back, "custom")), mine);
+});
+
+test("each preset keeps its own edits; reset puts only that one back", () => {
+  let t = applyPreset(DEFAULT_TILES, "custom");
+  t = addTile(t, tile("site", "https://mine.example"));
+  const mine = ids(t);
+  t = applyPreset(t, "everyday");
+  assert.ok(!presetEdited(t, "everyday"));
+  t = addTile(t, tile("instagram"));
+  assert.equal(t.preset, "everyday");
+  assert.ok(presetEdited(t, "everyday"));
+  t = applyPreset(applyPreset(t, "developer"), "everyday");
+  assert.ok(ids(t).includes("instagram"), "Everyday kept its edit");
+  assert.ok(!presetEdited(t, "developer"));
+  t = resetPreset(t, "everyday");
+  assert.deepEqual(ids(t), PRESETS.everyday().map((x) => x.id));
+  assert.ok(!presetEdited(t, "everyday"));
+  assert.deepEqual(ids(applyPreset(t, "custom")), mine, "reset never touches Custom");
+  // A preset not on the island can be reset too.
+  const other = resetPreset(addTile(applyPreset(t, "developer"), tile("mail")), "developer");
+  assert.deepEqual(ids(other), PRESETS.developer().map((x) => x.id));
+});
+
+test("service tiles don't count as an edit to a preset", () => {
+  const t = withServices(DEFAULT_TILES, ["integration_github"], "integration_claude");
+  assert.ok(!presetEdited(t, "developer"));
+});
+
+test("Custom, never set up, starts as a copy of the layout the user was on", () => {
+  const t = applyPreset(applyPreset(DEFAULT_TILES, "everyday"), "custom");
+  assert.deepEqual(ids(t), PRESETS.everyday().map((x) => x.id));
+});
+
+test("old settings migrate: the list on the island becomes that layout's own", () => {
+  const custom = parseTiles({ preset: "custom", tiles: [{ kind: "mail" }, { kind: "site", target: "https://a.example" }], mailApps: [] });
+  assert.deepEqual(custom.saved.custom.map((x) => x.id), ["mail", "site:https://a.example"]);
+  const dev = applyPreset(custom, "developer");
+  assert.deepEqual(ids(dev), PRESETS.developer().map((x) => x.id));
+  assert.deepEqual(ids(applyPreset(dev, "custom")), ["mail", "site:https://a.example"], "the old Custom survives its first preset pick");
+  const everyday = parseTiles({ preset: "everyday", tiles: [{ kind: "mail", size: "expanded" }, { kind: "system" }] });
+  assert.deepEqual(everyday.saved.everyday.map((x) => x.id), ["mail", "system"]);
+  assert.equal(everyday.saved.custom, undefined);
+  // A malformed `saved` is dropped piece by piece.
+  const odd = parseTiles({ preset: "developer", tiles: [], saved: { custom: [{ kind: "nope" }, { kind: "music" }], everyday: "x", other: [] } });
+  assert.deepEqual(odd.saved.custom.map((x) => x.id), ["music"]);
+  assert.equal(odd.saved.everyday, undefined);
+  assert.equal(odd.saved.other, undefined);
 });

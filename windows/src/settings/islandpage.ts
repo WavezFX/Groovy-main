@@ -6,14 +6,15 @@
 import { Bridge, type MailInbox } from "../core/bridge";
 import type { Settings } from "../core/state";
 import { AUTO_CLOSE_CHOICES, CLICK_AWAY, nearestChoice } from "../core/autoclose";
-import { glassStrength } from "../core/glass";
+import { glassStrength, glassVars } from "../core/glass";
+import "../views/glass.css";
 import { availablePills, sanitizeDeclared } from "../core/pills";
 import { currentTiles, withServices } from "../core/tiles";
 import { N_, t } from "../i18n/i18n";
 import { clear, h } from "../views/dom";
 import { btn, statusPill, toggle } from "../hub/ui";
 import { DEPTHS, parseDepth, parseMiniPrefs, type IslandDepth } from "../core/islandprefs";
-import { tileColor, tileName, tilesCard } from "./tilesgrid";
+import { tileColor, tileMark, tileName, tilesCard } from "./tilesgrid";
 import { board, islandScene } from "../hub/board";
 
 export const ISLAND_STRINGS = {
@@ -91,6 +92,26 @@ export async function islandPage(settings: Settings, save: () => Promise<void> |
     });
     top.poke();
     root.append(top.el);
+    // Under the board, the island's own glass (views/glass.css, core/glass.ts)
+    // over a stand-in desktop with detail behind it, so Clear, Balanced,
+    // Frosted and Solid look here as they do on the island (looks and layout,
+    // 2 Dec 2026). The board above already shows Groovy, so no portrait here.
+    const shown = cur.tiles.slice(0, 5);
+    const island = h("div", { class: "hub-i-island glass-preview", "data-glass": solid ? "solid" : strength },
+      h("div", { class: "hub-i-words" }, h("span", { class: "hub-i-up", text: t(ISLAND_STRINGS.upNext) }), h("span", { class: "hub-b-name", text: t(ISLAND_STRINGS.hello) }), h("span", { class: "hub-b-detail", text: t(ISLAND_STRINGS.helloLine) })),
+      ...shown.map((x) => h("div", { class: "hub-i-mini" }, tileMark(x, 18), h("small", { text: tileName(x).split(" ")[0] }))),
+    );
+    if (!solid) {
+      const v = glassVars("blur", strength);
+      island.style.setProperty("--glass-rgb", v.rgb);
+      island.style.setProperty("--glass-a", v.a);
+    }
+    const desk = h("div", { class: "hub-i-desk", "aria-hidden": "true" },
+      h("div", { class: "hub-i-desk-win a" }, h("i"), h("i"), h("i")),
+      h("div", { class: "hub-i-desk-win b" }, h("i"), h("i")),
+      h("div", { class: "hub-i-desk-sun" }),
+    );
+    root.append(h("div", { class: "hub-i-preview", "aria-label": t("Preview") }, desk, island));
 
     // ── Look and feel ──
     const seg = h("div", { class: "hub-segmented", role: "radiogroup", "aria-label": t(ISLAND_STRINGS.glass) });

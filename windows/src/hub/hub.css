@@ -1740,10 +1740,23 @@ section.hub-w > .hub-w-looks { background: var(--v2-card); padding: 4px; }
 
 /* ── Settings v2: Island → Layout & tiles (round 3D item 3) ── */
 .hub-i { display: flex; flex-direction: column; gap: 20px; }
-.hub-i-preview { display: flex; align-items: center; justify-content: center; min-height: 130px; padding: 14px; border-radius: 16px;
+.hub-i-preview { position: relative; isolation: isolate; display: flex; align-items: flex-start; justify-content: center; min-height: 150px; padding: 0 14px 22px; border-radius: 16px; overflow: hidden;
   background: linear-gradient(105deg, #12364a 0%, #2a2a55 45%, #4a2f4f 70%, #5a4520 100%); }
-.hub-i-island { display: flex; align-items: center; gap: 10px; padding: 12px; border-radius: 22px; border: 1px solid rgba(255,255,255,.18);
-  backdrop-filter: blur(18px); max-width: 100%; overflow: hidden; }
+/* A stand-in desktop behind the preview island: windows and lines of text, so
+   how much shows through (Clear, Balanced, Frosted, Solid) can be seen. Static. */
+.hub-i-desk { position: absolute; inset: 0; z-index: -1; pointer-events: none; }
+.hub-i-desk-win { position: absolute; display: flex; flex-direction: column; gap: 7px; padding: 22px 14px 12px; border-radius: 10px;
+  background: linear-gradient(180deg, rgba(255,255,255,.22) 0 14px, rgba(245,247,250,.9) 14px); box-shadow: 0 8px 24px rgba(0,0,0,.3); }
+.hub-i-desk-win i { display: block; height: 7px; border-radius: 4px; background: #2b3340; }
+.hub-i-desk-win i:nth-child(2) { width: 70%; background: #4C8DF6; }
+.hub-i-desk-win i:nth-child(3) { width: 85%; }
+.hub-i-desk-win.a { left: 6%; top: 10px; width: 38%; height: 92px; }
+.hub-i-desk-win.b { right: 7%; top: 34px; width: 30%; height: 80px; background: linear-gradient(180deg, rgba(255,255,255,.22) 0 14px, #1f2630 14px); }
+.hub-i-desk-win.b i { background: #e6e9ee; }
+.hub-i-desk-win.b i:nth-child(2) { background: #F5A524; }
+.hub-i-desk-sun { position: absolute; left: 47%; top: -18px; width: 70px; height: 70px; border-radius: 50%; background: #ffd36b; }
+/* The island's shape: square top at the screen's edge, rounded bottom (style.css #island). */
+.hub-i-island { display: flex; align-items: center; gap: 10px; padding: 12px 14px; border-radius: 0 0 16px 16px; max-width: 100%; overflow: hidden; }
 .hub-i-face { width: 54px; height: 54px; flex: none; display: grid; place-items: center; border-radius: 14px; background: rgba(255,255,255,.08); }
 .hub-i-words { display: flex; flex-direction: column; gap: 2px; min-width: 150px; margin-right: 14px; }
 .hub-i-up { font: 700 10px var(--font); letter-spacing: .08em; text-transform: uppercase; color: var(--hub-accent, #46EB78); }
@@ -1802,6 +1815,8 @@ button.hub-i-tile:not(.on) { background: transparent; border-style: dashed; colo
 .hub-i-tilesbox { display: flex; flex-direction: column; gap: 8px; }
 .hub-i-tilesbar { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
 .hub-i-hint { margin: 0 2px; }
+.hub-i-reset { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 2px; }
+.hub-i-reset .hub-b-detail { flex: 1 1 220px; }
 div.hub-i-tile { position: relative; min-width: 0; height: 74px; border-radius: 12px; border: 1px solid var(--v2-edge); background: var(--v2-btn); transition: opacity .15s ease, background-color .15s ease; }
 div.hub-i-tile:not(.on) { opacity: .5; border-style: dashed; background: transparent; }
 div.hub-i-tile:not(.on):hover { opacity: .8; }

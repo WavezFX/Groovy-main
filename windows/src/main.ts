@@ -1,6 +1,7 @@
 // Entry point: boot the bridge, wire the island, start the greeting.
 
 import "./style.css";
+import "./views/glass.css";
 import { Bridge, IS_TAURI, onEvent, type MailInbox, type RunState } from "./core/bridge";
 import { dropSprites } from "./mochi/sprites";
 import { Sound } from "./core/sound";
@@ -25,7 +26,7 @@ import { applySpotify, registerSpotifyHandlers } from "./island/spotify";
 import { SPOTIFY_ID, Spotify } from "./core/spotify";
 import { Recap } from "./recap/recap";
 import { loadLanguage, onLanguageChange, resolveLanguage, setLanguage, systemLanguages } from "./i18n/i18n";
-import { glassAlpha, glassStrength, type GlassLook } from "./core/glass";
+import { glassStrength, glassVars, type GlassLook } from "./core/glass";
 import { countCallbacks } from "./core/activity";
 import { frameStats, frameTour, frameVerdict, type TourStep } from "./core/frametest";
 
@@ -164,8 +165,11 @@ async function main() {
   let glassLook: GlassLook = "solid";
   let glassBoost = 0;
   const paintGlass = () => {
-    const a = glassAlpha(glassLook, glassStrength(State.settings.glassStrength), glassBoost);
-    document.body.style.setProperty("--glass-a", String(a));
+    const strength = glassStrength(State.settings.glassStrength);
+    const v = glassVars(glassLook, strength, glassBoost);
+    document.body.style.setProperty("--glass-a", v.a);
+    document.body.style.setProperty("--glass-rgb", v.rgb);
+    document.body.dataset.glass = strength;
   };
   const setGlass = (look: string) => {
     glassLook = look === "blur" || look === "css" ? look : "solid";

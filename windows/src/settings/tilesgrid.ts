@@ -10,7 +10,7 @@ import { Bridge } from "../core/bridge";
 import { availablePills, sanitizeDeclared } from "../core/pills";
 import type { Settings } from "../core/state";
 import {
-  OWN_KINDS, addTile, applyPreset, currentTiles, hideTile, keptServices, moveTile, removeTile, renameTile, resizeTile, servicesOf, showTile, shortAppName, tile, tileService, withServices,
+  OWN_KINDS, addTile, applyPreset, currentTiles, presetEdited, resetPreset, hideTile, keptServices, moveTile, removeTile, renameTile, resizeTile, servicesOf, showTile, shortAppName, tile, tileService, withServices,
   type IslandPreset, type IslandTiles, type Tile,
 } from "../core/tiles";
 import { N_, t } from "../i18n/i18n";
@@ -25,6 +25,11 @@ export const TILES_STRINGS = {
   developer: N_("Developer"),
   everyday: N_("Everyday"),
   custom: N_("Custom"),
+  layoutsHint: N_("Each layout keeps its own tiles. Switching never changes the others, and Custom is only ever changed by you."),
+  resetPreset: N_("Reset to Groovy's {name}"),
+  resetAsk: N_("Put {name} back to Groovy's own tiles? Your Custom layout isn't touched."),
+  resetYes: N_("Reset"),
+  cancel: N_("Cancel"),
   compact: N_("Compact"),
   wide: N_("Wide"),
   rename: N_("Rename"),
@@ -115,6 +120,7 @@ export function tilesCard(settings: Settings, save: () => void, changed: () => v
   let apps: { name: string; target: string }[] | null = null;
   let query = "";
   let focusId: string | null = null;
+  let askReset = false;
 
   const commit = (next: IslandTiles, removed?: string) => {
     const declared = sanitizeDeclared(settings);
@@ -135,7 +141,12 @@ export function tilesCard(settings: Settings, save: () => void, changed: () => v
     for (const id of ["developer", "everyday", "custom"] as IslandPreset[]) {
       const on = cur.preset === id;
       const b = h("button", { type: "button", role: "radio", class: on ? "on" : "", "aria-checked": String(on), text: t(TILES_STRINGS[id]) });
-      b.addEventListener("click", () => commit(applyPreset(cur, id)));
+      // Services stay as they are: a layout's tile of a service turned off
+      // since is dropped, never a way to switch it back on.
+      b.addEventListener("click", () => {
+        askReset = false;
+        commit(withServices(applyPreset(cur, id), declared.activeIntegrations, declared.mainPill));
+      });
       seg.append(b);
     }
     const addBtn = h("button", { type: "button", class: "hub-btn", text: t(TILES_STRINGS.add), "aria-expanded": String(picker) });
@@ -144,6 +155,34 @@ export function tilesCard(settings: Settings, save: () => void, changed: () => v
       draw();
     });
     root.append(h("div", { class: "hub-i-tilesbar" }, seg, addBtn));
+    root.append(h("span", { class: "hub-b-detail hub-i-hint", text: t(TILES_STRINGS.layoutsHint) }));
+    const p = cur.preset;
+    if (p !== "custom" && presetEdited(cur, p)) {
+      const name = t(TILES_STRINGS[p]);
+      const row = h("div", { class: "hub-i-reset", role: askReset ? "alertdialog" : undefined });
+      if (askReset) {
+        const yes = h("button", { type: "button", class: "hub-btn danger", text: t(TILES_STRINGS.resetYes) });
+        yes.addEventListener("click", () => {
+          askReset = false;
+          commit(resetPreset(cur, p));
+        });
+        const no = h("button", { type: "button", class: "hub-btn", text: t(TILES_STRINGS.cancel) });
+        no.addEventListener("click", () => {
+          askReset = false;
+          draw();
+        });
+        row.append(h("span", { class: "hub-b-detail", text: t(TILES_STRINGS.resetAsk, { name }) }), yes, no);
+        requestAnimationFrame(() => (no as HTMLButtonElement).focus());
+      } else {
+        const b = h("button", { type: "button", class: "hub-btn", text: t(TILES_STRINGS.resetPreset, { name }) });
+        b.addEventListener("click", () => {
+          askReset = true;
+          draw();
+        });
+        row.append(b);
+      }
+      root.append(row);
+    }
     if (picker) root.append(pickerCard(cur));
 
     const grid = h("div", { class: "hub-card hub-i-tiles", role: "list" });

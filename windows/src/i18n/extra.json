@@ -23765,6 +23765,39 @@
    "pt-BR": "Sendo gravado…",
    "ru": "Записывается…",
    "id": "Sedang ditulis…"
+  },
+  "Each layout keeps its own tiles. Switching never changes the others, and Custom is only ever changed by you.": {
+   "zh-Hans": "每个布局都保留自己的磁贴。切换不会改动其他布局，自定义布局只会由你修改。",
+   "hi": "हर लेआउट अपनी टाइलें खुद रखता है। बदलने से बाकी लेआउट नहीं बदलते, और कस्टम को सिर्फ़ आप बदलते हैं।",
+   "es": "Cada diseño guarda sus propios mosaicos. Cambiar nunca modifica los demás, y Personalizado solo lo cambias tú.",
+   "ar": "يحتفظ كل تخطيط بمربعاته الخاصة. التبديل لا يغيّر التخطيطات الأخرى أبدًا، والمخصّص لا يغيّره أحد غيرك.",
+   "fr": "Chaque disposition garde ses propres tuiles. Changer ne modifie jamais les autres, et Personnalisé n'est modifié que par vous.",
+   "bn": "প্রতিটি লেআউট নিজের টাইল রাখে। বদলালে অন্যগুলো কখনো বদলায় না, আর কাস্টম শুধু আপনিই বদলান।",
+   "pt-BR": "Cada layout guarda seus próprios blocos. Trocar nunca altera os outros, e o Personalizado só é alterado por você.",
+   "ru": "Каждая раскладка хранит свои плитки. Переключение не меняет другие, а «Свой» меняете только вы.",
+   "id": "Setiap tata letak menyimpan ubinnya sendiri. Beralih tidak pernah mengubah yang lain, dan Kustom hanya diubah oleh Anda."
+  },
+  "Reset to Groovy's {name}": {
+   "zh-Hans": "恢复为 Groovy 的{name}",
+   "hi": "Groovy के {name} पर वापस लाएँ",
+   "es": "Restablecer {name} de Groovy",
+   "ar": "إعادة {name} الخاص بـ Groovy",
+   "fr": "Rétablir {name} de Groovy",
+   "bn": "Groovy-র {name}-এ ফিরিয়ে আনুন",
+   "pt-BR": "Restaurar {name} do Groovy",
+   "ru": "Вернуть «{name}» от Groovy",
+   "id": "Kembalikan ke {name} milik Groovy"
+  },
+  "Put {name} back to Groovy's own tiles? Your Custom layout isn't touched.": {
+   "zh-Hans": "将{name}恢复为 Groovy 自带的磁贴？你的自定义布局不会被改动。",
+   "hi": "{name} को Groovy की अपनी टाइलों पर वापस लाएँ? आपका कस्टम लेआउट नहीं बदलेगा।",
+   "es": "¿Devolver {name} a los mosaicos de Groovy? Tu diseño Personalizado no se toca.",
+   "ar": "إعادة {name} إلى مربعات Groovy الأصلية؟ لن يتغيّر تخطيطك المخصّص.",
+   "fr": "Remettre {name} avec les tuiles de Groovy ? Votre disposition Personnalisée n'est pas modifiée.",
+   "bn": "{name}-কে Groovy-র নিজের টাইলে ফেরাবেন? আপনার কাস্টম লেআউট বদলাবে না।",
+   "pt-BR": "Voltar {name} aos blocos do próprio Groovy? Seu layout Personalizado não é alterado.",
+   "ru": "Вернуть «{name}» к плиткам Groovy? Ваша раскладка «Свой» не изменится.",
+   "id": "Kembalikan {name} ke ubin bawaan Groovy? Tata letak Kustom Anda tidak diubah."
   }
  }
 }

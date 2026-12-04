@@ -97,13 +97,23 @@ pub fn look() -> Look {
 /// Turns the blur on or off as the settings and Windows say, and tells the
 /// island page (which then draws a light tint, or its own glass, instead of black).
 pub fn apply(app: &AppHandle) {
-    let style = app
+    let (style, strength) = app
         .try_state::<crate::Shared>()
-        .map(|s| s.settings.lock().unwrap().island_style.clone())
-        .unwrap_or_else(|| "glass".into());
+        .map(|s| {
+            let s = s.settings.lock().unwrap();
+            (s.island_style.clone(), s.glass_strength.clone())
+        })
+        .unwrap_or_else(|| ("glass".into(), "balanced".into()));
     let glass = cfg!(windows) && wanted(&style, os::transparency_on(), os::battery_saver_on());
     let Some(win) = app.get_webview_window(WINDOW_LABEL) else { return };
     let before = look();
+    // Clear asks Windows for its plain blur, the others for acrylic (looks and
+    // layout, 2 Dec 2026): a change of strength on a blurred island sets the
+    // accent again, once, here; nothing runs while it stays the same.
+    let light = plain_blur(&strength);
+    if LIGHT.swap(light, Ordering::Relaxed) != light && glass && before == Look::Blur {
+        os::set_accent(&win, true);
+    }
     let now = match (glass, before) {
         // Already blurred (or on the page's glass): nothing to ask Windows again.
         (true, Look::Blur | Look::Css) => before,
@@ -196,6 +206,16 @@ fn confirm_leak(win: &tauri::WebviewWindow, beside: &[(u8, u8, u8)]) -> bool {
     }
     os::set_accent(win, true);
     false
+}
+
+/// Clear is on: the accent is Windows' plain blur instead of acrylic.
+static LIGHT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Which blur a glass strength asks Windows for: Clear the plain blur (lighter,
+/// no acrylic noise or milky luminosity), Balanced and Frosted acrylic, which
+/// the page then tints (core/glass.ts). Windows 10 has only the plain blur.
+pub fn plain_blur(strength: &str) -> bool {
+    strength == "clear"
 }
 
 /// Set once the accent blur was seen filling the corners: this run keeps the page's glass.
@@ -404,7 +424,8 @@ mod os {
             let Ok(user32) = GetModuleHandleW(w!("user32.dll")) else { return false };
             let Some(proc) = GetProcAddress(user32, s!("SetWindowCompositionAttribute")) else { return false };
             let set: SetWca = std::mem::transmute(proc);
-            let state = match (on, windows_11()) {
+            let light = super::LIGHT.load(std::sync::atomic::Ordering::Relaxed);
+            let state = match (on, windows_11() && !light) {
                 (false, _) => ACCENT_DISABLED,
                 (true, true) => ACCENT_ENABLE_ACRYLICBLURBEHIND,
                 (true, false) => ACCENT_ENABLE_BLURBEHIND,
@@ -542,6 +563,14 @@ mod tests {
         // A dark wallpaper the colour of the tint: can't tell, keep the blur.
         assert!(!blur_leaks(tint, &[tint]));
         assert!(!blur_leaks(tint, &[]));
+    }
+
+    #[test]
+    fn only_clear_asks_for_the_plain_blur() {
+        assert!(plain_blur("clear"));
+        assert!(!plain_blur("balanced"));
+        assert!(!plain_blur("frosted"));
+        assert!(!plain_blur(""));
     }
 
     #[test]
