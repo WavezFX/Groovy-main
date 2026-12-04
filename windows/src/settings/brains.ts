@@ -7,9 +7,10 @@
 import { Bridge } from "../core/bridge";
 import type { Settings } from "../core/state";
 import { N_, t } from "../i18n/i18n";
-import { h, clear } from "../views/dom";
+import { h, clear, svg } from "../views/dom";
 import { btn, secretField, statusPill, type Status } from "../hub/ui";
 import { board, orbitScene, type OrbitNode } from "../hub/board";
+import type { Plan } from "./signin";
 
 /** A brain the Auto order lists, by the id assistant.rs uses. */
 interface Brain {
@@ -49,6 +50,10 @@ export const BRAIN_STRINGS = {
   chatgptSubDetail: N_("Used through Codex"),
   geminiSub: N_("Google account (Gemini)"),
   geminiSubDetail: N_("Used through the Gemini command-line tool"),
+  claudeUsage: N_("Uses your Claude plan's usage"),
+  chatgptUsage: N_("Uses your ChatGPT plan's usage"),
+  geminiUsage: N_("Uses your Google account's Gemini usage"),
+  signInPlan: N_("Sign in with your plan"),
   signIn: N_("Sign in"),
   signedIn: N_("Signed in"),
   keySet: N_("Key set"),
@@ -86,10 +91,10 @@ const CLOUDS: Brain[] = [
 ];
 
 /** Each subscription, and the API key that is its "instead" (round 4D item 3). */
-const ACCOUNTS: { id: string; letter: string; tint: string; name: string; detail: string; key: string; keyName: string }[] = [
-  { id: "claude-code", letter: "C", tint: "#E8A27C", name: BRAIN_STRINGS.claudeSub, detail: BRAIN_STRINGS.claudeSubDetail, key: "anthropic", keyName: "Claude" },
-  { id: "codex", letter: "X", tint: "#C9D1CD", name: BRAIN_STRINGS.chatgptSub, detail: BRAIN_STRINGS.chatgptSubDetail, key: "openai", keyName: "OpenAI" },
-  { id: "gemini-cli", letter: "G", tint: "#8AB4F8", name: BRAIN_STRINGS.geminiSub, detail: BRAIN_STRINGS.geminiSubDetail, key: "google", keyName: "Gemini" },
+const ACCOUNTS: (Plan & { key: string; keyName: string })[] = [
+  { id: "claude-code", letter: "C", tint: "#E8A27C", name: BRAIN_STRINGS.claudeSub, detail: BRAIN_STRINGS.claudeSubDetail, usage: BRAIN_STRINGS.claudeUsage, tool: "Claude Code", key: "anthropic", keyName: "Claude" },
+  { id: "codex", letter: "X", tint: "#C9D1CD", name: BRAIN_STRINGS.chatgptSub, detail: BRAIN_STRINGS.chatgptSubDetail, usage: BRAIN_STRINGS.chatgptUsage, tool: "Codex", key: "openai", keyName: "OpenAI" },
+  { id: "gemini-cli", letter: "G", tint: "#8AB4F8", name: BRAIN_STRINGS.geminiSub, detail: BRAIN_STRINGS.geminiSubDetail, usage: BRAIN_STRINGS.geminiUsage, tool: "Gemini CLI", key: "google", keyName: "Gemini" },
 ];
 
 /** The pill of a brain reachable by sign-in or key: sign-in first. */
@@ -150,7 +155,7 @@ function brainRow(letter: string, tint: string, name: string, detail: string, st
 }
 
 /** `changed` runs after a key is stored (the island's tiles and the chat follow it). */
-export async function brainsPage(settings: Settings, save: () => Promise<void> | void, tab: string, keys: Record<string, boolean>, changed: () => void): Promise<HTMLElement> {
+export async function brainsPage(settings: Settings, save: () => Promise<void> | void, tab: string, keys: Record<string, boolean>, changed: () => void, goTo: (tab: string) => void = () => {}): Promise<HTMLElement> {
   const a = () => settings.assistant;
   const setA = (change: Partial<Settings["assistant"]>) => {
     settings.assistant = { ...settings.assistant, ...change };
@@ -174,57 +179,50 @@ export async function brainsPage(settings: Settings, save: () => Promise<void> |
       },
     });
     panel.append(field);
-    const action = btn(has ? t(BRAIN_STRINGS.manage) : t(BRAIN_STRINGS.addKey), () => (panel.hidden = !panel.hidden));
+    const keyBtn = btn(has ? t(BRAIN_STRINGS.manage) : t(BRAIN_STRINGS.addKey), () => (panel.hidden = !panel.hidden));
+    // Claude, Gemini and OpenAI can also be used with the user's own plan:
+    // Sign in is on these cards too, and leads to the plan's card.
+    const action = ["anthropic", "google", "openai"].includes(id)
+      ? h("div", { class: "hub-b-actions" }, btn(t(BRAIN_STRINGS.signIn), () => goTo("subscriptions"), has ? "secondary" : "primary"), keyBtn)
+      : keyBtn;
     return brainRow(letter, tint, name, has ? detail : t(BRAIN_STRINGS.notSetUp), has ? "connected" : "unset", has ? t("Connected") : t(BRAIN_STRINGS.notSetUp), action, panel);
   };
 
   async function redraw() {
     clear(list);
     if (tab === "subscriptions") {
-      // Sign in first; the API key is the collapsed alternative (round 4D item 3).
-      const accounts = (await Bridge.brainAccounts()) ?? [];
+      // Sign in first; the API key is the collapsed alternative (round 4D
+      // item 3). Every card has Sign in; a missing tool is installed first,
+      // when the user agrees (settings/signin.ts).
+      // The card's code loads only on this tab (nothing at idle, nothing on the other tabs).
+      const [accounts, { planCard }] = await Promise.all([Bridge.brainAccounts().then((x) => x ?? []), import("./signin")]);
       for (const acc of ACCOUNTS) {
-        const found = accounts.find((x) => x.id === acc.id);
-        const installed = !!found?.installed;
-        const signedIn = !!found?.signedIn;
-        const hasKey = !!keys[KEY_OF[acc.key]];
-        const pill = installed ? accountPill(signedIn, hasKey) : hasKey ? accountPill(false, true) : { status: "unset" as Status, text: BRAIN_STRINGS.notInstalled };
-        const panel = h("div", { class: "hub-b-panel", hidden: true });
-        if (installed) {
-          panel.append(h("span", { class: "hub-b-detail", text: t(BRAIN_STRINGS.signInDetail) }));
-        } else if (found?.install) {
-          const command = found.install;
-          const copy = btn(t(BRAIN_STRINGS.copy), () => {
-            void navigator.clipboard.writeText(command).then(() => (copy.textContent = t(BRAIN_STRINGS.copied)));
-          });
-          panel.append(h("span", { class: "hub-b-detail", text: t(BRAIN_STRINGS.installWith) }), h("div", { class: "hub-b-row" }, h("code", { text: command }), copy));
-        }
-        const keyPanel = h("div", { class: "hub-b-key", hidden: true },
-          secretField({
-            label: acc.keyName,
-            present: hasKey,
-            placeholder: t("API key"),
-            save: async (value) => {
-              await Bridge.secretSet(KEY_OF[acc.key], value);
-              keys[KEY_OF[acc.key]] = true;
-              changed();
-              void redraw();
-            },
-          }),
-        );
-        const keyToggle = h("button", { class: "hub-link", type: "button", "aria-expanded": "false", text: t(BRAIN_STRINGS.useKeyInstead) });
-        keyToggle.addEventListener("click", () => {
-          keyPanel.hidden = !keyPanel.hidden;
-          keyToggle.setAttribute("aria-expanded", String(!keyPanel.hidden));
+        const keyField = secretField({
+          label: acc.keyName,
+          present: !!keys[KEY_OF[acc.key]],
+          placeholder: t("API key"),
+          save: async (value) => {
+            await Bridge.secretSet(KEY_OF[acc.key], value);
+            keys[KEY_OF[acc.key]] = true;
+            changed();
+            void redraw();
+          },
         });
-        panel.append(keyToggle, keyPanel);
-        const action = installed && !signedIn
-          ? btn(t(BRAIN_STRINGS.signIn), () => {
-            panel.hidden = false;
-            void Bridge.brainSignIn(acc.id);
-          }, "primary")
-          : btn(installed ? t(BRAIN_STRINGS.manage) : t(BRAIN_STRINGS.setUp), () => (panel.hidden = !panel.hidden));
-        list.append(brainRow(acc.letter, acc.tint, t(acc.name), installed ? t(acc.detail) : t(BRAIN_STRINGS.notInstalled), pill.status, t(pill.text), action, panel));
+        list.append(planCard(acc, {
+          found: accounts.find((x) => x.id === acc.id),
+          hasKey: !!keys[KEY_OF[acc.key]],
+          off: (a().plansOff ?? []).includes(acc.id),
+          setOff: (off) => {
+            const rest = (a().plansOff ?? []).filter((id) => id !== acc.id);
+            setA({ plansOff: off ? [...rest, acc.id] : rest });
+            changed();
+          },
+          keyField: h("div", { class: "hub-b-key" }, keyField),
+          redraw: () => {
+            changed();
+            void redraw();
+          },
+        }));
       }
     } else if (tab === "local") {
       const ollama = await Bridge.ollamaStatus();
@@ -298,7 +296,7 @@ export async function brainsPage(settings: Settings, save: () => Promise<void> |
     const entries = [...order.filter(shown).map((id) => CLOUDS.find((b) => b.id === id)!), { id: "local", name: t("On this PC"), kind: BRAIN_STRINGS.thisPc }];
     entries.forEach((b, i) => {
       const up = h("button", { class: "hub-icon", type: "button", "aria-label": t(BRAIN_STRINGS.moveUp), title: t(BRAIN_STRINGS.moveUp) });
-      up.innerHTML = '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M6 14l6-6 6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+      up.append(svg("M6 14l6-6 6 6", 16, { stroke: 2 }));
       const fixed = b.id === "local" || i === 0;
       (up as HTMLButtonElement).disabled = fixed;
       up.addEventListener("click", () => {

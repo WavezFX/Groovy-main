@@ -1653,7 +1653,7 @@ async function render() {
       ...(settings.assistant.aiSetup ? [] : [aiSetupSection(settings, () => void save(), () => assistantPrefs(settings))]),
       await brainsPage(settings, save, tab ?? "cloud", { "anthropic-api-key": hasKey, ...chatKeys }, () => {
         for (const redraw of declaredViews) redraw();
-      }),
+      }, (t) => hub?.navigate("brains", t)),
       h("div", { class: "hub-b-more" },
         ...(tab === "subscriptions" ? [claudeSection(status), planSection(status)]
           : tab === "local" ? [ollamaSection(settings, save), localSection(customKey), modelsSection(settings, () => void save())]

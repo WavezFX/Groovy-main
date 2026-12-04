@@ -829,7 +829,8 @@ mod tests {
     "brainOrder": ["google", "anthropic"],
     "switchOnLimit": false,
     "jobBrains": { "writing": "google" },
-    "routerPlugin": ""
+    "routerPlugin": "",
+    "plansOff": ["codex"]
   },
   "wardrobe": {
     "appearance": { "body": "", "body2": "", "glow": "#ff00aa", "eyes": "", "layers": ["shades"] },
