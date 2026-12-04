@@ -783,6 +783,10 @@ pub struct ToolInfo {
     pub label: &'static str,
     pub description: &'static str,
     pub permission: Perm,
+    /// What it is when the user never changed it.
+    pub default: Perm,
+    /// "Allowed" can't be chosen: it always asks (closing apps).
+    pub always_asks: bool,
 }
 
 #[derive(Serialize)]
@@ -797,7 +801,7 @@ pub struct LogEntry {
 #[tauri::command]
 pub fn tools_list() -> Result<Vec<ToolInfo>, String> {
     let conn = db::conn()?;
-    Ok(TOOLS.iter().map(|d| ToolInfo { id: d.id, label: d.label, description: d.description, permission: permission(&conn, d.id) }).collect())
+    Ok(TOOLS.iter().map(|d| ToolInfo { id: d.id, label: d.label, description: d.description, permission: permission(&conn, d.id), default: d.default, always_asks: d.id == "close_app" }).collect())
 }
 
 /// Round 3G item 1: which window may change permissions (Settings → Permissions)

@@ -26,6 +26,24 @@ pub struct ProjectState {
     /// Off by default: install from the trusted owners below without asking.
     pub auto_approve: bool,
     pub trusted_owners: Vec<String>,
+    /// Skill name → where Groovy got it, for updates without Node.js.
+    pub sources: BTreeMap<String, SourceRecord>,
+}
+
+/// Where a skill Groovy added came from on GitHub, and when.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SourceRecord {
+    /// "owner/repo"
+    pub source: String,
+    /// Branch or tag; "HEAD" is the default branch.
+    pub reference: String,
+    /// The skill's folder in the repository ("" for its root).
+    pub dir: String,
+    /// The folder's sha on GitHub when Groovy last wrote it: changes with any file in it.
+    pub tree_sha: String,
+    /// When Groovy added or last updated it (ms).
+    pub at: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -100,7 +118,7 @@ impl ProjectState {
 
     /// The last change that can still be undone.
     pub fn last_undoable(&mut self) -> Option<&mut HistoryEntry> {
-        self.history.iter_mut().rev().find(|h| !h.undone && matches!(h.action.as_str(), "install" | "remove" | "save"))
+        self.history.iter_mut().rev().find(|h| !h.undone && matches!(h.action.as_str(), "install" | "remove" | "save" | "update"))
     }
 }
 
@@ -131,26 +149,6 @@ pub fn hash_dir(dir: &Path) -> Option<String> {
         ctx.update(&[0]);
     }
     Some(super::hex(ctx.finish().as_ref()))
-}
-
-/// What an update may do with one skill.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub enum UpdateCheck {
-    /// Unchanged since Groovy wrote it: safe to update.
-    Clean,
-    /// The user changed it: skip unless they say otherwise.
-    Edited,
-    /// Groovy never recorded it (installed by hand or before): treated as edited.
-    Unknown,
-}
-
-pub fn update_check(recorded: Option<&str>, current: Option<&str>) -> UpdateCheck {
-    match (recorded, current) {
-        (Some(r), Some(c)) if r == c => UpdateCheck::Clean,
-        (Some(_), _) => UpdateCheck::Edited,
-        (None, _) => UpdateCheck::Unknown,
-    }
 }
 
 /// Copies a folder (a skill) to `to`, which must not exist yet.
@@ -204,14 +202,13 @@ mod tests {
         std::fs::write(skill.join("SKILL.md"), "---\nname: x\n---\nhi").unwrap();
         std::fs::write(skill.join("scripts/run.sh"), "echo").unwrap();
         let recorded = hash_dir(&skill).unwrap();
-        assert_eq!(update_check(Some(&recorded), hash_dir(&skill).as_deref()), UpdateCheck::Clean);
+        assert_eq!(hash_dir(&skill).as_deref(), Some(recorded.as_str()));
         std::fs::write(skill.join("SKILL.md"), "---\nname: x\n---\nmine").unwrap();
-        assert_eq!(update_check(Some(&recorded), hash_dir(&skill).as_deref()), UpdateCheck::Edited);
-        assert_eq!(update_check(None, hash_dir(&skill).as_deref()), UpdateCheck::Unknown);
+        assert_ne!(hash_dir(&skill).as_deref(), Some(recorded.as_str()));
         // A renamed file is a change too.
         std::fs::write(skill.join("SKILL.md"), "---\nname: x\n---\nhi").unwrap();
         std::fs::rename(skill.join("scripts/run.sh"), skill.join("scripts/go.sh")).unwrap();
-        assert_eq!(update_check(Some(&recorded), hash_dir(&skill).as_deref()), UpdateCheck::Edited);
+        assert_ne!(hash_dir(&skill).as_deref(), Some(recorded.as_str()));
     }
 
     #[test]
@@ -223,6 +220,9 @@ mod tests {
         s.record(e("install"));
         s.record(e("remove"));
         s.record(e("update"));
+        s.record(e("fork"));
+        assert_eq!(s.last_undoable().unwrap().action, "update");
+        s.last_undoable().unwrap().undone = true;
         assert_eq!(s.last_undoable().unwrap().action, "remove");
         s.last_undoable().unwrap().undone = true;
         assert_eq!(s.last_undoable().unwrap().action, "install");

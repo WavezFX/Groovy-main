@@ -97,6 +97,7 @@ pub fn valid_skill(name: &str) -> bool {
         && name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
 }
 
+#[cfg(test)]
 /// An agent id from the CLI's agents.ts ("claude-code", "codex"…).
 pub fn valid_agent(id: &str) -> bool {
     !id.is_empty() && id.len() <= 60 && !id.starts_with('-') && id.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
@@ -118,18 +119,21 @@ fn check<'a>(items: &'a [String], ok: fn(&str) -> bool, what: &str) -> Result<&'
     }
 }
 
+#[cfg(test)]
 fn scope_args(args: &mut Vec<String>, scope: Scope) {
     if scope == Scope::Global {
         args.push("-g".into());
     }
 }
 
+#[cfg(test)]
 pub fn list_args(scope: Scope) -> Vec<String> {
     let mut a = vec!["list".into(), "--json".into()];
     scope_args(&mut a, scope);
     a
 }
 
+#[cfg(test)]
 pub fn add_args(source: &str, skills: &[String], agents: &[String], scope: Scope, windows: bool) -> Result<Vec<String>, String> {
     if !valid_source(source) {
         return Err(format!("Not a valid source: {source}"));
@@ -152,6 +156,7 @@ pub fn add_args(source: &str, skills: &[String], agents: &[String], scope: Scope
     Ok(a)
 }
 
+#[cfg(test)]
 pub fn remove_args(skills: &[String], agents: &[String], scope: Scope) -> Result<Vec<String>, String> {
     if skills.is_empty() {
         return Err("Pick at least one skill.".into());
@@ -173,6 +178,7 @@ pub fn update_args(skills: &[String], scope: Scope) -> Result<Vec<String>, Strin
     Ok(a)
 }
 
+#[cfg(test)]
 pub fn init_args(name: &str) -> Result<Vec<String>, String> {
     if !valid_skill(name) {
         return Err(format!("Not a valid skill name: {name} (a-z, 0-9, . _ -)"));
@@ -222,6 +228,7 @@ fn json_array(stdout: &str) -> Option<&str> {
     (end >= start).then(|| &stdout[start..=end])
 }
 
+#[cfg(test)]
 pub fn parse_list(stdout: &str) -> Result<Vec<Installed>, String> {
     let Some(json) = json_array(stdout) else {
         return Ok(Vec::new());
@@ -229,6 +236,7 @@ pub fn parse_list(stdout: &str) -> Result<Vec<Installed>, String> {
     serde_json::from_str(json).map_err(|e| format!("Unexpected output from skills list: {e}"))
 }
 
+#[cfg(test)]
 pub fn parse_add(stdout: &str) -> Result<Vec<AddResult>, String> {
     let json = json_array(stdout).ok_or_else(|| "No result from skills add.".to_string())?;
     serde_json::from_str(json).map_err(|e| format!("Unexpected output from skills add: {e}"))

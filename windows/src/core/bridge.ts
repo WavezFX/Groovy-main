@@ -250,7 +250,7 @@ export interface MusicState {
 }
 
 export type ToolPermission = "allow" | "ask" | "deny";
-export interface ToolInfo { id: string; label: string; description: string; permission: ToolPermission }
+export interface ToolInfo { id: string; label: string; description: string; permission: ToolPermission; default: ToolPermission; alwaysAsks: boolean }
 export interface ToolLogEntry { tool: string; args: string; outcome: string; at: number }
 
 // ── Coding Studio (studio.rs) ─────────────────────────────────────────────────

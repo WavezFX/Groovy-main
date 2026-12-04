@@ -19,6 +19,8 @@ export interface SkillsStatus {
   /** [cli id, display name] */
   agents: [string, string][];
   platform: "windows" | "linux";
+  /** Windows Package Manager is there. */
+  winget: boolean;
 }
 
 export interface InstalledSkill {
@@ -33,6 +35,11 @@ export interface InstalledSkill {
   skillMd: string | null;
   edited: boolean;
   allowedTools: string[];
+  /** The description was taken from the SKILL.md's text (it has none of its own). */
+  descriptionGuessed?: boolean;
+  scripts?: string[];
+  /** When it was added or last updated (ms). */
+  updatedAt?: number | null;
 }
 
 export interface Candidate {
@@ -108,7 +115,53 @@ export interface AddResult {
 export interface UpdateReport {
   updated: string[];
   kept: string[];
+  current?: string[];
+  needsNode?: string[];
+  failed?: [string, string][];
   output: string;
+}
+
+export type UpdateState = "current" | "available" | "unknown" | "gone" | "node" | "local" | "error";
+export interface UpdateInfo { name: string; state: UpdateState; edited: boolean; detail: string | null }
+
+/** What « Add from GitHub » found. */
+export interface RepoScan { repo: string; reference: string; folder: string; skills: Preview[]; total: number }
+
+export type SkillFilter = "all" | "github" | "mine" | "edited" | "updates";
+
+/** The installed skills a search and a filter leave. */
+export function filterSkills(list: InstalledSkill[], query: string, filter: SkillFilter, updates: Record<string, UpdateState> = {}): InstalledSkill[] {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  return list.filter((s) => {
+    const hay = `${s.name} ${s.description} ${s.source ?? ""}`.toLowerCase();
+    if (!words.every((w) => hay.includes(w))) return false;
+    switch (filter) {
+      case "github": return s.sourceType === "github";
+      case "mine": return !s.source;
+      case "edited": return s.edited;
+      case "updates": return updates[s.name] === "available" || updates[s.name] === "unknown";
+      default: return true;
+    }
+  });
+}
+
+/** "owner/repo" from what was pasted, or null: only to check before asking Groovy. */
+export function looksLikeRepo(text: string): boolean {
+  const s = text.trim().replace(/^https?:\/\/(www\.)?github\.com\//, "").replace(/^github\.com\//, "").replace(/^git@github\.com:/, "");
+  return /^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+(\/.*)?$/.test(s);
+}
+
+/** "3 days ago", in the interface's language. */
+export function ago(ms: number, now = Date.now(), locale?: string): string {
+  const rtf = new Intl.RelativeTimeFormat(locale, { numeric: "auto" });
+  const s = Math.round((ms - now) / 1000);
+  const abs = Math.abs(s);
+  if (abs < 60) return rtf.format(0, "second");
+  if (abs < 3600) return rtf.format(Math.round(s / 60), "minute");
+  if (abs < 86400) return rtf.format(Math.round(s / 3600), "hour");
+  if (abs < 86400 * 45) return rtf.format(Math.round(s / 86400), "day");
+  if (abs < 86400 * 400) return rtf.format(Math.round(s / (86400 * 30)), "month");
+  return rtf.format(Math.round(s / (86400 * 365)), "year");
 }
 
 /** What « Hey Groovy » asked to install or remove: the page confirms it. */
@@ -140,7 +193,10 @@ export const SkillsBridge = {
   status: () => callOrThrow<SkillsStatus>("skills_status"),
   /** What « Hey Groovy » asked to install or remove, once (skills/manage.rs). */
   takeConfirm: () => callOrThrow<VoiceConfirm | null>("skills_take_confirm").catch(() => null),
-  installNode: () => callOrThrow<string>("skills_install_node"),
+  installNode: (method: "winget" | "official") => callOrThrow<string>("skills_install_node", { method }),
+  scanRepo: (input: string) => callOrThrow<RepoScan>("skills_scan_repo", { input }),
+  checkUpdates: (project: string) => callOrThrow<UpdateInfo[]>("skills_check_updates", { project }),
+  tokenPresent: () => callOrThrow<{ own: boolean; github: boolean }>("skills_token_present").catch(() => ({ own: false, github: false })),
   projects: () => callOrThrow<string[]>("skills_projects"),
   pickProject: () => callOrThrow<string | null>("skills_pick_project"),
   list: (project: string, scope: Scope = "project") => callOrThrow<InstalledSkill[]>("skills_list", { project, scope }),
@@ -149,7 +205,7 @@ export const SkillsBridge = {
   install: (request: { project: string; source: string; skills: string[]; agents: string[]; scope: Scope; tokens: string[] }) =>
     callOrThrow<AddResult[]>("skills_install", { request }),
   remove: (project: string, skills: string[], scope: Scope = "project") => callOrThrow<void>("skills_remove", { project, skills, scope }),
-  update: (project: string, overwrite: string[] = []) => callOrThrow<UpdateReport>("skills_update", { project, overwrite }),
+  update: (project: string, overwrite: string[] = [], skills?: string[]) => callOrThrow<UpdateReport>("skills_update", { project, overwrite, skills }),
   undo: (project: string) => callOrThrow<string>("skills_undo", { project }),
   init: (project: string, name: string) => callOrThrow<string>("skills_init", { project, name }),
   fork: (project: string, skill: string) => callOrThrow<string>("skills_fork", { project, skill }),

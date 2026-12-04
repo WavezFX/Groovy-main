@@ -1891,3 +1891,73 @@ div.hub-i-tile[draggable="true"] { cursor: grab; }
 .hub-w-rule-row { display: flex; flex-direction: column; gap: 6px; }
 .hub-w-rule { align-self: flex-start; max-width: 100%; }
 .hub-w-rule button { height: 30px; padding: 0 12px; font-size: 12.5px; }
+
+/* ── Settings → Skills and Permissions (owner, 2 Dec) ───────────────────── */
+.hub-skills-panel { display: flex; flex-direction: column; gap: 12px; }
+.hub-skills-toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.hub-skills-toolbar .hub-input { flex: 1 1 220px; min-width: 0; }
+.hub-skill { display: flex; flex-direction: column; gap: 6px; padding: 4px 0; }
+.hub-skill-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.hub-skill-name { margin: 0; font: 600 14px var(--font); color: var(--hub-text); }
+.hub-skills-badges { display: inline-flex; gap: 6px; flex-wrap: wrap; }
+.hub-tag.accent { color: var(--hub-accent); background: color-mix(in srgb, var(--hub-accent) 14%, transparent); }
+.hub-tag.warn { color: #fbbf24; background: rgba(251, 191, 36, 0.12); }
+.hub-skills-desc {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--hub-secondary);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.hub-skills-desc.guessed { font-style: italic; }
+.hub-skill-meta { font-size: 12px; color: var(--hub-muted); overflow-wrap: anywhere; }
+.hub-skills-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.hub-skills-safety {
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--hub-secondary);
+  border-left: 3px solid #fbbf24;
+  padding: 6px 10px;
+  background: rgba(251, 191, 36, 0.06);
+  border-radius: 6px;
+}
+.hub-skills-md summary, .hub-skills-token summary, .hub-skills-node summary { cursor: pointer; font-size: 13px; color: var(--hub-text); padding: 4px 0; }
+.hub-skills-md pre, .hub-skills-pre { white-space: pre-wrap; max-height: 320px; overflow: auto; }
+.hub-skills-editor { min-height: 320px; font-family: ui-monospace, monospace; }
+.hub-skills-agents, .hub-skills-ways { border: 0; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: 6px; }
+.hub-skills-agents legend, .hub-skills-ways legend { font-size: 12px; color: var(--hub-muted); padding: 0 0 6px; }
+.hub-skills-ways { flex-direction: column; }
+.hub-skills-way { display: flex; gap: 8px; align-items: flex-start; font-size: 13px; color: var(--hub-text); }
+.hub-skills-way > span { display: flex; flex-direction: column; gap: 2px; }
+.hub-skills-node, .hub-skills-token { padding: 10px 14px; border: 1px solid var(--hub-line); border-radius: 12px; }
+.hub-skills-node[open], .hub-skills-token[open] { display: flex; flex-direction: column; gap: 8px; }
+.hub-skills-tabs .hub-tab:focus-visible, .hub-perm-choice button:focus-visible, .hub-chip-btn:focus-visible { outline: 2px solid var(--hub-accent); outline-offset: 2px; }
+
+.hub-perms { display: flex; flex-direction: column; gap: 14px; }
+.hub-perm-group, section.hub-perm-group { display: flex; flex-direction: column; gap: 8px; background: none; border: 0; padding: 0; margin: 0; box-shadow: none; }
+.hub-perm-summary { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.hub-perm-count { font-size: 12px; padding: 2px 8px; border-radius: 999px; background: rgba(255, 255, 255, 0.06); color: var(--hub-secondary); }
+.hub-perm-count.allow { color: #4ade80; }
+.hub-perm-count.ask { color: #fbbf24; }
+.hub-perm-count.deny { color: var(--hub-muted); }
+.hub-perm-legend { display: grid; gap: 2px; font-size: 12.5px; color: var(--hub-secondary); }
+.hub-perm-legend b { color: var(--hub-text); font-weight: 600; }
+.hub-perm-row { display: flex; gap: 16px; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; padding: 2px 0; }
+.hub-perm-text { display: flex; flex-direction: column; gap: 3px; flex: 1 1 260px; min-width: 0; }
+.hub-perm-name { font: 600 13.5px var(--font); color: var(--hub-text); }
+.hub-perm-what { font-size: 12.5px; color: var(--hub-secondary); }
+.hub-perm-uses { font-size: 12px; color: var(--hub-muted); }
+.hub-perm-control { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
+.hub-perm-choice button[disabled] { opacity: 0.35; cursor: not-allowed; }
+.hub-perm-default { font-size: 11.5px; color: var(--hub-muted); }
+.hub-perm-default.changed { color: #fbbf24; }
+.hub-perm-skills { display: flex; flex-wrap: wrap; gap: 6px; }
+.hub-chip-btn { cursor: pointer; border: 0; font: inherit; }
+.hub-perm-log { display: flex; flex-direction: column; gap: 4px; max-height: 360px; overflow: auto; }
+.hub-perm-log-row { display: grid; grid-template-columns: 120px 160px 140px 1fr; gap: 8px; font-size: 12px; color: var(--hub-secondary); }
+.hub-perm-log-row .when, .hub-perm-log-row .detail { color: var(--hub-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 720px) { .hub-perm-log-row { grid-template-columns: 1fr 1fr; } }
+.hub-skills-panel .hub-row > .hub-input { flex: 1 1 auto; min-width: 0; }

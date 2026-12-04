@@ -11,6 +11,8 @@
 pub mod analyze;
 pub mod cli;
 pub mod manage;
+pub mod native;
+pub mod node;
 pub mod recommend;
 pub mod store;
 
@@ -43,8 +45,26 @@ pub fn frontmatter(text: &str) -> Option<Frontmatter> {
     let block = &rest[..end];
     let mut fm = Frontmatter::default();
     let mut in_tools = false;
+    // A description over several lines (`description: >`, `|`, or a plain
+    // value continued on indented lines): its lines joined by spaces.
+    let mut in_description = false;
     let unquote = |v: &str| v.trim().trim_matches(['"', '\'']).trim().to_string();
     for line in block.lines() {
+        if in_description {
+            if line.starts_with([' ', '\t']) || line.trim().is_empty() {
+                let more = line.trim();
+                if !more.is_empty() {
+                    let d = fm.description.get_or_insert_with(String::new);
+                    if !d.is_empty() {
+                        d.push(' ');
+                    }
+                    d.push_str(more);
+                }
+                continue;
+            }
+            in_description = false;
+            fm.description = fm.description.take().map(|d| unquote(&d)).filter(|d| !d.is_empty());
+        }
         if in_tools {
             if let Some(item) = line.trim().strip_prefix("- ") {
                 fm.allowed_tools.push(unquote(item));
@@ -59,7 +79,11 @@ pub fn frontmatter(text: &str) -> Option<Frontmatter> {
         let value = value.trim();
         match key.trim() {
             "name" => fm.name = Some(unquote(value)).filter(|v| !v.is_empty()),
-            "description" => fm.description = Some(unquote(value)).filter(|v| !v.is_empty()),
+            "description" => {
+                let block = matches!(value, ">" | "|" | ">-" | "|-" | ">+" | "|+");
+                fm.description = if block { None } else { Some(unquote(value)).filter(|v| !v.is_empty()) };
+                in_description = true;
+            }
             "allowed-tools" | "allowed_tools" => {
                 if value.is_empty() {
                     in_tools = true;
@@ -71,7 +95,55 @@ pub fn frontmatter(text: &str) -> Option<Frontmatter> {
             _ => {}
         }
     }
+    if in_description {
+        fm.description = fm.description.take().map(|d| unquote(&d)).filter(|d| !d.is_empty());
+    }
     Some(fm)
+}
+
+/// What a skill does when its frontmatter doesn't say: the first sentence-like
+/// line of its body (no heading, code or table), plain, cut near 200 characters.
+pub fn fallback_description(text: &str) -> String {
+    let body = match text.trim_start_matches('\u{feff}').strip_prefix("---") {
+        Some(rest) => rest.find("\n---").map(|i| &rest[i + 4..]).unwrap_or(""),
+        None => text,
+    };
+    let mut in_code = false;
+    for line in body.lines() {
+        let l = line.trim();
+        if l.starts_with("```") || l.starts_with("~~~") {
+            in_code = !in_code;
+            continue;
+        }
+        if in_code || l.is_empty() || l.starts_with(['#', '|', '<', '>', '!', '-', '*', '=']) && !l.starts_with("**") {
+            continue;
+        }
+        let plain: String = l.replace("**", "").replace('`', "").replace(['[', ']'], "");
+        // "(https://…)" of a Markdown link: dropped.
+        let mut out = String::new();
+        let mut rest = plain.as_str();
+        while let Some(i) = rest.find("(http") {
+            out.push_str(&rest[..i]);
+            rest = rest[i..].find(')').map(|j| &rest[i + j + 1..]).unwrap_or("");
+        }
+        out.push_str(rest);
+        let out = out.trim().to_string();
+        if out.chars().count() < 12 {
+            continue;
+        }
+        return cut(&out, 200);
+    }
+    String::new()
+}
+
+/// `s` cut at a word near `max` characters, with "…".
+pub fn cut(s: &str, max: usize) -> String {
+    if s.chars().count() <= max {
+        return s.to_string();
+    }
+    let head: String = s.chars().take(max).collect();
+    let at = head.rfind(' ').filter(|&i| i > max / 2).unwrap_or(head.len());
+    format!("{}…", head[..at].trim_end_matches([',', ';', ':', ' ']))
 }
 
 /// What the editor refuses to save.
@@ -184,6 +256,27 @@ mod tests {
         let inline = frontmatter("---\nname: x\nallowed-tools: [Bash, Write]\n---\n").unwrap();
         assert_eq!(inline.allowed_tools, vec!["Bash", "Write"]);
         assert!(frontmatter("# no frontmatter").is_none());
+    }
+
+    #[test]
+    fn long_descriptions_over_several_lines_are_read() {
+        let folded = frontmatter("---\nname: x\ndescription: >\n  Fills PDF forms.\n  Use when a form arrives.\nlicense: MIT\n---\n").unwrap();
+        assert_eq!(folded.description.as_deref(), Some("Fills PDF forms. Use when a form arrives."));
+        let plain = frontmatter("---\nname: x\ndescription: Fills PDF forms,\n  and more.\n---\n").unwrap();
+        assert_eq!(plain.description.as_deref(), Some("Fills PDF forms, and more."));
+        let last = frontmatter("---\nname: x\ndescription: |\n  Line one.\n---\n").unwrap();
+        assert_eq!(last.description.as_deref(), Some("Line one."));
+        assert_eq!(frontmatter("---\nname: x\ndescription: >\n---\n").unwrap().description, None);
+    }
+
+    #[test]
+    fn a_skill_without_a_description_gets_one_from_its_body() {
+        let md = "---\nname: x\n---\n# Title\n\n```sh\nnpm i\n```\n\nHelps you write **release notes** from [git log](https://git-scm.com).\n";
+        assert_eq!(fallback_description(md), "Helps you write release notes from git log.");
+        assert_eq!(fallback_description("---\nname: x\n---\n# Only a title\n"), "");
+        let long = format!("---\n---\n{}", "word ".repeat(80));
+        let d = fallback_description(&long);
+        assert!(d.ends_with('…') && d.chars().count() <= 201, "{d}");
     }
 
     #[test]

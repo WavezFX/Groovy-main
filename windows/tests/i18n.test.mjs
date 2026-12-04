@@ -261,6 +261,7 @@ const NOT_TEXT = new Set([
   "cloud", // a brain kind id (aisetup.ts, main.ts)
   "subscription", // a brain kind id (aisetup.ts)
   "offline", // a run state id (runtime_state.rs)
+  "windows", // a tool id (tools.rs: "Switch and arrange windows")
 ]);
 
 test("no known user-facing English literal outside t() in the views and settings", () => {
