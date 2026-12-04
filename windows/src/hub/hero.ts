@@ -16,28 +16,79 @@ interface Animated {
   /** Pages are built before they are put in the window: dropped only once gone. */
   shown?: boolean;
   born?: number;
+  /** Seen by the IntersectionObserver (undefined until it reports: drawn). */
+  visible?: boolean;
+  /** Reduced motion: drawn once, then left until something changes (poke). */
+  still?: boolean;
 }
 
+// Settings boards (docs/ui/settings-boards/NOTES.md): one loop for every
+// canvas of the window. It runs only while one is on screen, the window is
+// shown and focused, and the user hasn't asked for less motion; a canvas
+// scrolled out of view is skipped and its pixels are given back.
 const live = new Set<Animated>();
+const byEl = new Map<Element, Animated>();
 let frame: number | null = null;
 let last = performance.now();
 const start = performance.now();
+
+const motion = typeof matchMedia === "function" ? matchMedia("(prefers-reduced-motion: reduce)") : null;
+/** Windows' "Animation effects" off (or the browser's reduced motion): still pictures. */
+export const reducedMotion = (): boolean => !!motion?.matches;
+const focused = (): boolean => (typeof document.hasFocus === "function" ? document.hasFocus() : true);
+
+const seen = typeof IntersectionObserver === "function"
+  ? new IntersectionObserver((entries) => {
+    for (const e of entries) {
+      const a = byEl.get(e.target);
+      if (!a) continue;
+      a.visible = e.isIntersecting;
+      if (a.visible) a.still = false;
+      // Off screen: its backing pixels go (fit() makes them again).
+      else if (a.el.width > 0) {
+        a.el.width = 0;
+        a.el.height = 0;
+      }
+    }
+    wake();
+  })
+  : null;
+
+function forget(a: Animated) {
+  live.delete(a);
+  byEl.delete(a.el);
+  seen?.unobserve(a.el);
+}
 
 function loop(now: number) {
   frame = null;
   const dt = Math.min(0.05, (now - last) / 1000);
   last = now;
   const t = (now - start) / 1000;
+  const still = reducedMotion();
+  let moving = false;
   for (const a of live) {
     if (!a.el.isConnected) {
       // Built but not shown yet: wait for it (a few seconds at most).
-      if (a.shown || now - (a.born ??= now) > 5000) live.delete(a);
+      if (a.shown || now - (a.born ??= now) > 5000) forget(a);
       continue;
     }
-    a.shown = true;
+    if (!a.shown) {
+      a.shown = true;
+      seen?.observe(a.el);
+    }
+    if (a.visible === false) continue;
+    if (still) {
+      if (!a.still) a.draw(0, t);
+      a.still = true;
+      continue;
+    }
     a.draw(dt, t);
+    moving = true;
   }
-  if (live.size === 0 || document.visibilityState !== "visible") return;
+  if (!moving || live.size === 0 || document.visibilityState !== "visible") return;
+  // Not the window in front: nothing more until it has the focus again.
+  if (!focused()) return;
   // Round 3B item 10: full speed only while you use the window; left alone,
   // the drift goes on at a few frames a second, so the GPU rests.
   const quiet = now - lastActivity;
@@ -49,7 +100,7 @@ function loop(now: number) {
   else pause = window.setTimeout(() => {
     pause = null;
     frame = requestAnimationFrame(loop);
-  }, document.hasFocus() ? CALM_FRAME_MS : AWAY_FRAME_MS);
+  }, CALM_FRAME_MS);
 }
 
 /** Left alone this long, the window draws at a few frames a second. */
@@ -57,7 +108,6 @@ const CALM_AFTER_MS = 3000;
 /** Left alone this long, it stops drawing altogether. */
 export const STILL_AFTER_MS = 20000;
 const CALM_FRAME_MS = 125;
-const AWAY_FRAME_MS = 500;
 let lastActivity = performance.now();
 let pause: number | null = null;
 
@@ -82,15 +132,34 @@ document.addEventListener("visibilitychange", wake);
 for (const type of ["pointermove", "pointerdown", "wheel", "keydown", "focus"]) {
   window.addEventListener(type, stir, { passive: true });
 }
+motion?.addEventListener?.("change", () => {
+  for (const a of live) a.still = false;
+  stir();
+});
 
 function add(a: Animated) {
   live.add(a);
+  byEl.set(a.el, a);
   lastActivity = performance.now();
   wake();
 }
 
-function fit(canvas: HTMLCanvasElement): { w: number; h: number; ctx: CanvasRenderingContext2D | null } {
-  const dpr = Math.min(2, window.devicePixelRatio || 1);
+/** Draws `draw` on `canvas` from the shared loop; poke() after a change (a
+ *  still picture with reduced motion is drawn again then). */
+export function animate(canvas: HTMLCanvasElement, draw: (dt: number, t: number) => void): { poke(): void } {
+  const a: Animated = { el: canvas, draw };
+  add(a);
+  return {
+    poke() {
+      a.still = false;
+      if (!live.has(a) && canvas.isConnected) add(a);
+      stir();
+    },
+  };
+}
+
+export function fit(canvas: HTMLCanvasElement, maxDpr = 2): { w: number; h: number; ctx: CanvasRenderingContext2D | null } {
+  const dpr = Math.min(maxDpr, window.devicePixelRatio || 1);
   const w = canvas.clientWidth;
   const h = canvas.clientHeight;
   if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
@@ -102,9 +171,17 @@ function fit(canvas: HTMLCanvasElement): { w: number; h: number; ctx: CanvasRend
   return { w, h, ctx };
 }
 
-function rgba(hex: string, alpha: number): string {
-  const [r, g, b] = hexToRGB(hex);
+export function rgba(color: string, alpha: number): string {
+  const [r, g, b] = toRGB(color);
   return `rgba(${Math.round(r * 255)},${Math.round(g * 255)},${Math.round(b * 255)},${Math.max(0, Math.min(1, alpha))})`;
+}
+
+/** "#rrggbb" or "rgb(r,g,b)" → 0..1 channels. */
+export function toRGB(color: string): [number, number, number] {
+  const m = /^rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)/.exec(color);
+  if (m) return [Number(m[1]) / 255, Number(m[2]) / 255, Number(m[3]) / 255];
+  const [r, g, b] = hexToRGB(color);
+  return [r, g, b];
 }
 
 // ── The backdrop ──────────────────────────────────────────────────────────────
@@ -133,7 +210,8 @@ export function backdrop(canvas: HTMLCanvasElement, color: string, pointerFrom: 
   pointerFrom.addEventListener("pointerleave", () => (pointer = null));
 
   const seed = (w: number, h: number) => {
-    const count = Math.round(Math.min(90, Math.max(24, (w * h) / 2600)));
+    // Few, as on the boards (Settings boards): 14 to 32.
+    const count = Math.round(Math.min(32, Math.max(14, (w * h) / 5200)));
     particles = Array.from({ length: count }, () => ({
       x: Math.random() * w,
       y: Math.random() * h,

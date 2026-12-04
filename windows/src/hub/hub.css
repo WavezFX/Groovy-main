@@ -1961,3 +1961,90 @@ div.hub-i-tile[draggable="true"] { cursor: grab; }
 .hub-perm-log-row .when, .hub-perm-log-row .detail { color: var(--hub-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @media (max-width: 720px) { .hub-perm-log-row { grid-template-columns: 1fr 1fr; } }
 .hub-skills-panel .hub-row > .hub-input { flex: 1 1 auto; min-width: 0; }
+
+/* Settings boards (docs/ui/settings-boards/NOTES.md): a dark card at the top
+   of a page, dark in both themes, so the controls inside take dark colours. */
+.hub-board {
+  --hub-text: #f5f6f8;
+  --hub-secondary: #b7bbc2;
+  --hub-muted: #9aa19d;
+  --v2-card: rgba(255, 255, 255, 0.06);
+  --v2-btn: rgba(255, 255, 255, 0.08);
+  --v2-btn-edge: rgba(255, 255, 255, 0.16);
+  --v2-tab-on: rgba(255, 255, 255, 0.14);
+  --v2-switch-off: rgba(255, 255, 255, 0.18);
+  --v2-field: #14181b;
+  --v2-desc: #a3aaa6;
+  position: relative;
+  margin: 0 0 18px;
+  border-radius: 16px;
+  overflow: hidden;
+  border: 1px solid var(--board-line, rgba(255, 255, 255, 0.1));
+  background: #040506;
+  color: var(--hub-text);
+  contain: layout paint;
+}
+.hub-board > canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.hub-board-inner {
+  position: relative;
+  display: flex;
+  gap: 18px;
+  align-items: stretch;
+  min-height: 150px;
+}
+.hub-board-text {
+  flex: 1 1 58%;
+  min-width: 0;
+  padding: 20px 4px 20px 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.hub-board-title {
+  margin: 0;
+  font: 700 17px var(--font);
+  color: var(--hub-text);
+}
+.hub-board-line {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--hub-secondary);
+  max-width: 46ch;
+}
+.hub-board-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin-top: auto;
+  padding-top: 6px;
+}
+.hub-board-actions .hub-btn.primary, .hub-board-actions .hub-t-btn.primary {
+  background: var(--board-accent);
+  border-color: var(--board-accent);
+  color: #0b0d0f;
+}
+.hub-board-stage {
+  flex: 0 0 40%;
+  min-height: 150px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.hub-board .hub-row { background: transparent; }
+@media (max-width: 620px) {
+  .hub-board-stage { flex-basis: 34%; }
+}
+/* The wardrobe's board holds his live preview (Settings boards). */
+section.hub-w > .hub-board { background: #040506; border: 1px solid var(--board-line); margin: 0; }
+.hub-board .hub-w-stage-box { height: 200px; background: none; border-radius: 0; }
+.hub-board .hub-w-stage-box canvas { width: 180px; height: 180px; }
+.hub-w-top.no-stage { grid-template-columns: minmax(0, 1fr); }
+.hub-board-slot { display: contents; }

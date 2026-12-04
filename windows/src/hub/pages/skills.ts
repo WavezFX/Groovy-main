@@ -17,6 +17,7 @@ import {
 } from "../../core/skills";
 import type { HubContext } from "../shell";
 import { button, card, divider, emptyState, label, row, secretField, select, shortCount } from "../ui";
+import { board, cardsScene } from "../board";
 
 const LAST = "groovy.skills.project";
 type Tab = "installed" | "add" | "suggested" | "permissions";
@@ -80,6 +81,21 @@ function tabStrip(tabs: [Tab, string][], current: Tab, pick: (t: Tab) => void): 
 
 export async function skillsPage(page: HTMLElement, ctx: HubContext) {
   page.append(ctx.hero("skills", t("Skills"), t("Instructions your coding agents follow: add them from GitHub, keep them up to date, remove what you don't need.")));
+  // The board (Settings boards): the project's installed skills drift in as
+  // cards; its main action opens the Add skills tab.
+  const deck = cardsScene();
+  const boardActions = h("div", { class: "hub-board-slot" });
+  const top = board({
+    page: "skills",
+    accent: "#FBBF24",
+    second: "#F472B6",
+    motes: "sparks",
+    title: t("Teach your agents new tricks"),
+    text: t("Add skills from GitHub, keep them up to date and remove what you don't need. The installed ones land here."),
+    actions: [boardActions],
+    scene: deck,
+  });
+  page.append(top.el);
   const body = h("div", { class: "hub-skills" });
   page.append(body);
 
@@ -153,6 +169,12 @@ export async function skillsPage(page: HTMLElement, ctx: HubContext) {
   drawPicker();
   const nodeBox = h("div", {});
   body.append(card(picker), strip.el, message, detail, panel, nodeBox);
+  boardActions.append(button(t("Add skills"), () => {
+    top.react("wow", 0.8);
+    tab = "add";
+    strip.set(tab);
+    drawTab();
+  }, "primary"));
 
   const show = (el: HTMLElement) => {
     clear(detail);
@@ -696,6 +718,7 @@ export async function skillsPage(page: HTMLElement, ctx: HubContext) {
     const token = ++loading;
     if (!project) {
       installed = [];
+      deck.set([]);
       drawTab();
       return;
     }
@@ -706,6 +729,8 @@ export async function skillsPage(page: HTMLElement, ctx: HubContext) {
       installed = [];
     }
     if (token !== loading) return;
+    deck.set(installed.map((x) => x.name));
+    top.poke();
     drawTab();
   }
 

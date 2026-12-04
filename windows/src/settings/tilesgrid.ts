@@ -65,6 +65,15 @@ export function tileName(x: Tile): string {
 }
 
 /** A tile's icon: its logo mark, its real icon, or Groovy's own glyph. */
+/** A tile's colour (its mark's background): the Layout board's mini island. */
+export function tileColor(x: Tile): string {
+  if (x.kind === "service") return availablePills().find((p) => p.id === x.target)?.color ?? "#8E939C";
+  if (x.kind === "music") return "#1DB954";
+  if (x.kind === "agents") return "#E8A27C";
+  if (OWN_KINDS.includes(x.kind)) return x.kind === "site" ? "#3B9EFF" : x.kind === "folder" ? "#F7B32B" : "#A78BFA";
+  return OWN.find((o) => o.kind === x.kind)?.color ?? "#8E939C";
+}
+
 export function tileMark(x: Tile, size = 22): HTMLElement {
   if (x.kind === "service") return brandMark(x.target, size) ?? h("span", { class: "home-mark letter", style: `background:${availablePills().find((p) => p.id === x.target)?.color ?? "#8E939C"}`, text: tileName(x).slice(0, 1) });
   if (x.kind === "music") return brandMark("integration_spotify", size)!;

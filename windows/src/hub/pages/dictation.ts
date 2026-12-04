@@ -9,6 +9,7 @@ import { onEvent } from "../../core/bridge";
 import { FlowBridge, type FlowEntry, type FlowStats } from "../../core/flow";
 import type { HubContext } from "../shell";
 import { emptyState, glowCard } from "../hero";
+import { board, rippleScene } from "../board";
 import { button, card, icon, iconButton, keyLabel, label, number, row, shortCount, toggle } from "../ui";
 import { modelsControl } from "./flowsettings";
 
@@ -89,10 +90,10 @@ export async function dictationPage(page: HTMLElement, ctx: HubContext) {
   const alertLine = h("div", { class: "hub-note" });
   // Round 3D item 3: the page's name is its title, as on every page.
   page.append(ctx.hero("dictation", t("Dictation"), t("Hold {0} anywhere, speak, let go: it's pasted.", { 0: key }), [record]));
+  // The board (Settings boards): on top, until set up and after.
+  page.append(setup(ctx, ready));
   page.append(alertLine);
   page.append(explainer(ctx, key));
-
-  if (!ready) page.append(setup(ctx));
 
   const [history, stats] = await Promise.all([FlowBridge.history(), FlowBridge.stats()]);
   let entries: FlowEntry[] = history ?? [];
@@ -181,19 +182,29 @@ function promo(ctx: HubContext): HTMLElement {
   );
 }
 
-/** Until dictation works: turn it on, download the model. */
-function setup(ctx: HubContext): HTMLElement {
+/** The page's board: what dictation is, the switch, and until it works the
+ *  model to download. Groovy listens in the rings; he's pleased when it's on. */
+function setup(ctx: HubContext, ready: boolean): HTMLElement {
   const status = ctx.status;
   const key = keyLabel(status.keys === "wayland" ? "wayland" : status.prefs.key, status.platform);
-  const body = h("div", { style: "display:flex;flex-direction:column;gap:12px" });
-  body.append(
-    h("div", { style: "font:700 17px var(--font)", text: t("Dictate anywhere on your computer") }),
-    h("div", { class: "hub-note", style: "color:#b7bbc2;font-size:13px", text: t("Hold {0} in any app, speak, let go: your words are pasted where you type.", { 0: key }) }),
-  );
-  body.append(row(t("Turn on dictation"), null, toggle(status.prefs.enabled, (on) => {
+  const scene = rippleScene();
+  scene.set(status.prefs.enabled);
+  const rows: HTMLElement[] = [row(t("Turn on dictation"), null, toggle(status.prefs.enabled, (on) => {
     if (on && needsSetup(ctx, "dictation")) return;
-    void ctx.setPrefs((p) => (p.enabled = on)).then(() => ctx.navigate("dictation"));
-  })));
-  body.append(row(t("Parakeet, on your computer"), t("The most accurate, offline, 25 languages. Downloaded once (about {0} MB).", { 0: number(status.models.downloadMb) }), modelsControl(ctx, () => ctx.navigate("dictation"))));
-  return glowCard("#FB923C", body);
+    scene.set(on);
+    if (on) b.react("happy");
+    void ctx.setPrefs((p) => (p.enabled = on)).then(() => window.setTimeout(() => ctx.navigate("dictation"), on ? 700 : 0));
+  }))];
+  if (!ready) rows.push(row(t("Parakeet, on your computer"), t("The most accurate, offline, 25 languages. Downloaded once (about {0} MB).", { 0: number(status.models.downloadMb) }), modelsControl(ctx, () => ctx.navigate("dictation"))));
+  const b = board({
+    page: "dictation",
+    accent: "#FB923C",
+    second: "#FDBA74",
+    motes: "embers",
+    title: t("Dictate anywhere on your computer"),
+    text: t("Hold {0} in any app, speak, let go: your words are pasted where you type.", { 0: key }),
+    body: rows,
+    scene,
+  });
+  return b.el;
 }
