@@ -789,13 +789,26 @@ export const Bridge = {
   discordState: () => call<unknown>("discord_state"),
   /** The tile is visible: keep (or open) the connection for 20 s more. */
   discordWatch: () => call<unknown>("discord_watch"),
-  discordVoice: (action: "mute" | "unmute" | "deafen" | "undeafen" | "leave") => callOrThrow<string>("discord_voice", { action }),
+  discordVoice: (action: "mute" | "unmute" | "deafen" | "undeafen" | "leave" | "open") => callOrThrow<string>("discord_voice", { action }),
   discordConfigure: (clientId: string, clientSecret: string | null) => callOrThrow<void>("discord_configure", { clientId, clientSecret }),
   discordHasSecret: () => call<boolean>("discord_has_secret"),
   discordAuthorise: () => callOrThrow<unknown>("discord_authorise"),
   discordForget: () => callOrThrow<void>("discord_forget"),
   /** Opens that message's conversation in Discord; the user types and presses Enter. */
   discordReply: (id: number) => callOrThrow<string>("discord_reply", { id }),
+  /** The tile was opened: its messages are read. */
+  discordSeen: () => call<void>("discord_seen"),
+  /** Joins a voice channel (an ID from the state's nearby list, or a name). */
+  discordJoin: (channel: string) => callOrThrow<string>("discord_join", { channel }),
+  /** Settings → Discord's live checklist. */
+  discordCheck: () => call<unknown>("discord_check"),
+  // Creative apps (round 8, creative.rs): one look only when asked.
+  creativeState: () => call<unknown>("creative_state"),
+  creativeOpen: (app: string) => callOrThrow<string>("creative_open", { app }),
+  /** Opens a project or export the last look listed (Rust refuses any other path). */
+  creativeOpenFile: (path: string) => callOrThrow<string>("creative_open_file", { path }),
+  creativeReveal: (path: string) => callOrThrow<void>("creative_reveal", { path }),
+  creativeEditList: () => callOrThrow<void>("creative_edit_list"),
   fullscreenBusy: () => call<boolean>("fullscreen_busy"),
   // Settings → Browser (round 4 item 4, browser.rs).
   browsers: () =>

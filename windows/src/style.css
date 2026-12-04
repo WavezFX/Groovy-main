@@ -4164,6 +4164,21 @@ button.panel-row:hover, .panel-text:hover { background: rgba(255, 255, 255, 0.05
   .grow-dbig, .grow-dperson i { transition: none; }
 }
 .grow-dnotes { display: flex; flex-direction: column; gap: 4px; min-height: 0; overflow: hidden; }
+/* Round 8: messages grouped by server / group / DMs, and the quick hop between voice channels. */
+.grow-dgroup { font-size: 10px; font-weight: 700; letter-spacing: 0.02em; text-transform: uppercase; color: rgba(255, 255, 255, 0.55); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.grow-dhop { display: flex; gap: 6px; flex-wrap: wrap; min-height: 0; overflow: hidden; }
+.grow-dhop:empty { display: none; }
+.grow-chip { height: 24px; padding: 0 10px; border-radius: 999px; border: 1px solid rgba(255, 255, 255, 0.16); background: rgba(255, 255, 255, 0.08); color: #fff; font-size: 11px; cursor: pointer; max-width: 150px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; transition: background 0.15s ease; }
+.grow-chip:hover { background: rgba(88, 101, 242, 0.45); }
+@media (prefers-reduced-motion: reduce) { .grow-chip { transition: none; } }
+/* Round 8: the Creative apps tile grown (expand.ts creativeGrown). */
+.grow-creative { background: rgba(249, 115, 22, 0.14); border-color: rgba(249, 115, 22, 0.36); }
+.grow-capps { display: flex; gap: 6px; flex-wrap: wrap; min-height: 0; overflow: hidden; }
+.grow-capps .grow-chip:hover { background: rgba(249, 115, 22, 0.45); }
+.grow-ccols { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; min-height: 0; flex: 1 1 auto; overflow: hidden; }
+.grow-ccol { display: flex; flex-direction: column; gap: 4px; min-width: 0; min-height: 0; overflow: hidden; }
+.grow-clist { display: flex; flex-direction: column; gap: 4px; min-height: 0; overflow: hidden; }
+.grow-dnote.writing b { color: #fdba74; }
 .grow-dnote { display: flex; align-items: center; gap: 6px; font-size: 11px; min-width: 0; }
 .grow-dnote > span { flex: 1 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: rgba(255, 255, 255, 0.85); }
 .grow-dnote .grow-btn { height: 24px; padding: 0 9px; flex: none; }

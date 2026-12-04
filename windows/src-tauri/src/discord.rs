@@ -90,6 +90,9 @@ pub struct Channel {
     pub guild_id: Option<String>,
 }
 
+/// How many Discord notifications are kept (memory only).
+const NOTES_KEPT: usize = 20;
+
 /// A Discord notification, as Windows showed it (memory only).
 #[derive(Debug, Clone, Serialize, Default, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -97,6 +100,44 @@ pub struct Note {
     pub id: u32,
     pub title: String,
     pub body: String,
+    /// Who wrote it ("Sam"), from the title.
+    pub who: String,
+    /// Where: the server for "Sam (#general, Server)", the group for
+    /// "Sam (Weekend plans)", "" for a direct message.
+    pub place: String,
+    /// The channel for a server message ("#general"), else "".
+    pub channel: String,
+    /// When Groovy saw it (Unix seconds).
+    pub at: i64,
+}
+
+impl Note {
+    /// A notification as Windows showed it, its title read into who and where.
+    pub fn from_title(id: u32, title: &str, body: &str, at: i64) -> Note {
+        let title: String = title.trim().chars().take(120).collect();
+        let (who, place, channel) = split_title(&title);
+        Note { id, body: body.chars().take(400).collect(), who, place, channel, at, title }
+    }
+}
+
+/// "Sam (#general, Server)" → ("Sam", "Server", "#general"); "Alex (Weekend
+/// plans)" → ("Alex", "Weekend plans", ""); "Sam" → ("Sam", "", "").
+pub fn split_title(title: &str) -> (String, String, String) {
+    let title = title.trim();
+    if let Some(open) = title.rfind(" (") {
+        if let Some(inner) = title[open + 2..].strip_suffix(')') {
+            let who = title[..open].trim().to_string();
+            let mut parts = inner.splitn(2, ", ");
+            let first = parts.next().unwrap_or_default().trim();
+            if !first.is_empty() && !who.is_empty() {
+                return match parts.next().map(str::trim).filter(|s| !s.is_empty()) {
+                    Some(server) if first.starts_with('#') => (who, server.to_string(), first.to_string()),
+                    _ => (who, first.to_string(), String::new()),
+                };
+            }
+        }
+    }
+    (title.to_string(), String::new(), String::new())
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -115,11 +156,30 @@ pub struct State {
     pub set_up: bool,
     /// Groovy was approved in Discord (tokens are stored).
     pub authorised: bool,
+    /// The Discord account Groovy is approved for (from AUTHENTICATE).
+    pub user: Option<String>,
+    /// Discord notifications since the tile was last opened.
+    pub unread: u32,
+    /// Other voice channels in the same server, for the tile's quick hop.
+    pub nearby: Vec<Channel>,
 }
 
 impl Default for State {
     fn default() -> Self {
-        State { status: "off".into(), message: String::new(), mute: false, deaf: false, channel: None, members: Vec::new(), notes: Vec::new(), set_up: false, authorised: false }
+        State {
+            status: "off".into(),
+            message: String::new(),
+            mute: false,
+            deaf: false,
+            channel: None,
+            members: Vec::new(),
+            notes: Vec::new(),
+            set_up: false,
+            authorised: false,
+            user: None,
+            unread: 0,
+            nearby: Vec::new(),
+        }
     }
 }
 
@@ -148,6 +208,8 @@ pub enum Fail {
     NotSetUp,
     NotRunning,
     NeedsAuth,
+    /// Discord doesn't know the saved client ID (close 4000 / error 4007).
+    BadClientId,
     Refused(String),
     Other(String),
 }
@@ -158,6 +220,7 @@ impl Fail {
             Fail::NotSetUp => "not-set-up",
             Fail::NotRunning => "not-running",
             Fail::NeedsAuth => "needs-auth",
+            Fail::BadClientId => "bad-client-id",
             Fail::Refused(_) => "refused",
             Fail::Other(_) => "off",
         }
@@ -168,6 +231,7 @@ impl Fail {
             Fail::NotSetUp => t("Set up Discord in Settings → Discord first."),
             Fail::NotRunning => t("Discord isn't open."),
             Fail::NeedsAuth => t("Approve Groovy in Discord first: Settings → Discord → Connect."),
+            Fail::BadClientId => t("Discord doesn't know that client ID: copy it again from the Developer Portal (OAuth2 → Client ID)."),
             Fail::Refused(m) => tf("Discord refused: {why}. In the Discord Developer Portal, add yourself as a tester of your app.", &[("why", m)]),
             Fail::Other(m) => m.clone(),
         }
@@ -190,11 +254,21 @@ pub fn error_of(frame: &Value) -> Option<Fail> {
     }
     let code = frame["data"]["code"].as_i64().unwrap_or(0);
     let msg = frame["data"]["message"].as_str().unwrap_or("error").to_string();
-    Some(match code {
+    Some(fail_of(code, &msg))
+}
+
+/// Discord's RPC error codes as something the owner can act on.
+pub fn fail_of(code: i64, msg: &str) -> Fail {
+    let low = msg.to_ascii_lowercase();
+    match code {
         4006 | 4009 => Fail::NeedsAuth,
-        4002..=4005 | 4010 | 5000 => Fail::Refused(msg),
-        _ => Fail::Other(tf("Discord: {why}", &[("why", &msg)])),
-    })
+        4007 => Fail::BadClientId,
+        4005 => Fail::Other(t("Discord can't find that channel.")),
+        5001 => Fail::Other(t("Discord took too long to join that channel. Try again.")),
+        5000 if low.contains("denied") || low.contains("cancel") || low.contains("closed") => Fail::Other(t("You said no in Discord. Press Connect to try again.")),
+        4002..=4004 | 4010 | 5000 => Fail::Refused(msg.to_string()),
+        _ => Fail::Other(tf("Discord: {why}", &[("why", msg)])),
+    }
 }
 
 // ── The voice channel from RPC data ───────────────────────────────────────────
@@ -297,6 +371,49 @@ pub fn who_sentence(s: &State) -> String {
     out
 }
 
+/// "Sam is talking." for "who's speaking?" (only what the open connection has heard).
+pub fn speaking_sentence(s: &State) -> String {
+    let Some(ch) = &s.channel else { return t("You're not in a Discord call.") };
+    let who: Vec<&str> = s.members.iter().filter(|m| m.speaking && !m.me).map(|m| m.name.as_str()).collect();
+    if who.is_empty() {
+        return tf("Nobody's talking right now in {channel}.", &[("channel", &ch.name)]);
+    }
+    tf("Talking now: {names}.", &[("names", &who.join(", "))])
+}
+
+/// GET_CHANNELS' answer: its voice and stage channels (types 2 and 13).
+pub fn voice_channels(data: &Value, guild: &str) -> Vec<Channel> {
+    data["channels"]
+        .as_array()
+        .map(|l| {
+            l.iter()
+                .filter(|c| matches!(c["type"].as_i64(), Some(2 | 13)))
+                .filter_map(|c| Some(Channel { id: c["id"].as_str()?.to_string(), name: c["name"].as_str().unwrap_or_default().to_string(), guild_id: Some(guild.to_string()) }))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Lower case, letters and digits only, words single-spaced: "🔊 Gaming-Room" → "gaming room".
+pub fn plain_name(s: &str) -> String {
+    let kept: String = s.chars().map(|c| if c.is_alphanumeric() { c.to_lowercase().next().unwrap_or(c) } else { ' ' }).collect();
+    kept.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// The voice channel the owner means: the same name, then one starting with
+/// it, then one containing it; the shortest name wins a tie.
+pub fn pick_channel<'a>(list: &'a [Channel], wanted: &str) -> Option<&'a Channel> {
+    let w = plain_name(wanted);
+    if w.is_empty() {
+        return None;
+    }
+    let named = |c: &&Channel| plain_name(&c.name);
+    list.iter()
+        .find(|c| named(c) == w)
+        .or_else(|| list.iter().filter(|c| named(c).starts_with(&w)).min_by_key(|c| c.name.len()))
+        .or_else(|| list.iter().filter(|c| named(c).contains(&w)).min_by_key(|c| c.name.len()))
+}
+
 // ── The session (generic over the pipe, so tests use a fake one) ──────────────
 
 struct Link<W> {
@@ -369,6 +486,13 @@ impl<W: AsyncWrite + Unpin> Link<W> {
                 let _ = self.call("SUBSCRIBE", json!({ "channel_id": id }), Some(evt), CALL_TIMEOUT).await;
             }
         }
+        // The server's other voice channels, for the tile's quick hop (one call per channel change).
+        let nearby = match data["guild_id"].as_str() {
+            Some(g) => self.call("GET_CHANNELS", json!({ "guild_id": g }), None, CALL_TIMEOUT).await.map(|v| voice_channels(&v, g)).unwrap_or_default(),
+            None => Vec::new(),
+        };
+        let here = data["id"].as_str().unwrap_or_default().to_string();
+        with_state(|s| s.nearby = nearby.into_iter().filter(|c| c.id != here).take(6).collect());
         publish();
         Ok(())
     }
@@ -376,8 +500,11 @@ impl<W: AsyncWrite + Unpin> Link<W> {
 
 fn close_fail(v: &Value) -> Fail {
     let msg = v["message"].as_str().unwrap_or("closed").to_string();
+    // RPC close codes: 4000 invalid client ID, 4002 rate limited, 4003 token revoked.
     match v["code"].as_i64().unwrap_or(0) {
-        4000 => Fail::Refused(msg),
+        4000 => Fail::BadClientId,
+        4002 => Fail::Other(t("Discord says Groovy asked too often: wait a minute, then try again.")),
+        4003 => Fail::NeedsAuth,
         _ => Fail::Other(tf("Discord: {why}", &[("why", &msg)])),
     }
 }
@@ -429,6 +556,8 @@ where
         handshake(&mut link, &client_id).await?;
         let auth = link.call("AUTHENTICATE", json!({ "access_token": access }), None, CALL_TIMEOUT).await?;
         link.me = auth["user"]["id"].as_str().unwrap_or_default().to_string();
+        let user = auth["user"]["global_name"].as_str().filter(|s| !s.is_empty()).or_else(|| auth["user"]["username"].as_str()).map(str::to_string);
+        with_state(|s| s.user = user);
         let vs = link.call("GET_VOICE_SETTINGS", json!({}), None, CALL_TIMEOUT).await?;
         with_state(|s| {
             s.status = "ready".into();
@@ -604,13 +733,54 @@ pub async fn command(cmd: &str, args: Value) -> Result<Value, Fail> {
 }
 
 /// What a voice or chat command asks of Discord.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Voice {
     /// None: toggle.
     Mute(Option<bool>),
     Deaf(Option<bool>),
     Who,
+    /// "Who's speaking?": only who is talking now.
+    Speaking,
     Leave,
+    /// "Switch to <voice channel>": a channel name (or the tile's channel ID).
+    Join(String),
+}
+
+/// How many servers "switch to …" looks through after the current one.
+const SERVERS_SEARCHED: usize = 30;
+
+/// Finds a voice channel by name: the current server first, then the others.
+async fn find_voice_channel(wanted: &str) -> Result<Option<Channel>, Fail> {
+    let known = snapshot();
+    if let Some(c) = known.nearby.iter().chain(known.channel.iter()).find(|c| c.id == wanted) {
+        return Ok(Some(c.clone()));
+    }
+    let cur = command("GET_SELECTED_VOICE_CHANNEL", json!({})).await?;
+    let mut guilds: Vec<String> = cur["guild_id"].as_str().map(|g| vec![g.to_string()]).unwrap_or_default();
+    let mut all: Vec<Channel> = Vec::new();
+    let mut listed = false;
+    let mut i = 0;
+    while i < guilds.len() {
+        let g = guilds[i].clone();
+        i += 1;
+        if let Ok(v) = command("GET_CHANNELS", json!({ "guild_id": g })).await {
+            all.extend(voice_channels(&v, &g));
+            // An exact name in the current server wins at once.
+            if let Some(c) = all.iter().find(|c| plain_name(&c.name) == plain_name(wanted)) {
+                return Ok(Some(c.clone()));
+            }
+        }
+        if !listed {
+            listed = true;
+            let list = command("GET_GUILDS", json!({})).await?;
+            for g in list["guilds"].as_array().into_iter().flatten().filter_map(|g| g["id"].as_str()).take(SERVERS_SEARCHED) {
+                if !guilds.iter().any(|x| x == g) {
+                    guilds.push(g.to_string());
+                }
+            }
+        }
+    }
+    Ok(pick_channel(&all, wanted).cloned())
 }
 
 /// Does it over RPC; the sentence Groovy says back.
@@ -649,6 +819,23 @@ pub async fn act(v: Voice) -> Result<String, Fail> {
                 s.members.iter_mut().for_each(|m| m.speaking = speaking.contains(&m.id));
                 who_sentence(s)
             }))
+        }
+        Voice::Speaking => {
+            let fresh = snapshot().status != "ready";
+            let data = command("GET_SELECTED_VOICE_CHANNEL", json!({})).await?;
+            if fresh && !data["id"].is_null() {
+                // A new connection has heard nobody yet: listen a moment.
+                tokio::time::sleep(Duration::from_millis(1500)).await;
+            }
+            Ok(speaking_sentence(&snapshot()))
+        }
+        Voice::Join(wanted) => {
+            let Some(ch) = find_voice_channel(&wanted).await? else {
+                return Ok(tf("I couldn't find a voice channel called “{name}”.", &[("name", &wanted)]));
+            };
+            // force: the owner asked to move, so Discord shouldn't ask "leave your call?".
+            command("SELECT_VOICE_CHANNEL", json!({ "channel_id": ch.id, "force": true, "timeout": 10 })).await?;
+            Ok(tf("Joined {channel} on Discord.", &[("channel", &ch.name)]))
         }
         Voice::Leave => {
             if snapshot().status == "ready" && snapshot().channel.is_none() {
@@ -765,13 +952,46 @@ async fn authorise() -> Result<(), String> {
 /// A new Discord notification (island_tiles.rs's watch): the newest five, in memory only.
 #[cfg_attr(not(windows), allow(dead_code))]
 pub fn note(id: u32, title: &str, body: &str) {
-    let n = Note { id, title: title.chars().take(120).collect(), body: body.chars().take(400).collect() };
+    let n = Note::from_title(id, title, body, crate::db::now());
     with_state(|s| {
+        if !s.notes.iter().any(|x| x.id == id) {
+            s.unread = s.unread.saturating_add(1);
+        }
         s.notes.retain(|x| x.id != id);
         s.notes.insert(0, n);
-        s.notes.truncate(5);
+        s.notes.truncate(NOTES_KEPT);
     });
     publish();
+}
+
+/// The newest note from someone whose name starts with `name` ("reply to Sam").
+pub fn note_from(name: &str) -> Option<Note> {
+    let w = plain_name(name);
+    if w.is_empty() {
+        return None;
+    }
+    with_state(|s| s.notes.iter().find(|n| plain_name(&n.who) == w).or_else(|| s.notes.iter().find(|n| plain_name(&n.who).starts_with(&w))).cloned())
+}
+
+/// "Read my Discord messages": the newest few, as one sentence each; marks them read.
+pub fn read_aloud() -> String {
+    let notes = with_state(|s| {
+        s.unread = 0;
+        s.notes.iter().take(5).cloned().collect::<Vec<_>>()
+    });
+    publish();
+    if notes.is_empty() {
+        return t("No Discord messages yet. Groovy sees the ones Discord shows as Windows notifications while the Discord tile is on the island.");
+    }
+    notes
+        .iter()
+        .map(|n| match (n.place.is_empty(), n.channel.is_empty()) {
+            (true, _) => tf("{who}: {text}", &[("who", &n.who), ("text", &n.body)]),
+            (false, true) => tf("{who} in {place}: {text}", &[("who", &n.who), ("place", &n.place), ("text", &n.body)]),
+            (false, false) => tf("{who} in {channel} on {place}: {text}", &[("who", &n.who), ("channel", &n.channel), ("place", &n.place), ("text", &n.body)]),
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// What to type in Discord's quick switcher (Ctrl+K) to reach a notification's
@@ -871,6 +1091,79 @@ pub async fn discord_authorise() -> Result<State, String> {
     Ok(discord_watch().await)
 }
 
+/// The tile was opened: its messages are read.
+#[tauri::command]
+pub fn discord_seen() {
+    with_state(|s| s.unread = 0);
+    publish();
+}
+
+/// The tile's quick hop: join that voice channel (an ID from `nearby`).
+#[tauri::command]
+pub async fn discord_join(channel: String) -> Result<String, String> {
+    act(Voice::Join(channel)).await.map_err(|f| f.say())
+}
+
+/// Settings → Discord's live checklist: each step, and the next thing to do.
+#[derive(Debug, Clone, Serialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct Check {
+    /// The Discord app is installed on this PC (Windows: its folder exists).
+    pub installed: bool,
+    /// The Discord app is running (its local pipe answers).
+    pub running: bool,
+    pub set_up: bool,
+    pub authorised: bool,
+    /// Voice control answered just now.
+    pub working: bool,
+    pub user: Option<String>,
+    pub channel: Option<String>,
+    /// What to do next, or why it failed; "" when everything works.
+    pub message: String,
+}
+
+fn installed() -> bool {
+    #[cfg(windows)]
+    {
+        std::env::var_os("LOCALAPPDATA").is_some_and(|d| ["Discord", "DiscordPTB", "DiscordCanary"].iter().any(|n| std::path::Path::new(&d).join(n).is_dir()))
+    }
+    #[cfg(not(windows))]
+    {
+        true
+    }
+}
+
+#[tauri::command]
+pub async fn discord_check() -> Check {
+    let set_up = client_id().is_some();
+    let alive = HUB.lock().unwrap().as_ref().is_some_and(|h| !h.tx.is_closed());
+    // Opening the pipe and closing it at once only checks that Discord listens.
+    let running = alive || open_pipe().await.is_ok();
+    let mut c = Check { installed: running || installed(), running, set_up, authorised: tokens().is_some(), ..Check::default() };
+    c.message = if !c.installed {
+        t("Discord isn't installed on this PC. Groovy works with the Discord app, not the website.")
+    } else if !running {
+        t("Open the Discord app and sign in. Groovy works with the app, not the website.")
+    } else if !set_up {
+        Fail::NotSetUp.say()
+    } else if !c.authorised {
+        Fail::NeedsAuth.say()
+    } else {
+        match command("GET_VOICE_SETTINGS", json!({})).await {
+            Ok(_) => {
+                c.working = true;
+                String::new()
+            }
+            Err(f) => f.say(),
+        }
+    };
+    c.authorised = tokens().is_some();
+    let s = snapshot();
+    c.user = s.user;
+    c.channel = s.channel.map(|ch| ch.name);
+    c
+}
+
 /// Forget the tokens and the secret (Settings → Discord → Disconnect).
 #[tauri::command]
 pub fn discord_forget() -> Result<(), String> {
@@ -891,6 +1184,12 @@ pub async fn discord_voice(action: String) -> Result<String, String> {
         "deafen" => Voice::Deaf(Some(true)),
         "undeafen" => Voice::Deaf(Some(false)),
         "leave" => Voice::Leave,
+        "who" => Voice::Who,
+        "speaking" => Voice::Speaking,
+        "open" => {
+            crate::platform::open_url("discord://");
+            return Ok(t("Opening Discord."));
+        }
         _ => return Err("unknown action".into()),
     };
     act(v).await.map_err(|f| f.say())
@@ -921,7 +1220,12 @@ mod tests {
                 }
                 "AUTHENTICATE" => json!({ "user": { "id": "1" } }),
                 "GET_VOICE_SETTINGS" => json!({ "mute": false, "deaf": false }),
-                "GET_SELECTED_VOICE_CHANNEL" => json!({ "id": "c1", "name": "General", "voice_states": [
+                "GET_CHANNELS" => json!({ "channels": [
+                    { "id": "c1", "name": "General", "type": 2 },
+                    { "id": "c2", "name": "🎮 Gaming", "type": 2 },
+                    { "id": "t1", "name": "chat", "type": 0 }
+                ] }),
+                "GET_SELECTED_VOICE_CHANNEL" => json!({ "id": "c1", "name": "General", "guild_id": "g1", "voice_states": [
                     { "user": { "id": "1", "username": "me" }, "voice_state": {} },
                     { "nick": "Sam", "user": { "id": "2", "username": "sam_x" }, "voice_state": { "self_mute": true } }
                 ] }),
@@ -973,6 +1277,8 @@ mod tests {
         assert_eq!(s.channel.as_ref().map(|c| c.name.as_str()), Some("General"));
         assert!(s.members.iter().any(|m| m.name == "Sam" && m.muted && m.speaking), "{:?}", s.members);
         assert!(s.members.iter().any(|m| m.me));
+        // The tile's quick hop: the server's other voice channels, not text ones, not this one.
+        assert_eq!(s.nearby.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), vec!["🎮 Gaming"]);
         // The lease ends: the session closes the pipe on its own.
         *lease.lock().unwrap() = Instant::now();
         assert!(tokio::time::timeout(Duration::from_secs(5), run).await.unwrap().unwrap().is_ok());
@@ -1029,6 +1335,57 @@ mod tests {
         assert_eq!(switcher_query("Alex (Weekend plans)"), "Weekend plans");
         assert_eq!(switcher_query("  Jo  "), "Jo");
         assert_eq!(switcher_query("Odd ()"), "Odd ()");
+    }
+
+    #[test]
+    fn failures_say_what_to_do() {
+        assert_eq!(fail_of(4007, "Invalid Client ID"), Fail::BadClientId);
+        assert_eq!(close_fail(&json!({ "code": 4000, "message": "Invalid Client ID" })), Fail::BadClientId);
+        assert_eq!(close_fail(&json!({ "code": 4003, "message": "Token revoked" })), Fail::NeedsAuth);
+        assert!(matches!(fail_of(5000, "OAuth2 Error: access_denied"), Fail::Other(m) if m.contains("said no")));
+        assert!(matches!(fail_of(4005, "Invalid Channel"), Fail::Other(m) if m.contains("channel")));
+        assert!(matches!(fail_of(5000, "OAuth2 Error"), Fail::Refused(_)));
+        assert_eq!(Fail::BadClientId.status(), "bad-client-id");
+    }
+
+    #[test]
+    fn notification_titles_read_as_who_and_where() {
+        let n = Note::from_title(1, "Sam (#general, Groovy fans)", "hi", 5);
+        assert_eq!((n.who.as_str(), n.place.as_str(), n.channel.as_str()), ("Sam", "Groovy fans", "#general"));
+        let g = Note::from_title(2, "Alex (Weekend plans)", "x", 5);
+        assert_eq!((g.who.as_str(), g.place.as_str(), g.channel.as_str()), ("Alex", "Weekend plans", ""));
+        let d = Note::from_title(3, "Jo", "x", 5);
+        assert_eq!((d.who.as_str(), d.place.as_str()), ("Jo", ""));
+        assert_eq!(split_title("Odd ()").0, "Odd ()");
+    }
+
+    #[test]
+    fn voice_channels_are_found_by_name() {
+        let list = voice_channels(&json!({ "channels": [
+            { "id": "1", "name": "🔊 Gaming Room", "type": 2 },
+            { "id": "2", "name": "Gaming", "type": 2 },
+            { "id": "3", "name": "Study-hall", "type": 13 },
+            { "id": "4", "name": "gaming-news", "type": 0 }
+        ] }), "g");
+        assert_eq!(list.len(), 3, "text channels are left out");
+        assert_eq!(pick_channel(&list, "gaming").map(|c| c.id.as_str()), Some("2"), "the same name wins");
+        assert_eq!(pick_channel(&list, "gaming room").map(|c| c.id.as_str()), Some("1"));
+        assert_eq!(pick_channel(&list, "study").map(|c| c.id.as_str()), Some("3"));
+        assert_eq!(pick_channel(&list, "hall").map(|c| c.id.as_str()), Some("3"));
+        assert_eq!(pick_channel(&list, "music"), None);
+        assert_eq!(pick_channel(&list, "  "), None);
+        assert_eq!(plain_name("🎮 Chill-Zone "), "chill zone");
+    }
+
+    #[test]
+    fn who_is_speaking_now() {
+        let mut s = State::default();
+        assert!(speaking_sentence(&s).contains("not in"));
+        s.channel = Some(Channel { id: "c".into(), name: "General".into(), guild_id: None });
+        s.members = vec![Member { id: "1".into(), name: "Me".into(), me: true, speaking: true, ..Member::default() }, Member { id: "2".into(), name: "Sam".into(), speaking: true, ..Member::default() }];
+        assert_eq!(speaking_sentence(&s), "Talking now: Sam.");
+        s.members[1].speaking = false;
+        assert!(speaking_sentence(&s).contains("Nobody"));
     }
 
     #[test]

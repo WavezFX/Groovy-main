@@ -12,6 +12,7 @@ mod codex_plan;
 mod config_file;
 mod db;
 mod desktop;
+mod creative;
 mod discord;
 mod files;
 mod flow;
@@ -1731,6 +1732,14 @@ pub fn run() {
             discord::discord_forget,
             discord::discord_voice,
             discord::discord_reply,
+            discord::discord_seen,
+            discord::discord_join,
+            discord::discord_check,
+            creative::creative_state,
+            creative::creative_open,
+            creative::creative_open_file,
+            creative::creative_reveal,
+            creative::creative_edit_list,
             speech::check::speech_check_start,
             speech::check::speech_check_reset,
             speech::check::speech_check_cancel,

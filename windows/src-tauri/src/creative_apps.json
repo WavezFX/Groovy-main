@@ -1,0 +1,65 @@
+{
+  "_about": "Round 8 (FIXES_ROUND8.md): the creative apps Groovy knows. The owner adds or changes apps in creative-apps.json in Groovy's data folder (Settings → General → Creative apps → Edit the app list), same fields; an entry with the same id replaces the one here. %VAR% is an environment variable; one * may stand in a folder name. What each app allows is in docs/plans/CREATIVE_APPS.md.",
+  "apps": [
+    {
+      "id": "filmcraft", "name": "FilmCraft",
+      "exe": ["filmcraft.exe"],
+      "dirs": ["%LOCALAPPDATA%\\Programs\\ArtCraft\\FilmCraft", "%ProgramFiles%\\ArtCraft\\FilmCraft", "%LOCALAPPDATA%\\Programs\\FilmCraft", "%ProgramFiles%\\FilmCraft"],
+      "projects": ["fcproj"],
+      "exports": ["mp4", "mov", "webm", "mkv"],
+      "projectDirs": ["%USERPROFILE%\\Documents\\FilmCraft", "%USERPROFILE%\\Videos\\FilmCraft"],
+      "exportDirs": ["%USERPROFILE%\\Videos", "%USERPROFILE%\\Documents\\FilmCraft"],
+      "allows": "Projects (.fcproj), exports. Automation: filmcraft-cli mcp (MCP server) and the app's --control port; not used yet."
+    },
+    {
+      "id": "effectcraft", "name": "EffectCraft",
+      "exe": ["effectcraft.exe"],
+      "dirs": ["%LOCALAPPDATA%\\Programs\\ArtCraft\\EffectCraft", "%ProgramFiles%\\ArtCraft\\EffectCraft", "%ProgramFiles(x86)%\\ArtCraft\\EffectCraft"],
+      "projects": ["ecproj"],
+      "exports": ["mp4", "mov", "webm", "gif"],
+      "projectDirs": ["%USERPROFILE%\\Documents\\EffectCraft", "%USERPROFILE%\\Videos\\EffectCraft"],
+      "exportDirs": ["%USERPROFILE%\\Videos", "%USERPROFILE%\\Documents\\EffectCraft"],
+      "allows": "Projects (.ecproj), renders. Automation: effectcraft-cli render / mcp; not used yet."
+    },
+    { "id": "photocraft", "name": "PhotoCraft", "exe": ["photocraft.exe"], "dirs": ["%LOCALAPPDATA%\\Programs\\ArtCraft\\PhotoCraft", "%ProgramFiles%\\ArtCraft\\PhotoCraft"], "allows": "Open the app. Project format not documented yet." },
+    { "id": "lightcraft", "name": "LightCraft", "exe": ["lightcraft.exe"], "dirs": ["%LOCALAPPDATA%\\Programs\\ArtCraft\\LightCraft", "%ProgramFiles%\\ArtCraft\\LightCraft"], "allows": "Open the app. Project format not documented yet." },
+    { "id": "vectorcraft", "name": "VectorCraft", "exe": ["vectorcraft.exe"], "dirs": ["%LOCALAPPDATA%\\Programs\\ArtCraft\\VectorCraft", "%ProgramFiles%\\ArtCraft\\VectorCraft"], "allows": "Open the app. Project format not documented yet." },
+    { "id": "designcraft", "name": "DesignCraft", "exe": ["designcraft.exe"], "dirs": ["%LOCALAPPDATA%\\Programs\\ArtCraft\\DesignCraft", "%ProgramFiles%\\ArtCraft\\DesignCraft"], "allows": "Open the app. Project format not documented yet." },
+    { "id": "pdfcraft", "name": "PdfCraft", "exe": ["pdfcraft.exe"], "dirs": ["%LOCALAPPDATA%\\Programs\\ArtCraft\\PdfCraft", "%ProgramFiles%\\ArtCraft\\PdfCraft"], "allows": "Open the app." },
+    {
+      "id": "blender", "name": "Blender",
+      "exe": ["blender.exe"],
+      "dirs": ["%ProgramFiles%\\Blender Foundation\\Blender*"],
+      "projects": ["blend"],
+      "exports": ["png", "jpg", "exr", "mp4", "mkv"],
+      "recentList": "%APPDATA%\\Blender Foundation\\Blender\\*\\config\\recent-files.txt",
+      "exportDirs": ["C:\\tmp", "%USERPROFILE%\\Videos"],
+      "openWithArg": true,
+      "allows": "Projects (.blend, from Blender's own recent list), renders (default C:\\tmp). Opens a file with blender.exe <file>."
+    },
+    {
+      "id": "resolve", "name": "DaVinci Resolve",
+      "exe": ["Resolve.exe"],
+      "dirs": ["%ProgramFiles%\\Blackmagic Design\\DaVinci Resolve"],
+      "exports": ["mp4", "mov", "mxf"],
+      "exportDirs": ["%USERPROFILE%\\Videos"],
+      "allows": "Open the app, renders. Projects live in Resolve's own database, not in files."
+    },
+    {
+      "id": "capcut", "name": "CapCut",
+      "exe": ["CapCut.exe"],
+      "dirs": ["%LOCALAPPDATA%\\CapCut\\Apps"],
+      "exports": ["mp4", "mov"],
+      "exportDirs": ["%USERPROFILE%\\Videos"],
+      "allows": "Open the app, exports. Drafts are folders only CapCut opens."
+    },
+    {
+      "id": "obs", "name": "OBS Studio",
+      "exe": ["obs64.exe"],
+      "dirs": ["%ProgramFiles%\\obs-studio\\bin\\64bit"],
+      "exports": ["mkv", "mp4", "mov"],
+      "exportDirs": ["%USERPROFILE%\\Videos"],
+      "allows": "Open the app, recordings (a recording in progress shows as being written)."
+    }
+  ]
+}

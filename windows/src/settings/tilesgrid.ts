@@ -53,6 +53,8 @@ const OWN: { kind: Tile["kind"]; name: string; color: string; icon: string }[] =
   { kind: "instagram", name: "Instagram", color: "#E1306C", icon: "◎" },
   // Round 6: voice state and messages through the Discord app.
   { kind: "discord", name: "Discord", color: "#5865F2", icon: "🎧" },
+  // Round 8: creative apps (ArtCraft, Blender, OBS…): projects and exports.
+  { kind: "creative", name: N_("Creative apps"), color: "#F97316", icon: "🎬" },
 ];
 
 export function tileName(x: Tile): string {

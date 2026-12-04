@@ -328,7 +328,7 @@ export function buildHome(actions: ViewActions): ViewHost {
   const grown = (k: Expanded | "strip"): Grown => {
     let g = grownTiles.get(k);
     if (!g) {
-      const { clipboardGrown, discordGrown, mailGrown, musicGrown, musicStrip, remindersGrown, systemGrown } = expand!;
+      const { clipboardGrown, creativeGrown, discordGrown, mailGrown, musicGrown, musicStrip, remindersGrown, systemGrown } = expand!;
       g = k === "music" ? musicGrown(fold)
         : k === "mail" ? mailGrown(fold, () => {
           State.mailFull = !State.mailFull;
@@ -338,6 +338,7 @@ export function buildHome(actions: ViewActions): ViewHost {
         : k === "reminders" ? remindersGrown(fold)
         : k === "clipboard" ? clipboardGrown(fold)
         : k === "discord" ? discordGrown(fold)
+        : k === "creative" ? creativeGrown(fold)
         : musicStrip();
       grownTiles.set(k, g);
     }

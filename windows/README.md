@@ -315,6 +315,14 @@ Discord lets an app that it hasn't approved use voice control only for the app's
 - **What is sent:** one sign-in exchange with discord.com when you connect, and a refresh about once a week.
 - **What is never done:** Groovy never uses your account's token and never calls Discord's API for messages. Either would be against Discord's terms.
 
+## Creative apps
+
+Put the **Creative apps** tile on the island (Settings → My island) to see the creative apps on this PC (ArtCraft's FilmCraft, EffectCraft and the others, Blender, DaVinci Resolve, CapCut, OBS Studio), their recent projects and their exports, with the ones still being written marked. Say "open FilmCraft", "open my last EffectCraft project", "where's my last export?" or "is my render done?".
+
+- **What is read:** file names, sizes and dates in the apps' project and export folders, Windows' Recent list, and an app's own recent-files list (Blender). Only while the tile is on screen, Settings → Creative apps is open, or you ask. Nothing is sent anywhere.
+- **What is changed:** nothing. Groovy opens apps, projects and folders; it never writes in the apps' folders or drives their automation.
+- **Add an app:** Settings → General → Creative apps → Edit the app list (`creative-apps.json`; fields in `docs/plans/CREATIVE_APPS.md`).
+
 ## Build it yourself
 
 You need [Rust](https://rustup.rs), [Node 20+](https://nodejs.org), and the

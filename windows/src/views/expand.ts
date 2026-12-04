@@ -15,7 +15,8 @@ import { ICONS } from "./icons";
 import { SYSTEM_EVERY_MS, bytes, connectAccount, mailTime, remindersBody, speed } from "./panel";
 import { playOrOpen, seek, setFlag } from "./spotify";
 import { Mail, watchDiscord } from "./tiles";
-import { Discord, discordFace } from "../core/discord";
+import { Discord, discordFace, groupNotes } from "../core/discord";
+import { Creative, GROWN_EVERY_MS, ago, appName, type CreativeItem } from "../core/creative";
 import { errorText, showError } from "./toast";
 
 /** Groovy's own limit, shown against what he uses (round 3D item 7). */
@@ -524,39 +525,51 @@ export function discordGrown(back: () => void): Grown {
   const mute = big(ICONS.micOff);
   const deafen = big(ICONS.speakerOff);
   const leave = h("button", { class: "grow-btn grow-dleave", type: "button" }, svg(ICONS.phone, 13), h("span", { text: t("Leave call") })) as HTMLButtonElement;
+  const open = h("button", { class: "grow-btn", type: "button", text: t("Open Discord") }) as HTMLButtonElement;
   const people = h("div", { class: "grow-dpeople" });
+  // Round 8: the server's other voice channels, one click to hop.
+  const hop = h("div", { class: "grow-dhop" });
   const note = h("div", { class: "grow-note" });
-  // Discord's Windows notifications (round 6 item 4): Reply opens the conversation in Discord.
+  // Discord's Windows notifications (round 6 item 4), grouped by server, group and DMs (round 8).
   const messages = h("div", { class: "grow-dnotes" });
+  const after = (p: Promise<unknown>) => void p.then(() => Bridge.discordWatch()).then((s) => {
+    if (s) Discord.set(s);
+    State.notify();
+  }, showError);
   const act = (a: "mute" | "unmute" | "deafen" | "undeafen" | "leave") => (e: Event) => {
     e.stopPropagation();
-    void Bridge.discordVoice(a).then(() => Bridge.discordWatch()).then((s) => {
-      if (s) Discord.set(s);
-      State.notify();
-    }, showError);
+    after(Bridge.discordVoice(a));
   };
   mute.addEventListener("click", (e) => act(Discord.state.mute ? "unmute" : "mute")(e));
   deafen.addEventListener("click", (e) => act(Discord.state.deaf ? "undeafen" : "deafen")(e));
   leave.addEventListener("click", act("leave"));
+  open.addEventListener("click", (e) => {
+    e.stopPropagation();
+    void Bridge.discordVoice("open").catch(showError);
+  });
   const head = h("div", { class: "grow-head" }, backButton(t("Back"), back), title, status);
   const el = h("div", { class: "grow-panel grow-discord" },
     head,
     h("div", { class: "grow-dbuttons" }, mute, deafen),
     people,
+    hop,
     messages,
     note,
-    h("div", { class: "grow-actions" }, leave),
+    h("div", { class: "grow-actions" }, open, leave),
   );
   let drawn = "";
   return {
     el,
     shown(on) {
       drawn = "";
-      if (on) watchDiscord(true);
+      if (on) {
+        watchDiscord(true);
+        void Bridge.discordSeen();
+      }
     },
     sync() {
       const s = Discord.state;
-      const key = JSON.stringify([s.status, s.mute, s.deaf, s.channel, s.members, s.message, s.notes]);
+      const key = JSON.stringify([s.status, s.mute, s.deaf, s.channel, s.members, s.message, s.notes, s.nearby]);
       if (key === drawn) return;
       drawn = key;
       const ready = s.status === "ready";
@@ -574,24 +587,143 @@ export function discordGrown(back: () => void): Grown {
       for (const m of s.members.slice(0, 8)) {
         people.append(h("span", {
           class: `grow-dperson${m.speaking ? " speaking" : ""}${m.muted || m.deafened ? " quiet" : ""}`,
-          title: m.name,
+          title: m.speaking ? t("Talking now: {names}.", { names: m.name }) : m.name,
         }, h("i", { text: (m.name.trim()[0] ?? "?").toUpperCase() }), h("span", { text: m.me ? t("You") : m.name })));
       }
+      clear(hop);
+      if (ready) {
+        for (const c of s.nearby.slice(0, 4)) {
+          const b = h("button", { class: "grow-chip", type: "button", title: t("Join {channel}", { channel: c.name }) }, h("span", { text: `🔊 ${c.name}` }));
+          b.addEventListener("click", (e) => {
+            e.stopPropagation();
+            after(Bridge.discordJoin(c.id).then((said) => {
+              note.textContent = said;
+            }));
+          });
+          hop.append(b);
+        }
+      }
       clear(messages);
-      for (const n of s.notes.slice(0, 3)) {
-        const reply = h("button", { class: "grow-btn", type: "button", text: t("Reply") });
-        reply.addEventListener("click", (e) => {
-          e.stopPropagation();
-          void Bridge.discordReply(n.id).then((said) => {
-            note.textContent = said;
-          }, showError);
-        });
-        messages.append(h("div", { class: "grow-dnote" },
-          h("span", {}, h("b", { text: n.title }), document.createTextNode(` ${n.body}`)),
-          reply,
-        ));
+      let shown = 0;
+      for (const g of groupNotes(s.notes)) {
+        if (shown >= 4) break;
+        messages.append(h("div", { class: "grow-dgroup", text: g.label }));
+        for (const n of g.notes.slice(0, 2)) {
+          if (shown++ >= 4) break;
+          const reply = h("button", { class: "grow-btn", type: "button", text: t("Reply") });
+          reply.addEventListener("click", (e) => {
+            e.stopPropagation();
+            void Bridge.discordReply(n.id).then((said) => {
+              note.textContent = said;
+            }, showError);
+          });
+          messages.append(h("div", { class: "grow-dnote" },
+            h("span", {}, h("b", { text: n.channel ? `${n.who} · ${n.channel}` : n.who }), document.createTextNode(` ${n.body}`)),
+            reply,
+          ));
+        }
       }
       note.textContent = ready || s.notes.length ? "" : discordFace(s).sub;
+    },
+  };
+}
+
+// ── Creative apps (round 8) ───────────────────────────────────────────────────
+
+/**
+ * The creative apps found (one click opens each), their recent projects
+ * (open) and exports (being written, or done: show in its folder). It looks
+ * every 3 s only while it is open and the window visible (creative.rs scans
+ * on demand; nothing watches the folders otherwise).
+ */
+export function creativeGrown(back: () => void): Grown {
+  const status = h("span", { class: "grow-status" });
+  const apps = h("div", { class: "grow-capps" });
+  const projects = h("div", { class: "grow-clist" });
+  const exports = h("div", { class: "grow-clist" });
+  const note = h("div", { class: "grow-note" });
+  const say = (p: Promise<string>) => void p.then((said) => {
+    note.textContent = said;
+  }, showError);
+  const head = h("div", { class: "grow-head" }, backButton(t("Back"), back), h("b", { class: "grow-title", text: t("Creative apps") }), status);
+  const el = h("div", { class: "grow-panel grow-creative" },
+    head,
+    apps,
+    h("div", { class: "grow-ccols" },
+      h("div", { class: "grow-ccol" }, h("div", { class: "grow-dgroup", text: t("Recent projects") }), projects),
+      h("div", { class: "grow-ccol" }, h("div", { class: "grow-dgroup", text: t("Exports") }), exports),
+    ),
+    note,
+  );
+  let timer = 0;
+  let open = false;
+  const look = () => {
+    window.clearTimeout(timer);
+    timer = 0;
+    if (!open || document.visibilityState !== "visible") return;
+    void Bridge.creativeState().then((s) => {
+      Creative.set(s);
+      State.notify();
+    }).finally(() => {
+      if (open && !timer) timer = window.setTimeout(look, GROWN_EVERY_MS);
+    });
+  };
+  const onVisible = () => {
+    if (document.visibilityState === "visible") look();
+    else window.clearTimeout(timer);
+  };
+  const row = (i: CreativeItem, action: string, run: () => void) => {
+    const b = h("button", { class: "grow-btn", type: "button", text: action });
+    b.addEventListener("click", (e) => {
+      e.stopPropagation();
+      run();
+    });
+    const app = appName(Creative.state, i.app);
+    const when = i.writing ? t("Being written…") : ago(i.at);
+    return h("div", { class: `grow-dnote${i.writing ? " writing" : ""}`, title: i.path },
+      h("span", {}, h("b", { text: i.name }), document.createTextNode(` ${[app, when].filter(Boolean).join(" · ")}`)),
+      b,
+    );
+  };
+  let drawn = "";
+  return {
+    el,
+    shown(on) {
+      open = on;
+      drawn = "";
+      if (on) {
+        document.addEventListener("visibilitychange", onVisible);
+        look();
+      } else {
+        document.removeEventListener("visibilitychange", onVisible);
+        window.clearTimeout(timer);
+        timer = 0;
+      }
+    },
+    sync() {
+      const s = Creative.state;
+      const key = JSON.stringify(s);
+      if (key === drawn) return;
+      drawn = key;
+      const found = s.apps.filter((a) => a.installed);
+      status.textContent = Creative.loaded ? (found.length ? "" : t("No creative apps found")) : "…";
+      clear(apps);
+      for (const a of found.slice(0, 6)) {
+        const b = h("button", { class: "grow-chip", type: "button", title: a.allows }, h("span", { text: a.name }));
+        b.addEventListener("click", (e) => {
+          e.stopPropagation();
+          say(Bridge.creativeOpen(a.id));
+        });
+        apps.append(b);
+      }
+      clear(projects);
+      for (const p of s.projects.slice(0, 4)) projects.append(row(p, t("Open"), () => say(Bridge.creativeOpenFile(p.path))));
+      if (!s.projects.length) projects.append(h("div", { class: "grow-note", text: "—" }));
+      clear(exports);
+      for (const x of s.exports.slice(0, 4)) {
+        exports.append(row(x, t("Show"), () => void Bridge.creativeReveal(x.path).catch(showError)));
+      }
+      if (!s.exports.length) exports.append(h("div", { class: "grow-note", text: "—" }));
     },
   };
 }

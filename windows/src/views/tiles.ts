@@ -9,6 +9,7 @@ import { isAgentTask, pillDefinition } from "../core/pills";
 import { Spotify } from "../core/spotify";
 import { Instagram, INSTAGRAM_COLOR, instagramFace } from "../instagram/store";
 import { Discord, DISCORD_COLOR, WATCH_EVERY_MS, discordFace } from "../core/discord";
+import { COMPACT_EVERY_MS, Creative, CREATIVE_COLOR, creativeFace } from "../core/creative";
 import { State } from "../core/state";
 import { currentTiles, shortAppName, type Tile } from "../core/tiles";
 import { t } from "../i18n/i18n";
@@ -101,6 +102,18 @@ export function watchDiscord(now_ = false) {
   void Bridge.discordWatch().then((s) => {
     if (!s) return;
     Discord.set(s);
+    State.notify();
+  });
+}
+
+let creativeAt = 0;
+/** The Creative apps tile is on screen: one look at the apps' folders, at most every 20 s (round 8). */
+export function watchCreative(now_ = false) {
+  const now = Date.now();
+  if (!now_ && now - creativeAt < COMPACT_EVERY_MS) return;
+  creativeAt = now;
+  void Bridge.creativeState().then((s) => {
+    Creative.set(s);
     State.notify();
   });
 }
@@ -238,6 +251,11 @@ export function face(tile: Tile, setView: (v: IslandViewName) => void): TileFace
       watchDiscord();
       const f = discordFace(Discord.state);
       return { icon: "🎧", color: DISCORD_COLOR, title: f.title, sub: f.sub, open: () => openPanel("discord", setView) };
+    }
+    case "creative": {
+      watchCreative();
+      const f = creativeFace(Creative.state, Creative.loaded);
+      return { icon: "🎬", color: CREATIVE_COLOR, title: f.title, sub: f.sub, open: () => openPanel("creative", setView) };
     }
     case "system":
       return {

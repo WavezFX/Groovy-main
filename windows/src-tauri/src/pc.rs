@@ -70,6 +70,38 @@ pub enum Discord {
     /// "Message Sam on Discord saying …", "reply …": opens the conversation
     /// (None: the latest Discord notification's), drafts the text; the user presses Enter.
     Message { to: Option<String>, text: String },
+    // Discord v2 (FIXES_ROUND8.md item 3).
+    /// "Who's speaking?": only who is talking now.
+    Speaking,
+    /// "Switch to <voice channel> on Discord": over RPC only.
+    Join(String),
+    /// "Read my Discord messages": the notifications Groovy kept, read out.
+    Read,
+}
+
+/// "switch to Gaming on Discord", "join the Gaming voice channel", "move me to
+/// Gaming on Discord": the channel's name. "switch to Outlook" isn't one.
+fn discord_join(t: &str) -> Option<&str> {
+    let rest = ["switch to ", "join ", "move me to ", "move to ", "hop into ", "hop to ", "switch discord to ", "join voice "]
+        .iter()
+        .find_map(|lead| t.strip_prefix(lead).map(|r| (lead, r)))?;
+    let (lead, mut r) = rest;
+    let mut said = *lead == "switch discord to " || *lead == "join voice ";
+    for tail in [" on discord", " in discord", " voice channel", " voice chat", " channel", " vc"] {
+        if let Some(x) = r.strip_suffix(tail) {
+            r = x;
+            said = true;
+        }
+    }
+    // The tail may come twice: "the Gaming voice channel on Discord".
+    for tail in [" voice channel", " channel", " vc"] {
+        if let Some(x) = r.strip_suffix(tail) {
+            r = x;
+        }
+    }
+    let r = r.trim().strip_prefix("the ").unwrap_or(r.trim()).trim();
+    let r = r.strip_prefix("discord ").unwrap_or(r);
+    (said && !r.is_empty() && r != "discord" && r != "the call" && r.split_whitespace().count() <= 5).then_some(r)
 }
 
 impl Action {
@@ -126,6 +158,11 @@ pub fn parse(t: &str, cased: &str) -> Option<Action> {
         cased.get(start..start + part.len()).unwrap_or(part).trim().to_string()
     };
     let one = |phrases: &[&str]| phrases.contains(&t);
+
+    // Discord v2: "switch to <voice channel> on Discord" before "switch to <app>".
+    if let Some(name) = discord_join(t) {
+        return Some(Action::Discord(Discord::Join(typed(name))));
+    }
 
     // Windows settings.
     if one(&["dark mode", "turn on dark mode", "switch to dark mode", "use dark mode", "make it dark"]) {
@@ -187,8 +224,16 @@ pub fn parse(t: &str, cased: &str) -> Option<Action> {
     if one(&["undeafen", "undeafen discord", "undeafen me in discord", "discord undeafen", "discord undeafen me", "undeafen on discord"]) {
         return Some(Action::Discord(Discord::SetDeaf(false)));
     }
+    if one(&["who's talking", "who is talking", "who's speaking", "who is speaking", "whos speaking", "whos talking", "who's talking on discord", "who's speaking on discord", "who is speaking on discord", "who's talking right now", "who's speaking right now"]) {
+        return Some(Action::Discord(Discord::Speaking));
+    }
+    if one(&["read my discord messages", "read my discord", "read discord", "read discord messages", "read me my discord messages", "any discord messages", "any new discord messages",
+        "do i have any discord messages", "what did i miss on discord", "check discord", "check my discord", "discord messages", "my discord messages", "what's new on discord"])
+    {
+        return Some(Action::Discord(Discord::Read));
+    }
     if one(&["who's in the call", "whos in the call", "who is in the call", "who's in the discord call", "who is in the discord call", "who's on the call", "who is on the call",
-        "who's in my call", "who's talking", "who is talking", "who's speaking", "who is speaking", "who's in discord", "who's in voice", "who's in the voice channel"])
+        "who's in my call", "who's in discord", "who's in voice", "who's in the voice channel"])
     {
         return Some(Action::Discord(Discord::Who));
     }
@@ -204,6 +249,17 @@ pub fn parse(t: &str, cased: &str) -> Option<Action> {
     for lead in ["reply saying ", "reply with ", "reply on discord saying ", "reply on discord with ", "message this person saying ", "reply to this person saying ", "reply to them saying ", "reply to that saying "] {
         if let Some(text) = t.strip_prefix(lead).filter(|x| !x.trim().is_empty()) {
             return Some(Action::Discord(Discord::Message { to: None, text: typed(text) }));
+        }
+    }
+    // "reply to Sam (on Discord) (saying …)": Sam's conversation from his latest notification.
+    if let Some(rest) = t.strip_prefix("reply to ") {
+        let (who, text) = rest.split_once(" saying ").or_else(|| rest.split_once(" with ")).unwrap_or((rest, ""));
+        let (who, on_discord) = who.strip_suffix(" on discord").map(|w| (w, true)).unwrap_or((who, false));
+        let who = who.trim();
+        if !who.is_empty() && who.split_whitespace().count() <= 3 && !["this person", "them", "that", "the discord message", "discord"].contains(&who) && (on_discord || crate::discord::note_from(who).is_some()) {
+            let to = crate::discord::note_from(who).map(|n| crate::discord::switcher_query(&n.title)).unwrap_or_else(|| typed(who));
+            let text = text.trim();
+            return Some(Action::Discord(Discord::Message { to: Some(to), text: if text.is_empty() { String::new() } else { typed(text) } }));
         }
     }
     for lead in ["message ", "dm ", "send a message to ", "send a discord message to "] {
@@ -456,10 +512,11 @@ fn discord(d: &Discord) -> Result<String, String> {
         // Round 6: the local RPC first (exact, and Discord needn't be in front);
         // without it set up, Discord's own shortcuts below.
         Discord::Message { to, text } => discord_message(to.clone(), text.clone()),
-        Discord::Who | Discord::Leave | Discord::Mute | Discord::Deafen | Discord::SetMute(_) | Discord::SetDeaf(_) => {
+        Discord::Read => Ok(crate::discord::read_aloud()),
+        Discord::Who | Discord::Speaking | Discord::Join(_) | Discord::Leave | Discord::Mute | Discord::Deafen | Discord::SetMute(_) | Discord::SetDeaf(_) => {
             let v = rpc_first(d).expect("voice action");
             let run = std::thread::spawn(move || tauri::async_runtime::block_on(crate::discord::act(v))).join().map_err(|_| t("Discord didn't answer."))?;
-            let keys = !matches!(d, Discord::Who | Discord::Leave);
+            let keys = !matches!(d, Discord::Who | Discord::Speaking | Discord::Join(_) | Discord::Leave);
             match run {
                 Ok(said) => Ok(said),
                 Err(crate::discord::Fail::NotRunning) => Err(not_open("Discord")),
@@ -518,8 +575,10 @@ fn rpc_first(d: &Discord) -> Option<crate::discord::Voice> {
         Discord::SetMute(b) => Voice::Mute(Some(*b)),
         Discord::SetDeaf(b) => Voice::Deaf(Some(*b)),
         Discord::Who => Voice::Who,
+        Discord::Speaking => Voice::Speaking,
+        Discord::Join(name) => Voice::Join(name.clone()),
         Discord::Leave => Voice::Leave,
-        Discord::Open | Discord::Link(_) | Discord::Message { .. } => return None,
+        Discord::Open | Discord::Link(_) | Discord::Message { .. } | Discord::Read => return None,
     })
 }
 
@@ -890,7 +949,14 @@ mod tests {
             ("undeafen me in Discord", Discord::SetDeaf(false)),
             ("who's in the call", Discord::Who),
             ("who is in the discord call", Discord::Who),
-            ("who's talking", Discord::Who),
+            ("who's talking", Discord::Speaking),
+            ("who is speaking on Discord", Discord::Speaking),
+            ("read my Discord messages", Discord::Read),
+            ("what did I miss on Discord", Discord::Read),
+            ("switch to Gaming on Discord", Discord::Join("Gaming".into())),
+            ("join the Chill Zone voice channel", Discord::Join("Chill Zone".into())),
+            ("move me to the Study channel on Discord", Discord::Join("Study".into())),
+            ("switch Discord to General", Discord::Join("General".into())),
             ("leave the call", Discord::Leave),
             ("leave the Discord call", Discord::Leave),
             ("hang up Discord", Discord::Leave),
@@ -907,6 +973,14 @@ mod tests {
         assert_eq!(p("DM Big Jo on discord that I'm late"), m(Some("Big Jo"), "I'm late"));
         assert_eq!(p("send a discord message to Alex saying hi"), m(Some("Alex"), "hi"));
         assert_eq!(p("message mum"), None, "without Discord it isn't a Discord message");
+        // Discord v2: "reply to <name>" with Discord named, or a kept notification from them.
+        assert_eq!(p("reply to Sam on Discord saying ok"), m(Some("Sam"), "ok"));
+        assert_eq!(p("reply to Nobodyhere"), None, "no Discord message from them: not Discord's");
+        crate::discord::note(9001, "Rae (#music, Groovy fans)", "listen to this");
+        assert_eq!(p("reply to Rae saying nice"), m(Some("#music"), "nice"));
+        // "switch to <app>" stays a window switch.
+        assert_eq!(p("switch to Spotify"), Some(Action::SwitchTo("Spotify".into())));
+        assert_eq!(p("join the call"), None);
         // Discord's sound still has its volume.
         assert_eq!(p("turn Discord up"), Some(Action::AppVolume { app: "Discord".into(), change: Change::Up }));
         assert_eq!(p("play Daft Punk on Spotify"), Some(Action::SpotifyPlay("Daft Punk".into())));
