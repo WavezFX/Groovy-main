@@ -9,7 +9,7 @@ import type { Settings } from "../core/state";
 import { N_, t } from "../i18n/i18n";
 import { h, clear, svg } from "../views/dom";
 import { btn, secretField, statusPill, type Status } from "../hub/ui";
-import { planCard, type Plan } from "./signin";
+import type { Plan } from "./signin";
 
 /** A brain the Auto order lists, by the id assistant.rs uses. */
 interface Brain {
@@ -181,7 +181,8 @@ export async function brainsPage(settings: Settings, save: () => Promise<void> |
       // Sign in first; the API key is the collapsed alternative (round 4D
       // item 3). Every card has Sign in; a missing tool is installed first,
       // when the user agrees (settings/signin.ts).
-      const accounts = (await Bridge.brainAccounts()) ?? [];
+      // The card's code loads only on this tab (nothing at idle, nothing on the other tabs).
+      const [accounts, { planCard }] = await Promise.all([Bridge.brainAccounts().then((x) => x ?? []), import("./signin")]);
       for (const acc of ACCOUNTS) {
         const keyField = secretField({
           label: acc.keyName,
