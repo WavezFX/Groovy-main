@@ -30,7 +30,7 @@ test("an unknown strength is Balanced", () => {
 
 test("white text keeps 4.5:1 over a white page at every strength (round 3C item 1)", () => {
   // The tint and the white layers over it (views/glass.css, body.glass[data-glass]).
-  const css = readFileSync(new URL("../src/views/glass.css", import.meta.url), "utf8");
+  const css = readFileSync(new URL("../src/views/glass.css", import.meta.url), "utf8").replace(/\r\n/g, "\n");
   const lin = (c) => ((c /= 255) <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
   const lum = (rgb) => 0.2126 * lin(rgb[0]) + 0.7152 * lin(rgb[1]) + 0.0722 * lin(rgb[2]);
   const over = (top, a, under) => top.map((t, i) => a * t + (1 - a) * under[i]);
@@ -68,7 +68,7 @@ test("each strength looks its own (owner, 2 Dec 2026: Clear and Balanced looked 
 const lumOf = (rgb) => rgb.reduce((s, v) => s + v, 0);
 
 test("the Settings preview is drawn by the island's own rules", () => {
-  const css = readFileSync(new URL("../src/views/glass.css", import.meta.url), "utf8");
+  const css = readFileSync(new URL("../src/views/glass.css", import.meta.url), "utf8").replace(/\r\n/g, "\n");
   for (const strength of ["clear", "balanced", "frosted"]) {
     assert.ok(css.includes(`body.glass[data-glass="${strength}"] #island,\n.glass-preview[data-glass="${strength}"] {`), strength);
   }
