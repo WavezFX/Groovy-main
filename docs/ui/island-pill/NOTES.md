@@ -136,4 +136,7 @@ Rendered headless (`scripts/pill-screens.mjs`, Chrome 153, a stand-in
 desktop, the page's clock and CSS transitions stepped by hand). There is no
 window region headless, so the glass looks darker than over a real blur.
 On Windows, CI's "The island pill, folded and open (report only)" step
-photographs the real window (artifact `island-pill`).
+photographs the real window (artifact `island-pill`); from build
+47533209282: `ci-pill-folded.png` (the pill over magenta: region, blur and
+minis inside the squircle) and `ci-pill-open.png` (clicked open; the click
+landed on Groovy, so it opened his wardrobe).
