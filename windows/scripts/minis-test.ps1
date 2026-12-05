@@ -2,7 +2,8 @@
 # them on screen"). Starts Groovy with Settings -> Island -> Little Groovys ->
 # Looks on (and opening on click, so the cursor can wake the island without
 # opening it), and photographs the top of the screen three times:
-#   1-folded.png  the island folded, awake: Night, Ember and Frost in its corner;
+#   1-folded.png  the island folded, awake: Night, Ember and Frost in its corner
+#                 (and -b, -c a second apart each: they look around by themselves);
 #   2-asleep.png  the picture standing in for the sleeping island;
 #   3-woken.png   the island woken by the cursor (the minis drawn again).
 # Counts the coloured pixels where the minis sit in each. Report only (the
@@ -109,6 +110,11 @@ try {
   if (-not (Wait-Log "island: minis 3" 1 40)) { $failed += "the island never logged three minis" }
   Start-Sleep -Seconds 12
   if (-not (Get-Shot "1-folded.png")) { $failed += "folded: the three minis aren't on screen" }
+  # Alive (MINIS_ALIVE.md): two more a second apart, to see them look around.
+  Start-Sleep -Milliseconds 1000
+  [void](Get-Shot "1-folded-b.png")
+  Start-Sleep -Milliseconds 1000
+  [void](Get-Shot "1-folded-c.png")
 
   if (Wait-Log "island: asleep (" 1 $SleepWithin) {
     Start-Sleep -Seconds 2

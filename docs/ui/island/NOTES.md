@@ -38,6 +38,9 @@ The owner's four island requests. Screenshots in this folder were rendered headl
 - **Cost at rest:** 0 frames in 1 s with three minis shown (`scripts/minis-check.mjs`); one frame per wake.
 - Screens: `minis-fix-1-folded-looks-on.png`, `minis-fix-2-folded-looks-off.png`, `minis-fix-3-folded-looks-on.png`, `minis-fix-4-settings-looks-off.png`, `minis-fix-5-settings-looks-on.png`. CI's Windows shots (folded, asleep, woken): `ci-minis-*.png` when downloaded.
 
+## 6. Minis alive (branch groovy-ai-minis-alive, 5 Dec 2026)
+- The owner: "just a still image of Night, Ember and Frost". The corner's minis now look around by themselves in short bursts on one shared timer, each state in its own manner, each look with its element's hint; Settings → Island → Little Groovys → **Let them look around** (on). Details, what Coucou's minis do and what Groovy does differently, cost and the sleep trade-off: `MINIS_ALIVE.md`; preview `minis-alive/`.
+
 ## Not done / to check on Windows
 - Moving the island to another monitor applies the new screen's cap at the next open or view change, not mid-animation.
 - The minis' label uses the compact island's middle; on a very narrow island (Compact width 288) long names are cut with an ellipsis at 150 px.
