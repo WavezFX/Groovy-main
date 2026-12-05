@@ -1763,6 +1763,10 @@ section.hub-w > .hub-w-looks { background: var(--v2-card); padding: 4px; }
 .hub-i-desk-sun { position: absolute; left: 47%; top: -18px; width: 70px; height: 70px; border-radius: 50%; background: #ffd36b; }
 /* The island's shape: square top at the screen's edge, rounded bottom (style.css #island). */
 .hub-i-island { display: flex; align-items: center; gap: 10px; padding: 12px 14px; border-radius: 0 0 16px 16px; max-width: 100%; overflow: hidden; }
+/* Shape: Pill. The preview floats like the island and has its squircle corners. */
+.hub-i-island.pill { margin-top: 10px; border-radius: 32px; corner-shape: superellipse(1.5); }
+.hub-i-shape { display: inline-flex; align-items: center; gap: 6px; }
+.hub-i-shape svg { flex: none; }
 .hub-i-face { width: 54px; height: 54px; flex: none; display: grid; place-items: center; border-radius: 14px; background: rgba(255,255,255,.08); }
 .hub-i-words { display: flex; flex-direction: column; gap: 2px; min-width: 150px; margin-right: 14px; }
 .hub-i-up { font: 700 10px var(--font); letter-spacing: .08em; text-transform: uppercase; color: var(--hub-accent, #46EB78); }

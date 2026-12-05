@@ -94,6 +94,32 @@ body {
   border-radius: inherit;
 }
 
+/* The pill (Settings -> Island -> Shape, core/pill.ts): a capsule floating
+   just under the top edge, all four corners squircles (superellipse(1.5):
+   continuous curvature). With corner-shape (Chromium 139+), the background,
+   the glass's inset edge lines and the clip all follow the squircle. Without it, island.ts clips #island to the same
+   squircle path and #pill-edge draws the edge line; the inset shadows, which
+   would follow a circle and peek out at the corners, are dropped. The window
+   region (glass.rs) is that squircle too. Static: nothing animates at rest. */
+#island.pill,
+#island.pill #island-clip {
+  corner-shape: superellipse(1.5);
+}
+#island.pill-clip {
+  box-shadow: none !important;
+}
+body:not(.glass) #island.pill {
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+}
+#pill-edge {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+
 #bot-canvas,
 #greeting-canvas {
   position: absolute;

@@ -23,7 +23,7 @@ import { State } from "../core/state";
 import { SPOTIFY_ID, islandDances } from "../core/spotify";
 import { BotEngine } from "../mochi/engine";
 import { SEED_ISLAND, SeedIntro, seedKind } from "../mochi/seed";
-import { MOTION, duration, easeOut } from "../core/motion";
+import { MOTION, duration, easeOut, reducedMotion } from "../core/motion";
 import { DebouncedSave, chooseLook, shownLook } from "../core/lookchoice";
 import { createMiniBot, miniBotsMoving, pruneMiniBots, onMiniRedraw, redrawQuietMinis, syncMiniBotStates, tickMiniBots } from "../mochi/minibots";
 import { parseSkin } from "../mochi/skins";
@@ -46,6 +46,10 @@ import { refreshHookPills } from "./integrations";
 import { DesktopLink } from "./desktop";
 import type { ViewCommand } from "./shortcuts";
 import { DRAG_THRESHOLD } from "../mochi/desktop-logic";
+import {
+  PILL_BOT, PILL_GAP, PILL_HIT_MARGIN, PILL_MINI_INSET, PILL_MORPH_MS, PILL_OPEN_R, PILL_OVERSHOOT, PILL_W_ALONE,
+  cornerShapeSupported, easeOutSoftBack, insideSquircle, morphPlan, parseShape, pillRadii, pillRestSize, squirclePath, type Leg,
+} from "../core/pill";
 import { capMinis, maxIslandHeight, miniItems, parseDepth, parseMiniPrefs, viewHeight, type LiveActivity, type MiniItem } from "../core/islandprefs";
 
 const BOT_OVERHANG = 40;
@@ -100,9 +104,19 @@ export class Island {
   private width = new Tracked(NOTCH_W);
   private height = new Tracked(0);
   private radius = new Tracked(ROUNDED_CORNER);
+  /** The pill's corners are wider than tall when folded: their height (radius is their width). */
+  private radiusY = new Tracked(ROUNDED_CORNER);
   private botCx = new Spring(46);
   private botCy = new Spring(16);
   private botSize = new Spring(10);
+  /** Settings → Island → Shape is Pill (core/pill.ts): a floating squircle capsule. */
+  private pill = false;
+  /** CSS draws the squircle itself (`corner-shape`); else a clip-path and an SVG edge. */
+  private readonly cornerShape = cornerShapeSupported();
+  /** The fallback's edge highlight, made only when it is needed. */
+  private pillEdge: SVGPathElement | null = null;
+  private pillEdgeSvg: SVGSVGElement | null = null;
+  private lastClip = "";
 
   private engine = new BotEngine();
   /** Held open by a brain setup or a voice call (see the update loop). */
@@ -175,7 +189,7 @@ export class Island {
   private collapseTimer: number | null = null;
   private wasInIsland = false;
   /** Last shape handed to Rust for the click-through test. */
-  private pushedRect = { x: -1, y: -1, w: -1, h: -1, r: -1 };
+  private pushedRect = { x: -1, y: -1, w: -1, h: -1, r: -1, ry: -1 };
 
   // Bot hover → love (IslandWindowController.botHoverIn)
   private botHovering = false;
@@ -1021,7 +1035,21 @@ export class Island {
 
   // ── Geometry ────────────────────────────────────────────────────────────────
 
-  private targetSize(): { w: number; h: number; r: number } {
+  private targetSize(): { w: number; h: number; r: number; ry: number } {
+    const size = this.classicTarget();
+    if (!this.pill) return { ...size, ry: size.r };
+    // The pill (core/pill.ts): folded, just Groovy's face and the minis; open,
+    // the same sizes as Classic, its corners squircles; hidden, it draws in.
+    if (this.stripActive()) return { ...size, ry: size.r };
+    if (State.mode === "compact") {
+      const { w, h, rx, ry } = pillRestSize(this.miniShown.length);
+      return { w, h, r: rx, ry };
+    }
+    if (State.mode === "hidden") return { w: PILL_W_ALONE * 0.6, h: 0, r: PILL_OPEN_R, ry: PILL_OPEN_R };
+    return { w: size.w, h: size.h, r: PILL_OPEN_R, ry: PILL_OPEN_R };
+  }
+
+  private classicTarget(): { w: number; h: number; r: number } {
     let { w, h } = islandSize(State.mode, State.view, State.chatHistory.length);
     // The intro's seed falls into a small island, which grows around Groovy.
     if (State.mode === "expanded" && State.view === "greeting" && this.intro && !this.intro.grown) {
@@ -1055,19 +1083,28 @@ export class Island {
   /** Sizes the window to `w`×`h`: the island and nothing around it (round 3 §8 B). */
   private fitWindow(w: number, h: number) {
     w = Math.ceil(w);
-    h = Math.ceil(h);
+    // The pill floats PILL_GAP under the top edge: the window holds the gap too.
+    h = Math.ceil(this.pill && h > 0 ? h + PILL_GAP : h);
     if (w === this.fitted.w && h === this.fitted.h) return;
     this.fitted = { w, h };
     void Bridge.fitIsland(w, h);
   }
 
   private animateGeometry() {
-    const { w, h, r } = this.targetSize();
+    const { w, h, r, ry } = this.targetSize();
     // The content is laid out once, at the size the island is heading for,
     // and the island's edge reveals or hides it as it moves: nothing inside
     // is laid out again on every frame (round 3B item 8b).
-    this.contentEl.style.width = `${w}px`;
-    this.contentEl.style.height = `${h}px`;
+    // Folding the pill, the content stays laid out as it was while it fades
+    // (re-laid out at the small size it would bunch up as it goes).
+    if (!this.pill || State.mode === "expanded") {
+      this.contentEl.style.width = `${w}px`;
+      this.contentEl.style.height = `${h}px`;
+    }
+    if (this.pill) {
+      this.morphPill(w, h, r, ry);
+      return;
+    }
     // Grown first to whichever is larger, now or after; shrunk when it settles (frame).
     this.fitWindow(Math.max(w, this.width.value), Math.max(h, this.height.value));
     // One ease-out curve each way (round 3B item 2): no overshoot past the
@@ -1077,21 +1114,116 @@ export class Island {
     this.width.curveTowards(w, ms, now, easeOut);
     this.height.curveTowards(h, ms, now, easeOut);
     this.radius.curveTowards(r, ms, now, easeOut);
+    this.radiusY.curveTowards(r, ms, now, easeOut);
     this.ensureRunning();
+  }
+
+  /**
+   * The pill's morph (core/pill.ts morphPlan): opening, the width leads with
+   * a slight overshoot and the height follows; closing, the height folds
+   * first. The content fades in once the shape has settled (a CSS delay, no
+   * timer). Corners stay squircles at every size: they are drawn from the
+   * current size each frame, never scaled.
+   */
+  private morphPill(w: number, h: number, r: number, ry: number) {
+    const reduced = reducedMotion();
+    const plan = morphPlan({ w: this.width.value, h: this.height.value }, { w, h }, duration(PILL_MORPH_MS), reduced);
+    // Room for the overshoot before it happens; shrunk when it settles (frame).
+    const room = plan.w.ease === "back" ? w * (1 + PILL_OVERSHOOT) : w;
+    this.fitWindow(Math.max(room, this.width.value), Math.max(h, this.height.value));
+    const now = performance.now();
+    const go = (t: Tracked, to: number, leg: Leg) => t.curveTowards(to, leg.dur, now + leg.delay, leg.ease === "back" ? easeOutSoftBack : easeOut);
+    go(this.width, w, plan.w);
+    go(this.height, h, plan.h);
+    go(this.radius, r, plan.r);
+    go(this.radiusY, ry, plan.r);
+    // Opening: the content waits for the shape; closing: it goes at once.
+    const opening = State.mode === "expanded" && h > this.height.value + 0.5;
+    this.contentEl.style.transitionDelay = opening ? `${plan.contentDelay}ms` : "0ms";
+    this.contentEl.style.transitionDuration = opening ? "200ms" : "120ms";
+    this.ensureRunning();
+  }
+
+  /** Settings → Island → Shape changed (or read at start): the island's class and size. */
+  private setShape(pill: boolean) {
+    if (pill === this.pill) return;
+    this.pill = pill;
+    this.islandEl.classList.toggle("pill", pill);
+    this.islandEl.classList.toggle("pill-clip", pill && !this.cornerShape);
+    this.islandEl.style.top = pill ? `${PILL_GAP}px` : "";
+    if (!pill) {
+      this.islandEl.style.clipPath = "";
+      this.lastClip = "";
+      this.contentEl.style.transitionDelay = "";
+      this.contentEl.style.transitionDuration = "";
+    }
+    this.pillEdgeSvg?.remove();
+    this.pillEdgeSvg = null;
+    this.pillEdge = null;
+    if (pill && !this.cornerShape) this.makePillEdge();
+    this.pushedRect = { x: -1, y: -1, w: -1, h: -1, r: -1, ry: -1 };
+    this.animateGeometry();
+  }
+
+  /**
+   * Without `corner-shape`, the island is clipped to the squircle path and its
+   * edge highlight is this SVG line along the same path (an inset box-shadow
+   * would follow a circle and peek out at the corners).
+   */
+  private makePillEdge() {
+    const NS = "http://www.w3.org/2000/svg";
+    const el = document.createElementNS(NS, "svg");
+    el.setAttribute("id", "pill-edge");
+    el.setAttribute("aria-hidden", "true");
+    const defs = document.createElementNS(NS, "defs");
+    const grad = document.createElementNS(NS, "linearGradient");
+    grad.setAttribute("id", "pill-edge-grad");
+    grad.setAttribute("x1", "0");
+    grad.setAttribute("y1", "0");
+    grad.setAttribute("x2", "0");
+    grad.setAttribute("y2", "1");
+    for (const [off, a] of [["0", "0.42"], ["0.35", "0.2"], ["1", "0.1"]] as const) {
+      const stop = document.createElementNS(NS, "stop");
+      stop.setAttribute("offset", off);
+      stop.setAttribute("stop-color", "#fff");
+      stop.setAttribute("stop-opacity", a);
+      grad.append(stop);
+    }
+    defs.append(grad);
+    const path = document.createElementNS(NS, "path");
+    path.setAttribute("fill", "none");
+    path.setAttribute("stroke", "url(#pill-edge-grad)");
+    path.setAttribute("stroke-width", "1");
+    el.append(defs, path);
+    this.islandEl.append(el);
+    this.pillEdgeSvg = el;
+    this.pillEdge = path;
   }
 
   private applyGeometry() {
     const w = this.width.value;
     const hh = this.height.value;
-    const r = this.radius.value;
+    // The pill's corners as drawn at this size (CSS's scaling rule, core/pill.ts).
+    const pr = pillRadii(w, hh, this.radius.value, this.radiusY.value);
+    const r = this.pill ? pr.rx : this.radius.value;
+    const ry = this.pill ? pr.ry : r;
     this.islandEl.style.width = `${w}px`;
     this.islandEl.style.height = `${hh}px`;
-    this.islandEl.style.borderRadius = `0 0 ${r}px ${r}px`;
+    this.islandEl.style.borderRadius = this.pill ? `${r}px / ${ry}px` : `0 0 ${r}px ${r}px`;
     this.islandEl.style.transform = `translateX(-50%)`;
+    if (this.pill && !this.cornerShape) {
+      // The squircle as a path, from this frame's size (only while it moves).
+      const d = squirclePath(w, hh, r, ry);
+      if (d !== this.lastClip) {
+        this.lastClip = d;
+        this.islandEl.style.clipPath = d ? `path("${d}")` : "";
+        this.pillEdge?.setAttribute("d", squirclePath(w - 1, hh - 1, Math.max(0, r - 0.5), Math.max(0, ry - 0.5), 0.5, 0.5));
+      }
+    }
     // These follow the island as it resizes, so they belong here rather than in
     // the state-driven DOM sync.
     // Its right edge where the old 2 × 2 grid's was; three columns wide.
-    this.miniBox = { x: w - 25.5 - MINI_GRID_W, y: hh / 2 - 14.5, w: MINI_GRID_W, h: 29 };
+    this.miniBox = { x: w - (this.pill ? PILL_MINI_INSET : 25.5) - MINI_GRID_W, y: hh / 2 - 14.5, w: MINI_GRID_W, h: 29 };
     this.miniGrid.style.left = `${this.miniBox.x}px`;
     this.miniGrid.style.top = `${this.miniBox.y}px`;
     this.miniLabel.style.right = `${w - this.miniBox.x + 6}px`;
@@ -1099,9 +1231,9 @@ export class Island {
     this.uploadCanvas.el.style.left = `${(w - EXPANDED_W) / 2}px`;
 
     const viewportW = window.innerWidth > 0 ? window.innerWidth : PANEL_W;
-    const rect = { x: (viewportW - w) / 2, y: 0, w, h: hh, r };
+    const rect = { x: (viewportW - w) / 2, y: this.pill ? PILL_GAP : 0, w, h: hh, r, ry };
     const p = this.pushedRect;
-    if (Math.abs(p.x - rect.x) > 0.5 || Math.abs(p.w - rect.w) > 0.5 || Math.abs(p.h - rect.h) > 0.5 || Math.abs(p.r - rect.r) > 0.5) {
+    if (Math.abs(p.x - rect.x) > 0.5 || Math.abs(p.y - rect.y) > 0.5 || Math.abs(p.w - rect.w) > 0.5 || Math.abs(p.h - rect.h) > 0.5 || Math.abs(p.r - rect.r) > 0.5 || Math.abs(p.ry - rect.ry) > 0.5) {
       this.pushedRect = rect;
       this.pushRegion(rect);
     }
@@ -1110,7 +1242,7 @@ export class Island {
   private glowBackground = "";
 
   /** The region asked for while the last one is still on its way. */
-  private queuedRect: { x: number; y: number; w: number; h: number; r: number } | null = null;
+  private queuedRect: { x: number; y: number; w: number; h: number; r: number; ry: number } | null = null;
   private regionInFlight = false;
 
   /**
@@ -1118,13 +1250,13 @@ export class Island {
    * place, at most one request in flight and only the newest one waiting, so
    * an animation never queues up native work behind its frames (round 3B item 8b).
    */
-  private pushRegion(rect: { x: number; y: number; w: number; h: number; r: number }) {
+  private pushRegion(rect: { x: number; y: number; w: number; h: number; r: number; ry: number }) {
     if (this.regionInFlight) {
       this.queuedRect = rect;
       return;
     }
     this.regionInFlight = true;
-    void Bridge.setIslandRect(rect.x, rect.y, rect.w, rect.h, rect.r).finally(() => {
+    void Bridge.setIslandRect(rect.x, rect.y, rect.w, rect.h, rect.r, this.pill ? "pill" : "classic", rect.ry).finally(() => {
       this.regionInFlight = false;
       const next = this.queuedRect;
       this.queuedRect = null;
@@ -1137,7 +1269,7 @@ export class Island {
     const w = this.width.value;
     const hh = this.height.value;
     const viewportW = window.innerWidth > 0 ? window.innerWidth : PANEL_W;
-    return { x: (viewportW - w) / 2, y: 0, w, h: hh };
+    return { x: (viewportW - w) / 2, y: this.pill ? PILL_GAP : 0, w, h: hh };
   }
 
   // ── Window collapse (hidden → tiny wake strip, zero polling) ────────────────
@@ -1362,9 +1494,12 @@ export class Island {
       UploadSeq.updateCursor(State.mouseInIsland.x, State.mouseInIsland.y);
     }
 
-    const inIsland =
-      x >= rect.x - HIT_MARGIN && x <= rect.x + rect.w + HIT_MARGIN &&
-      y >= rect.y - HIT_MARGIN && y <= rect.y + rect.h + HIT_MARGIN;
+    // The pill's own squircle and a small margin (its gap to the top edge
+    // included), the same test as Rust's (island.rs on_island).
+    const inIsland = this.pill
+      ? insideSquircle(x - rect.x, y - rect.y, rect.w, rect.h, this.radius.value, this.radiusY.value, PILL_HIT_MARGIN)
+      : x >= rect.x - HIT_MARGIN && x <= rect.x + rect.w + HIT_MARGIN &&
+        y >= rect.y - HIT_MARGIN && y <= rect.y + rect.h + HIT_MARGIN;
 
     // Recorded before the state machine hears of it: a transition it makes
     // right away (open on hover) reads where the pointer is, and must not see
@@ -1493,6 +1628,7 @@ export class Island {
     this.width.step(dt, nowMs);
     this.height.step(dt, nowMs);
     this.radius.step(dt, nowMs);
+    this.radiusY.step(dt, nowMs);
     this.applyGeometry();
 
     if (this.dirty) {
@@ -1504,6 +1640,12 @@ export class Island {
     this.botCx.step(dt);
     this.botCy.step(dt);
     this.botSize.step(dt);
+    // In the pill he never pokes out below its edge as it folds (the window
+    // region would cut him): his height follows the shape's, not his spring.
+    if (this.pill && this.height.animating) {
+      const limit = Math.max(PILL_BOT.cy, this.height.value - (this.botSize.value * 0.6) / 2 - 3);
+      if (this.botCy.value > limit) this.botCy.value = limit;
+    }
 
     const greetingActive = State.mode === "expanded" && State.view === "greeting";
     if (greetingActive) {
@@ -1537,7 +1679,7 @@ export class Island {
     // sweep — so a hidden island went on burning frames in exactly the states it
     // spends most of its life in. Geometry still has to finish retracting.
     const settling =
-      this.width.animating || this.height.animating || this.radius.animating;
+      this.width.animating || this.height.animating || this.radius.animating || this.radiusY.animating;
     const moving = settling ||
       !this.botCx.settled || !this.botCy.settled || !this.botSize.settled ||
       greetingActive || this.engine.moving || UploadSeq.isActive || viewAnimating || miniBotsMoving();
@@ -1567,9 +1709,16 @@ export class Island {
   private updateBotTargets() {
     const p = this.stripActive()
       ? { cx: 24, cy: LIVE_STRIP_H / 2, diameter: 22, opacity: this.liveShown === "recording" ? 0 : 1 }
-      : botPosition(State.mode, State.view, this.height.value, State.uploadProgress);
+      : this.pill && State.mode === "compact"
+        ? { ...PILL_BOT, opacity: 1 }
+        : botPosition(State.mode, State.view, this.height.value, State.uploadProgress);
+    // The pill opens wide first and tall after: he waits inside its outline
+    // (the window region would cut off what pokes out) and drops in as it grows.
+    const cy = this.pill && p.diameter > 0
+      ? Math.max(PILL_BOT.cy, Math.min(p.cy, this.height.value - p.diameter / 2 - 3))
+      : p.cy;
     this.botCx.target = p.cx;
-    this.botCy.target = p.cy;
+    this.botCy.target = cy;
     this.botSize.target = p.diameter / 0.6;
 
     const greetingActive = State.mode === "expanded" && State.view === "greeting";
@@ -1676,7 +1825,7 @@ export class Island {
   }
 
   private lookY(): number {
-    return -Math.tanh((State.mouse.y - this.botCy.value) / 200);
+    return -Math.tanh((State.mouse.y - this.islandRect().y - this.botCy.value) / 200);
   }
 
   private updateCountdown(nowMs: number) {
@@ -1792,7 +1941,8 @@ export class Island {
     this.fsm.openOnHover = State.settings.openOnHover;
     this.fsm.keepVisible = State.settings.keepVisible !== false;
     if (this.fsm.keepVisible && this.fsm.state === "hidden" && this.greetingShown) this.fsm.reveal();
-    // Island depth and the minis' choice apply at once.
+    // Island depth and the minis' choice apply at once; so does the shape.
+    this.setShape(parseShape(State.settings.islandShape) === "pill");
     this.miniGrid.dataset.key = "";
     if (State.mode === "expanded") this.animateGeometry();
     State.notify();
@@ -1816,7 +1966,10 @@ export class Island {
   private syncMinis() {
     const items = miniItems(State.tasks, this.liveActivity(), parseMiniPrefs(State.settings.islandMinis), parseSkin(State.settings.groovyLook));
     const { shown, more } = capMinis(items);
+    const hadMinis = this.miniShown.length > 0;
     this.miniShown = shown;
+    // The folded pill is sized to hold them: it widens or draws in as they come and go.
+    if (this.pill && hadMinis !== shown.length > 0 && State.mode === "compact") this.animateGeometry();
     const key = `${shown.map((m) => m.key).join("|")}|+${more}`;
     if (this.miniGrid.dataset.key !== key) {
       this.miniGrid.dataset.key = key;

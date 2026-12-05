@@ -28,6 +28,11 @@ pub const WINDOW_LABEL: &str = "island";
 /// Margin around the island that still counts as "on the island", in logical px.
 /// Wider than the macOS 6 pt because a click must never be swallowed.
 const HIT_MARGIN: f64 = 14.0;
+/// The pill's margin (Settings → Island → Shape → Pill): smaller, and round
+/// like it, so the space around a small pill doesn't catch the mouse. It
+/// still covers the pill's gap to the top edge (6 px), so pushing the cursor
+/// against the edge above it reaches it. Same as src/core/pill.ts.
+pub const PILL_HIT_MARGIN: f64 = 6.0;
 
 #[derive(Serialize, Clone)]
 pub struct CursorPayload {
@@ -53,6 +58,23 @@ pub struct IslandRect {
     pub y: f64,
     pub w: f64,
     pub h: f64,
+    /// The pill's squircle (its corners' width and height), or None for Classic's rectangle.
+    pub pill: Option<(f64, f64)>,
+}
+
+impl IslandRect {
+    /// The cursor (window-logical) is on the island, within `margin` of it:
+    /// Classic's rectangle grown by the margin, the pill's squircle grown by
+    /// its own smaller one (the margin asked for is capped at the pill's).
+    pub fn hit(&self, x: f64, y: f64, margin: f64) -> bool {
+        if self.w <= 0.0 {
+            return false;
+        }
+        match self.pill {
+            Some((rx, ry)) => crate::squircle::contains(x, y, self.x, self.y, self.w, self.h, rx, ry, margin.min(PILL_HIT_MARGIN)),
+            None => x >= self.x - margin && x <= self.x + self.w + margin && y >= self.y - margin && y <= self.y + self.h + margin,
+        }
+    }
 }
 
 /// Wakes / parks the cursor poll thread so a hidden island costs literally nothing.
@@ -601,7 +623,7 @@ pub fn spawn_cursor_poll(app: AppHandle, gate: Arc<PollGate>) {
                 wait = if !pressed && cursor_far(x, y, size) { period * 3 } else { period };
                 if pressed && !was_pressed {
                     let r = *gate.rect.lock().unwrap();
-                    let on = r.w > 0.0 && x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h;
+                    let on = r.hit(x, y, 0.0);
                     if !on {
                         let _ = win.emit("click-outside", ());
                     }
@@ -616,11 +638,7 @@ pub fn spawn_cursor_poll(app: AppHandle, gate: Arc<PollGate>) {
                 // shape. A small entry margin means the flag is already off by the
                 // time a moving cursor reaches a button.
                 let r = *gate.rect.lock().unwrap();
-                let on_island = r.w > 0.0
-                    && x >= r.x - HIT_MARGIN
-                    && x <= r.x + r.w + HIT_MARGIN
-                    && y >= r.y - HIT_MARGIN
-                    && y <= r.y + r.h + HIT_MARGIN;
+                let on_island = r.hit(x, y, HIT_MARGIN);
 
                 // A file being dragged has to be able to find us. WS_EX_TRANSPARENT
                 // — what click-through is on Windows — hides the window from
@@ -684,10 +702,11 @@ pub fn refresh_click_through(app: &AppHandle, gate: &PollGate) {
             // Nothing drawn yet: nothing takes the mouse.
             Some((0.0, 0.0, 0.0, 0.0))
         } else {
-            let x0 = (r.x - HIT_MARGIN).max(0.0);
-            let y0 = (r.y - HIT_MARGIN).max(0.0);
-            let x1 = r.x + r.w + HIT_MARGIN;
-            let y1 = r.y + r.h + HIT_MARGIN;
+            let m = if r.pill.is_some() { PILL_HIT_MARGIN } else { HIT_MARGIN };
+            let x0 = (r.x - m).max(0.0);
+            let y0 = (r.y - m).max(0.0);
+            let x1 = r.x + r.w + m;
+            let y1 = r.y + r.h + m;
             Some((x0, y0, x1 - x0, y1 - y0))
         }
     };
@@ -703,6 +722,28 @@ pub fn set_ignore_cursor(app: &AppHandle, ignore: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_pill_takes_the_mouse_only_on_its_squircle_and_a_small_margin() {
+        // The folded pill: 112 x 34, 6 px under the top edge, centred in its window.
+        let pill = IslandRect { x: 0.0, y: 6.0, w: 112.0, h: 34.0, pill: Some((28.0, 17.0)) };
+        assert!(pill.hit(56.0, 23.0, HIT_MARGIN), "its middle");
+        assert!(pill.hit(56.0, 0.0, HIT_MARGIN), "the gap above it, against the screen's edge");
+        assert!(!pill.hit(0.5, 6.5, 0.0), "the box's corner, outside the curve: a click goes through");
+        assert!(!pill.hit(3.0, 9.0, 0.0), "still outside, well into the corner's box");
+        assert!(!pill.hit(56.0, 46.5, HIT_MARGIN), "Classic's 14 px margin would take this; the pill's 6 doesn't");
+        assert!(!pill.hit(-8.0, 23.0, HIT_MARGIN), "beside it");
+        // Classic keeps its rectangle and 14 px margin.
+        let classic = IslandRect { x: 216.0, y: 0.0, w: 288.0, h: 32.0, pill: None };
+        assert!(classic.hit(216.0, 0.0, 0.0), "its square top corner");
+        assert!(classic.hit(205.0, 44.0, HIT_MARGIN));
+        assert!(!classic.hit(205.0, 44.0, 0.0));
+        // Open, the pill is the panel's size with squircle corners.
+        let open = IslandRect { x: 40.0, y: 6.0, w: 640.0, h: 236.0, pill: Some((32.0, 32.0)) };
+        assert!(open.hit(360.0, 200.0, 0.0));
+        assert!(!open.hit(40.5, 241.5, 0.0), "its bottom-left box corner");
+        assert!(!IslandRect::default().hit(0.0, 0.0, HIT_MARGIN), "nothing drawn: nothing takes the mouse");
+    }
 
     #[test]
     fn the_cursor_is_far_only_well_clear_of_the_window() {

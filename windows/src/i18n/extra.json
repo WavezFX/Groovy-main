@@ -24139,6 +24139,50 @@
    "pt-BR": "Nada aparece no canto.",
    "ru": "В углу ничего не показывается.",
    "id": "Tidak ada yang tampil di sudut."
+  },
+  "Island shape": {
+   "zh-Hans": "岛的形状",
+   "hi": "आइलैंड का आकार",
+   "es": "Forma de la isla",
+   "ar": "شكل الجزيرة",
+   "fr": "Forme de l’île",
+   "bn": "আইল্যান্ডের আকার",
+   "pt-BR": "Formato da ilha",
+   "ru": "Форма острова",
+   "id": "Bentuk pulau"
+  },
+  "Classic": {
+   "zh-Hans": "经典",
+   "hi": "क्लासिक",
+   "es": "Clásica",
+   "ar": "كلاسيكي",
+   "fr": "Classique",
+   "bn": "ক্লাসিক",
+   "pt-BR": "Clássica",
+   "ru": "Классика",
+   "id": "Klasik"
+  },
+  "Pill": {
+   "zh-Hans": "胶囊",
+   "hi": "पिल",
+   "es": "Píldora",
+   "ar": "كبسولة",
+   "fr": "Pilule",
+   "bn": "পিল",
+   "pt-BR": "Pílula",
+   "ru": "Капсула",
+   "id": "Pil"
+  },
+  "Classic hangs from the top edge. Pill floats as a small capsule and grows when you use it.": {
+   "zh-Hans": "经典样式挂在屏幕顶部边缘。胶囊样式是一个悬浮的小胶囊，使用时会展开。",
+   "hi": "क्लासिक स्क्रीन के ऊपरी किनारे से लटकता है। पिल एक छोटे कैप्सूल की तरह तैरता है और इस्तेमाल करने पर बड़ा हो जाता है।",
+   "es": "Clásica cuelga del borde superior. Píldora flota como una cápsula pequeña y crece cuando la usas.",
+   "ar": "الكلاسيكي يتدلّى من الحافة العلوية. الكبسولة تطفو صغيرة وتكبر عندما تستخدمها.",
+   "fr": "Classique pend du bord supérieur. Pilule flotte comme une petite capsule et s’agrandit quand vous l’utilisez.",
+   "bn": "ক্লাসিক স্ক্রিনের উপরের কিনারা থেকে ঝোলে। পিল একটি ছোট ক্যাপসুলের মতো ভাসে আর ব্যবহার করলে বড় হয়।",
+   "pt-BR": "Clássica fica presa à borda de cima. Pílula flutua como uma cápsula pequena e cresce quando você a usa.",
+   "ru": "Классика свисает с верхнего края. Капсула парит небольшой и раскрывается, когда вы ей пользуетесь.",
+   "id": "Klasik menggantung dari tepi atas. Pil melayang sebagai kapsul kecil dan membesar saat Anda memakainya."
   }
  }
 }

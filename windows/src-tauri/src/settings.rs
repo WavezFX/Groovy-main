@@ -221,6 +221,12 @@ pub struct Settings {
     /// "compact", "normal" (the default) or "tall". Kept as it comes, like
     /// `mochi_outfit`: src/core/islandprefs.ts reads anything else as "normal".
     pub island_depth: String,
+    /// The island's shape (the owner, Dec 2026, src/core/pill.ts): "pill", a
+    /// small floating squircle capsule, for new installs; "classic", the bar
+    /// hanging from the top edge, for every settings file written before it
+    /// (a missing field), so nobody's island changes shape by itself.
+    #[serde(default = "classic_shape")]
+    pub island_shape: String,
     /// Which little Groovys sit in the closed island's corner.
     pub island_minis: IslandMinis,
 }
@@ -352,9 +358,15 @@ impl Default for Settings {
             wake_to_name: false,
             growth_rule: "days".into(),
             island_depth: "normal".into(),
+            island_shape: "pill".into(),
             island_minis: IslandMinis::default(),
         }
     }
+}
+
+/// An existing settings file without a shape keeps the island it had.
+fn classic_shape() -> String {
+    "classic".into()
 }
 
 pub use crate::platform::{config_dir, local_dir};
@@ -859,6 +871,7 @@ mod tests {
   "wakeToName": true,
   "growthRule": "days",
   "islandDepth": "tall",
+  "islandShape": "pill",
   "islandMinis": { "tasks": false, "looks": true }
 }"##;
 
@@ -940,6 +953,23 @@ mod tests {
         let old: Settings = serde_json::from_str(r#"{"autoCloseInterval": 15}"#).unwrap();
         assert_eq!(old.auto_close_interval, 15.0);
         assert!(!old.close_on_leave_offered);
+    }
+
+    #[test]
+    fn new_installs_get_the_pill_and_existing_users_keep_classic() {
+        assert_eq!(Settings::default().island_shape, "pill");
+        // A file from before the setting (any field, no shape): Classic.
+        let old: Settings = serde_json::from_str(r#"{"islandDepth": "tall"}"#).unwrap();
+        assert_eq!(old.island_shape, "classic");
+        let empty: Settings = serde_json::from_str("{}").unwrap();
+        assert_eq!(empty.island_shape, "classic");
+        // A choice made is kept, both ways, and survives a save.
+        let pill: Settings = serde_json::from_str(r#"{"islandShape": "pill"}"#).unwrap();
+        assert_eq!(pill.island_shape, "pill");
+        let back: Settings = serde_json::from_str(&serde_json::to_string(&pill).unwrap()).unwrap();
+        assert_eq!(back.island_shape, "pill");
+        let classic: Settings = serde_json::from_str(r#"{"islandShape": "classic"}"#).unwrap();
+        assert_eq!(classic.island_shape, "classic");
     }
 
     #[test]
@@ -1296,7 +1326,14 @@ mod tests {
             let mut expected = custom();
             // A one-time switch missing from a file is still to do.
             let to_do = ["smallSpeechSet"].contains(&key.as_str());
-            expected[key] = if to_do { json!(false) } else { defaults()[key].clone() };
+            // An older file keeps the island's shape it had: Classic.
+            expected[key] = if to_do {
+                json!(false)
+            } else if key == "islandShape" {
+                json!("classic")
+            } else {
+                defaults()[key].clone()
+            };
             assert_eq!(shown(&loaded), expected, "without {key}");
         }
     }
@@ -1600,6 +1637,7 @@ mod tests {
                 "wakeToName",
                 "growthRule",
                 "islandDepth",
+                "islandShape",
                 "islandMinis",
             ]
         );

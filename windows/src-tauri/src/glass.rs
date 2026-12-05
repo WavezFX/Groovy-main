@@ -85,6 +85,42 @@ pub fn region(shape: (f64, f64, f64, f64, f64), scale: f64) -> Option<(i32, i32,
     Some((left, (y * scale).round() as i32 - 2 * radius, right + 1, bottom + 1, 2 * radius))
 }
 
+/// The pill's shape is the island (Settings → Island → Shape → Pill): its
+/// region is its squircle, all four corners, where it floats.
+/// The pill's corners' height (their width is SHAPE's radius); None for Classic.
+static PILL: Mutex<Option<f64>> = Mutex::new(None);
+
+/// The window region: Classic's round rectangle (left, top, right, bottom,
+/// corner diameter), or the pill's squircle as a polygon. Physical pixels.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Region {
+    Round((i32, i32, i32, i32, i32)),
+    Polygon(Vec<(i32, i32)>),
+}
+
+/// The pill's region, in physical pixels: its squircle (squircle.rs, the
+/// curve the page draws) at the island's place, with enough points per
+/// corner that no step is over about two pixels at this scale. None for an
+/// island with no size.
+pub fn pill_region(shape: (f64, f64, f64, f64, f64), ry: f64, scale: f64) -> Option<Vec<(i32, i32)>> {
+    let (x, y, w, h, rx) = shape;
+    if w < 1.0 || h < 1.0 || !scale.is_finite() || scale <= 0.0 {
+        return None;
+    }
+    let (dx, dy) = crate::squircle::radii(w, h, rx, ry);
+    let rad = dx.max(dy) * scale;
+    let steps = (rad.ceil() as usize).clamp(8, 48);
+    let pts = crate::squircle::points(x * scale, y * scale, w * scale, h * scale, rx * scale, ry * scale, steps);
+    let mut out: Vec<(i32, i32)> = Vec::with_capacity(pts.len());
+    for (px, py) in pts {
+        let p = (px.round() as i32, py.round() as i32);
+        if out.last() != Some(&p) {
+            out.push(p);
+        }
+    }
+    Some(out)
+}
+
 /// The left edge of an island `w` wide centred in a window `window_w` wide.
 pub fn centred_left(window_w: f64, w: f64) -> f64 {
     ((window_w - w) / 2.0).max(0.0)
@@ -232,8 +268,9 @@ pub fn blur_leaks(corner: (u8, u8, u8), beside: &[(u8, u8, u8)]) -> bool {
 }
 
 /// The island moved or changed size: the region follows it, in this same call.
-pub fn shape(app: &AppHandle, x: f64, y: f64, w: f64, h: f64, radius: f64) {
+pub fn shape(app: &AppHandle, x: f64, y: f64, w: f64, h: f64, radius: f64, pill: Option<f64>) {
     *SHAPE.lock().unwrap() = (x, y, w, h, radius);
+    *PILL.lock().unwrap() = pill;
     if let Some(win) = app.get_webview_window(WINDOW_LABEL) {
         reshape(&win);
     }
@@ -259,7 +296,11 @@ fn reshape(win: &tauri::WebviewWindow) {
     if let Ok(size) = win.inner_size() {
         shape.0 = centred_left(size.width as f64 / scale, shape.2);
     }
-    let r = region(shape, scale);
+    let pill = *PILL.lock().unwrap();
+    let r = match pill {
+        Some(ry) => pill_region(shape, ry, scale).map(Region::Polygon),
+        None => region(shape, scale).map(Region::Round),
+    };
     os::set_region(win, r);
     // Windows works out where the accent blur goes when it is set: set after
     // a new region, or it keeps filling the old one (CI's corner test saw the
@@ -340,8 +381,8 @@ pub fn island_glass() -> &'static str {
 mod os {
     use tauri::WebviewWindow;
     use windows::core::{s, w, BOOL};
-    use windows::Win32::Foundation::{HWND, RECT};
-    use windows::Win32::Graphics::Gdi::{CreateRectRgn, CreateRoundRectRgn, DeleteObject, GetDC, GetPixel, GetSysColor, ReleaseDC, SetWindowRgn, COLOR_DESKTOP, HGDIOBJ};
+    use windows::Win32::Foundation::{HWND, POINT, RECT};
+    use windows::Win32::Graphics::Gdi::{CreatePolygonRgn, CreateRectRgn, CreateRoundRectRgn, DeleteObject, GetDC, GetPixel, GetSysColor, ReleaseDC, SetWindowRgn, COLOR_DESKTOP, HGDIOBJ, WINDING};
     use windows::Win32::UI::WindowsAndMessaging::{GetWindowRect, SystemParametersInfoW, SPI_GETDESKWALLPAPER, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS};
     use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
     use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
@@ -507,12 +548,17 @@ mod os {
         }
     }
 
-    pub fn set_region(win: &WebviewWindow, region: Option<(i32, i32, i32, i32, i32)>) {
+    pub fn set_region(win: &WebviewWindow, region: Option<super::Region>) {
         let Some(hwnd) = hwnd(win) else { return };
         unsafe {
             let rgn = match region {
-                Some((l, t, r, b, d)) => CreateRoundRectRgn(l, t, r, b, d, d),
-                None => CreateRectRgn(0, 0, 0, 0),
+                Some(super::Region::Round((l, t, r, b, d))) => CreateRoundRectRgn(l, t, r, b, d, d),
+                // The pill's squircle: Windows draws, blurs and hit-tests only inside it.
+                Some(super::Region::Polygon(pts)) if pts.len() >= 3 => {
+                    let pts: Vec<POINT> = pts.into_iter().map(|(x, y)| POINT { x, y }).collect();
+                    CreatePolygonRgn(&pts, WINDING)
+                }
+                Some(super::Region::Polygon(_)) | None => CreateRectRgn(0, 0, 0, 0),
             };
             if rgn.is_invalid() {
                 return;
@@ -537,7 +583,7 @@ mod os {
     pub fn set_accent(_win: &WebviewWindow, _on: bool) -> bool {
         false
     }
-    pub fn set_region(_win: &WebviewWindow, _region: Option<(i32, i32, i32, i32, i32)>) {}
+    pub fn set_region(_win: &WebviewWindow, _region: Option<super::Region>) {}
     pub fn wallpaper() -> String {
         String::new()
     }
@@ -639,6 +685,36 @@ mod tests {
         assert_eq!(centred_left(640.0, 640.0), 0.0);
         // A window not grown yet never puts the island left of its edge.
         assert_eq!(centred_left(184.0, 640.0), 0.0);
+    }
+
+    #[test]
+    fn the_pill_region_is_its_squircle_where_it_floats_at_every_scale() {
+        for scale in [1.0, 1.25, 1.5, 2.0] {
+            for (w, h, r, ry) in [(62.0, 34.0, 28.0, 17.0), (112.0, 34.0, 28.0, 17.0), (640.0, 236.0, 32.0, 32.0), (700.0, 300.0, 32.0, 32.0), (400.0, 90.0, 32.0, 32.0)] {
+                let x = centred_left(w + 20.0, w);
+                let pts = pill_region((x, 6.0, w, h, r), ry, scale).unwrap();
+                let (min_x, max_x) = (pts.iter().map(|p| p.0).min().unwrap(), pts.iter().map(|p| p.0).max().unwrap());
+                let (min_y, max_y) = (pts.iter().map(|p| p.1).min().unwrap(), pts.iter().map(|p| p.1).max().unwrap());
+                assert_eq!(min_y, (6.0 * scale).round() as i32, "floats under the top edge ({scale})");
+                assert_eq!(max_y, ((6.0 + h) * scale).round() as i32);
+                assert_eq!(max_x - min_x, ((x + w) * scale).round() as i32 - (x * scale).round() as i32);
+                // No square corner: the box's corner pixel isn't on the outline,
+                // and every corner point lies on the curve to within a pixel.
+                assert!(!pts.contains(&(min_x, min_y)));
+                for &(px, py) in &pts {
+                    let d = crate::squircle::distance(px as f64, py as f64, x * scale, 6.0 * scale, w * scale, h * scale, r * scale, ry * scale);
+                    assert!(d.abs() <= 0.75, "{px},{py} off the curve by {d} at {scale}");
+                }
+                // Steps of about two pixels at most along each corner.
+                for p in pts.windows(2) {
+                    let (dx, dy) = ((p[1].0 - p[0].0) as f64, (p[1].1 - p[0].1) as f64);
+                    let step = (dx * dx + dy * dy).sqrt();
+                    assert!(step <= 3.5 || dx == 0.0 || dy == 0.0, "a {step} px step at {scale}");
+                }
+            }
+        }
+        assert_eq!(pill_region((0.0, 6.0, 112.0, 0.0, 28.0), 17.0, 1.0), None);
+        assert_eq!(pill_region((0.0, 6.0, 112.0, 34.0, 28.0), 17.0, f64::NAN), None);
     }
 
     #[test]

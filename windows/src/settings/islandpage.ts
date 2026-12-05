@@ -18,6 +18,7 @@ import { tileColor, tileMark, tileName, tilesCard } from "./tilesgrid";
 import { board, islandScene } from "../hub/board";
 import { parseSkin } from "../mochi/skins";
 import { minisPreview } from "./minispreview";
+import { PILL_H, PILL_REST_RX, PILL_W_MINIS, parseShape, squirclePath, type IslandShape } from "../core/pill";
 
 export const ISLAND_STRINGS = {
   tiles: N_("Tiles"),
@@ -49,7 +50,32 @@ export const ISLAND_STRINGS = {
   minisLine: N_("Small Groovys in the closed island's corner: one for each running task, and one for each look."),
   minisTasks: N_("Tasks"),
   minisLooks: N_("Looks"),
+  shape: N_("Island shape"),
+  shapeLine: N_("Classic hangs from the top edge. Pill floats as a small capsule and grows when you use it."),
+  classic: N_("Classic"),
+  pill: N_("Pill"),
 };
+
+/** A small drawing of each shape for its button: the bar under the edge, or the floating squircle. */
+function shapeIcon(shape: IslandShape): SVGSVGElement {
+  const NS = "http://www.w3.org/2000/svg";
+  const el = document.createElementNS(NS, "svg");
+  el.setAttribute("width", "30");
+  el.setAttribute("height", "14");
+  el.setAttribute("viewBox", "0 0 30 14");
+  el.setAttribute("aria-hidden", "true");
+  const edge = document.createElementNS(NS, "path");
+  edge.setAttribute("d", "M0 0.5H30");
+  edge.setAttribute("stroke", "currentColor");
+  edge.setAttribute("stroke-opacity", "0.35");
+  const body = document.createElementNS(NS, "path");
+  // The pill at its folded proportions; Classic as a bar hanging from the edge.
+  const k = 26 / PILL_W_MINIS;
+  body.setAttribute("d", shape === "pill" ? squirclePath(26, PILL_H * k, PILL_REST_RX * k, (PILL_H * k) / 2, 2, 3.5) : "M4 0H26V6.5Q26 10 22.5 10H7.5Q4 10 4 6.5Z");
+  body.setAttribute("fill", "currentColor");
+  el.append(edge, body);
+  return el;
+}
 
 const DEPTH_LABELS: Record<IslandDepth, string> = { compact: ISLAND_STRINGS.compact, normal: ISLAND_STRINGS.normal, tall: ISLAND_STRINGS.tall };
 
@@ -99,7 +125,8 @@ export async function islandPage(settings: Settings, save: () => Promise<void> |
     // Frosted and Solid look here as they do on the island (looks and layout,
     // 2 Dec 2026). The board above already shows Groovy, so no portrait here.
     const shown = cur.tiles.slice(0, 5);
-    const island = h("div", { class: "hub-i-island glass-preview", "data-glass": solid ? "solid" : strength },
+    const shape = parseShape(settings.islandShape);
+    const island = h("div", { class: `hub-i-island glass-preview${shape === "pill" ? " pill" : ""}`, "data-glass": solid ? "solid" : strength },
       h("div", { class: "hub-i-words" }, h("span", { class: "hub-i-up", text: t(ISLAND_STRINGS.upNext) }), h("span", { class: "hub-b-name", text: t(ISLAND_STRINGS.hello) }), h("span", { class: "hub-b-detail", text: t(ISLAND_STRINGS.helloLine) })),
       ...shown.map((x) => h("div", { class: "hub-i-mini" }, tileMark(x, 18), h("small", { text: tileName(x).split(" ")[0] }))),
     );
@@ -161,6 +188,20 @@ export async function islandPage(settings: Settings, save: () => Promise<void> |
       });
       depthSeg.append(b);
     }
+    // The island's shape (the owner, Dec 2026): applied live, and the preview above follows.
+    const shapeSeg = h("div", { class: "hub-segmented", role: "radiogroup", "aria-label": t(ISLAND_STRINGS.shape) });
+    for (const [id, label] of [["classic", ISLAND_STRINGS.classic], ["pill", ISLAND_STRINGS.pill]] as const) {
+      const b = h("button", { class: id === shape ? "on" : "", type: "button", role: "radio", "aria-checked": String(id === shape), "data-shape": id },
+        h("span", { class: "hub-i-shape" }, shapeIcon(id), h("span", { text: t(label) })));
+      b.addEventListener("click", () => {
+        if (parseShape(settings.islandShape) === id) return;
+        settings.islandShape = id;
+        void save();
+        draw();
+        top.react("happy", 0.8);
+      });
+      shapeSeg.append(b);
+    }
     // Which little Groovys show: tasks on, looks off unless chosen.
     const minis = parseMiniPrefs(settings.islandMinis);
     // A preview of the corner beside them, so each switch shows what it does.
@@ -183,6 +224,7 @@ export async function islandPage(settings: Settings, save: () => Promise<void> |
     clear(glassSlot);
     glassSlot.append(seg);
     const feel = h("div", { class: "hub-card hub-b-list" },
+      feelRow(t(ISLAND_STRINGS.shape), t(ISLAND_STRINGS.shapeLine), shapeSeg),
       feelRow(t(ISLAND_STRINGS.depth), t(ISLAND_STRINGS.depthLine), depthSeg),
       feelRow(t(ISLAND_STRINGS.minis), t(ISLAND_STRINGS.minisLine), minisCtl),
       feelRow(t(ISLAND_STRINGS.opens), settings.openOnHover === false ? t(ISLAND_STRINGS.clickLine) : t(ISLAND_STRINGS.hoverLine), opens),

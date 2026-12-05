@@ -321,6 +321,11 @@ export interface Settings {
   growthRule: string;
   /** How far down the open island may reach: "compact", "normal" or "tall" (core/islandprefs.ts). */
   islandDepth?: string;
+  /**
+   * The island's shape (core/pill.ts): "pill" (new installs) or "classic".
+   * An older settings file has none: Rust reads that as "classic".
+   */
+  islandShape?: string;
   /** Which little Groovys sit in the closed island's corner (core/islandprefs.ts). */
   islandMinis?: { tasks: boolean; looks: boolean };
 }
@@ -396,6 +401,7 @@ export const DEFAULT_SETTINGS: Settings = {
   wakeToName: false,
   growthRule: "days",
   islandDepth: "normal",
+  islandShape: "pill",
   islandMinis: { tasks: true, looks: false },
 };
 

@@ -69,6 +69,7 @@ mod sounds;
 mod skills;
 mod speech;
 mod spotify;
+mod squircle;
 mod studio;
 mod system;
 mod tasks;
@@ -297,15 +298,20 @@ fn set_collapsed(app: AppHandle, shared: State<Shared>, collapsed: bool) {
 
 /// The front end pushes the island shape; Rust decides click-through from it.
 #[tauri::command]
-fn set_island_rect(app: AppHandle, shared: State<Shared>, x: f64, y: f64, width: f64, height: f64, radius: Option<f64>) {
-    shared.gate.set_rect(island::IslandRect { x, y, w: width, h: height });
+#[allow(clippy::too_many_arguments)]
+fn set_island_rect(app: AppHandle, shared: State<Shared>, x: f64, y: f64, width: f64, height: f64, radius: Option<f64>, shape: Option<String>, radius_y: Option<f64>) {
+    // Settings → Island → Shape: the pill's squircle (its corners' width and
+    // height, src/core/pill.ts) or Classic's rectangle.
+    let r = radius.unwrap_or(0.0);
+    let pill = (shape.as_deref() == Some("pill")).then(|| (r, radius_y.unwrap_or(r)));
+    shared.gate.set_rect(island::IslandRect { x, y, w: width, h: height, pill });
     if native_island::active() {
         native_island::page_ready(&app);
     }
     if height > 0.0 {
         resources::loads::island_visible();
     }
-    glass::shape(&app, x, y, width, height, radius.unwrap_or(0.0));
+    glass::shape(&app, x, y, width, height, r, pill.map(|p| p.1));
     // Without the cursor poll the input region is the click-through: it follows the island.
     if !platform::CURSOR_POLL {
         island::refresh_click_through(&app, &shared.gate);

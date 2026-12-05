@@ -501,8 +501,9 @@ export const Bridge = {
    */
   /** CI's frame-time test: the frames go to frame-test.json for the workflow. */
   frameReport: (report: unknown) => call<void>("frame_report", { report }),
-  setIslandRect: (x: number, y: number, width: number, height: number, radius: number) =>
-    call<void>("set_island_rect", { x, y, width, height, radius }),
+  /** The island's shape for the region and the hit test: Classic's rectangle, or the pill's squircle (corners `radius` wide, `radiusY` tall). */
+  setIslandRect: (x: number, y: number, width: number, height: number, radius: number, shape: "classic" | "pill" = "classic", radiusY = radius) =>
+    call<void>("set_island_rect", { x, y, width, height, radius, shape, radiusY }),
   /** The growth clock's record only (mochi/growth.ts); Rust keeps the furthest. */
   saveGrowth: (growths: unknown) => call<void>("save_growth", { growths }),
   /** The window is sized to the island (round 3 §8 B): grown before it grows, shrunk after. */
