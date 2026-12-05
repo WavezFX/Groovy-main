@@ -25,7 +25,7 @@ import { BotEngine } from "../mochi/engine";
 import { SEED_ISLAND, SeedIntro, seedKind } from "../mochi/seed";
 import { MOTION, duration, easeOut } from "../core/motion";
 import { DebouncedSave, chooseLook, shownLook } from "../core/lookchoice";
-import { createMiniBot, miniBotsMoving, pruneMiniBots, onMiniRedraw, redrawQuietMinis, syncMiniBotStates, tickMiniBots } from "../mochi/minibots";
+import { armMiniLife, createMiniBot, miniBotsMoving, pruneMiniBots, onMiniRedraw, redrawQuietMinis, setMiniLife, syncMiniBotStates, tickMiniBots } from "../mochi/minibots";
 import { parseSkin } from "../mochi/skins";
 import { clearSlot, currentWardrobe, tryOn, wear } from "../mochi/appearance";
 import { VoiceHost } from "./voice";
@@ -56,6 +56,11 @@ const BOT_SIDE = 24;
 const SLOW_FRAME_MS = 100;
 /** In a call, the island's fastest pace: the slow pace's (10 frames a second). */
 const CALL_FRAME_MS = SLOW_FRAME_MS;
+/**
+ * The corner's minis' turns (docs/ui/island/MINIS_ALIVE.md) draw at 24 fps:
+ * a 13 px mini needs no more, and it halves the frames of each burst.
+ */
+const MINI_FRAME_MS = 42;
 /** The glow around Groovy is drawn this big once, then scaled by transform. */
 const GLOW_BOX = 100;
 /** A look try-on ends by itself after this, should its mouseleave be lost. */
@@ -130,6 +135,14 @@ export class Island {
 
   private running = false;
   /**
+   * The loop runs only for the corner minis' turn: it draws just them (not
+   * Groovy, the geometry or the views) and doesn't count as "moving" for
+   * sleep, so a glance never keeps the island awake.
+   */
+  private minisOnly = false;
+  /** The island asked to sleep (or sleeps): the minis' turns stop. */
+  private minisAsleep = false;
+  /**
    * A call is on (Rust's "call-light"): the call runs in Rust and the island only
    * shows it, so it draws at most CALL_FRAME_MS (100 ms) apart (geometry still morphs at
    * full rate), its cached pictures go, and its webview is at the Low memory target.
@@ -140,7 +153,15 @@ export class Island {
   // before he sleeps; they are drawn again when the wardrobe next opens.
   private readonly sleep = new IslandSleep(() => this.quiet(), async () => {
     dropSprites();
-    return (await Bridge.islandSleep()) === true;
+    // Asleep, nothing of the page runs: the minis' one timer is cleared first.
+    this.minisAsleep = true;
+    armMiniLife();
+    const slept = (await Bridge.islandSleep()) === true;
+    if (!slept) {
+      this.minisAsleep = false;
+      armMiniLife();
+    }
+    return slept;
   }, QUIET_MS, (resting) => {
     // At rest the page keeps nothing it can draw again (the wardrobe's pictures),
     // and its webview runs at the Low memory target until he moves.
@@ -152,7 +173,7 @@ export class Island {
     const live = State.live.phase !== "idle";
     return {
       expanded: State.mode === "expanded",
-      moving: this.running,
+      moving: this.running && !this.minisOnly,
       talking: live || State.voiceCall || State.voiceListening || State.voiceSpeaking || State.dictating || State.callState !== "idle",
       asking: State.pendingApproval != null || State.reminderDue != null || State.breakDue != null || State.brainSetup != null
         || Notices.current != null,
@@ -235,12 +256,19 @@ export class Island {
     // Back from sleep (round 4F item 1): draw once, then rest again.
     // The corner's quiet minis draw one frame again too: a resumed webview may
     // have dropped their pixels, and they don't redraw at rest.
-    onMiniRedraw(() => this.ensureRunning());
+    onMiniRedraw(() => this.ensureRunning(true));
+    // The minis look around only while the corner is on show, folded, awake and
+    // seen, with the setting on; Rust says when the PC wants quiet (Game Mode,
+    // a full-screen app, battery saver). Anything else: no timer at all.
+    setMiniLife(() => this.minisMayMove(), async () => (await Bridge.minisRest()) === true);
     void onEvent<number>("island-woke", () => {
+      this.minisAsleep = false;
       redrawQuietMinis();
       this.ensureRunning();
+      armMiniLife();
     });
     document.addEventListener("visibilitychange", () => {
+      armMiniLife();
       if (document.visibilityState !== "visible") return;
       redrawQuietMinis();
       this.ensureRunning();
@@ -1478,9 +1506,18 @@ export class Island {
     if (on) dropSprites();
   }
 
-  ensureRunning() {
+  /** Whether the corner's minis may take their turns now (MINIS_ALIVE.md). */
+  private minisMayMove(): boolean {
+    return State.mode === "compact" && this.liveShown === null && this.miniShown.length > 0 && !State.paused && !this.minisAsleep &&
+      document.visibilityState === "visible" && parseMiniPrefs(State.settings.islandMinis).alive;
+  }
+
+  /** `forMinis`: only a corner mini's turn wants frames (see `minisOnly`). */
+  ensureRunning(forMinis = false) {
+    if (!forMinis) this.minisOnly = false;
     if (this.running) return;
-    this.sleep.stir();
+    this.minisOnly = forMinis;
+    if (!forMinis) this.sleep.stir();
     this.running = true;
     this.lastFrame = performance.now();
     requestAnimationFrame(this.frame);
@@ -1489,6 +1526,19 @@ export class Island {
   private frame = (nowMs: number) => {
     const dt = Math.min(0.05, (nowMs - this.lastFrame) / 1000);
     this.lastFrame = nowMs;
+
+    if (this.minisOnly) {
+      // A mini's turn and nothing else: draw the minis only, at 24 fps.
+      tickMiniBots(dt);
+      if (miniBotsMoving()) {
+        window.setTimeout(() => requestAnimationFrame(this.frame), MINI_FRAME_MS);
+      } else {
+        this.running = false;
+        this.minisOnly = false;
+        this.sleep.rest();
+      }
+      return;
+    }
 
     this.width.step(dt, nowMs);
     this.height.step(dt, nowMs);
@@ -1540,7 +1590,9 @@ export class Island {
       this.width.animating || this.height.animating || this.radius.animating;
     const moving = settling ||
       !this.botCx.settled || !this.botCy.settled || !this.botSize.settled ||
-      greetingActive || this.engine.moving || UploadSeq.isActive || viewAnimating || miniBotsMoving();
+      greetingActive || this.engine.moving || UploadSeq.isActive || viewAnimating;
+    // The corner minis' turns don't hold the full pace: 24 fps is theirs.
+    const minisMoving = miniBotsMoving();
     // Folded into the small island (round 3 §9: idle CPU ~0): his looping
     // animation runs at a tenth of the frames while he works, and not at all
     // while he just rests; open, it runs at full rate.
@@ -1556,7 +1608,13 @@ export class Island {
     } else if (pace === "full") {
       requestAnimationFrame(this.frame);
     } else if (pace === "slow") {
-      window.setTimeout(() => requestAnimationFrame(this.frame), SLOW_FRAME_MS);
+      window.setTimeout(() => requestAnimationFrame(this.frame), minisMoving ? MINI_FRAME_MS : SLOW_FRAME_MS);
+    } else if (minisMoving) {
+      // Only a corner mini still moves: the light path from the next frame.
+      this.minisOnly = true;
+      window.setTimeout(() => requestAnimationFrame(this.frame), MINI_FRAME_MS);
+      Sound.idle();
+      this.sleep.rest();
     } else {
       this.running = false;
       Sound.idle();
@@ -1779,6 +1837,7 @@ export class Island {
 
     syncMiniBotStates(State.tasks);
     syncMiniBotStates(this.miniShown.map((m) => ({ id: m.key, state: m.state, color: m.color })));
+    armMiniLife();
     this.engine.setState(State.effectiveState);
   }
 
@@ -1821,9 +1880,10 @@ export class Island {
     if (this.miniGrid.dataset.key !== key) {
       this.miniGrid.dataset.key = key;
       this.miniGrid.replaceChildren();
+      const alive = parseMiniPrefs(State.settings.islandMinis).alive;
       for (const m of shown) {
         const b = h("button", { class: `mini-btn mini-${m.kind}`, type: "button", "data-key": m.key },
-          createMiniBot({ id: m.key, color: m.color, state: m.state, emote: m.emote ?? null, miniEye: m.miniEye ?? null }, 13, undefined, true));
+          createMiniBot({ id: m.key, color: m.color, state: m.state, emote: m.emote ?? null, miniEye: m.miniEye ?? null, look: m.look }, 13, undefined, true, alive));
         b.addEventListener("click", (e) => {
           e.stopPropagation();
           this.openMini(m);

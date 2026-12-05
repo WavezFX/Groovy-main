@@ -122,6 +122,7 @@ fn smoke_view(value: Option<&str>) -> Option<&'static str> {
         "player" => Some("player"),
         "frames" => Some("frames"),
         "quiet" => Some("quiet"),
+        "quiet-minis" => Some("quiet-minis"),
         "peak" => Some("peak"),
         _ => None,
     }
@@ -148,9 +149,10 @@ fn frame_report(report: serde_json::Value) -> Result<(), String> {
     let file = match smoke_view_from_env() {
         Some("frames") => "frame-test.json",
         Some("quiet") => "quiet-test.json",
+        Some("quiet-minis") => "quiet-minis-test.json",
         _ => return Err("not in the frame test".into()),
     };
-    if file == "quiet-test.json" {
+    if file.starts_with("quiet") {
         log::line(format!("quiet test: {}", report["quiet"]));
     } else {
         log::line(format!("frame test: {}", report["stats"]));
@@ -838,6 +840,15 @@ fn quick_status_now(app: AppHandle) -> serde_json::Value {
 #[tauri::command]
 fn fullscreen_busy() -> bool {
     platform::fullscreen_busy()
+}
+
+/// The closed island's little Groovys keep still (they look around by
+/// themselves otherwise, docs/ui/island/MINIS_ALIVE.md): Game Mode is quiet,
+/// a full-screen app or presentation has the screen, or battery saver is on.
+/// Asked by the page at most every 20 s, and only while minis are on show.
+#[tauri::command]
+fn minis_rest() -> bool {
+    gamemode::active() || platform::fullscreen_busy() || glass::battery_saver()
 }
 
 #[tauri::command]
@@ -1793,6 +1804,7 @@ pub fn run() {
             okgroovy::okgroovy_status,
             quick_status,
             fullscreen_busy,
+            minis_rest,
             browser::browsers,
             calls::voice_call_active,
             calls::voice_basic,
@@ -2027,6 +2039,7 @@ mod tests {
         assert_eq!(super::smoke_view(Some("player")), Some("player"));
         assert_eq!(super::smoke_view(Some("frames")), Some("frames"));
         assert_eq!(super::smoke_view(Some("quiet")), Some("quiet"));
+        assert_eq!(super::smoke_view(Some("quiet-minis")), Some("quiet-minis"));
         for other in [None, Some(""), Some("settings"), Some("HOME")] {
             assert_eq!(super::smoke_view(other), None);
         }

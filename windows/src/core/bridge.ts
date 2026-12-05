@@ -301,7 +301,7 @@ export interface BootInfo {
   /** False where the OS has no global cursor (Wayland): see Island.followPageCursor. */
   cursorPoll: boolean;
   /** CI's smoke test: hold the island open on Home (F) or the player (E). */
-  smokeView?: "home" | "player" | "frames" | "quiet" | "peak" | null;
+  smokeView?: "home" | "player" | "frames" | "quiet" | "quiet-minis" | "peak" | null;
 }
 
 /** Ollama on this computer (ollama.rs). */
@@ -851,6 +851,8 @@ export const Bridge = {
   creativeReveal: (path: string) => callOrThrow<void>("creative_reveal", { path }),
   creativeEditList: () => callOrThrow<void>("creative_edit_list"),
   fullscreenBusy: () => call<boolean>("fullscreen_busy"),
+  /** The corner minis keep still: Game Mode, a full-screen app or battery saver (docs/ui/island/MINIS_ALIVE.md). */
+  minisRest: () => call<boolean>("minis_rest"),
   // Settings → Browser (round 4 item 4, browser.rs).
   browsers: () =>
     call<{ installed: { id: string; name: string }[]; default: string | null; engines: { id: string; name: string }[] }>("browsers"),

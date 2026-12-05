@@ -61,11 +61,13 @@ export function viewHeight(natural: number, cap: number, depth: IslandDepth, gro
 export interface MiniPrefs {
   tasks: boolean;
   looks: boolean;
+  /** They look around by themselves (on by default; docs/ui/island/MINIS_ALIVE.md). */
+  alive: boolean;
 }
 
 export function parseMiniPrefs(v: unknown): MiniPrefs {
   const o = (v && typeof v === "object" ? v : {}) as Partial<MiniPrefs>;
-  return { tasks: o.tasks !== false, looks: o.looks === true };
+  return { tasks: o.tasks !== false, looks: o.looks === true, alive: o.alive !== false };
 }
 
 /** At most this many cells in the corner (3 × 2); the last one becomes "+N" when there are more. */

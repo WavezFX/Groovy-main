@@ -322,7 +322,7 @@ export interface Settings {
   /** How far down the open island may reach: "compact", "normal" or "tall" (core/islandprefs.ts). */
   islandDepth?: string;
   /** Which little Groovys sit in the closed island's corner (core/islandprefs.ts). */
-  islandMinis?: { tasks: boolean; looks: boolean };
+  islandMinis?: { tasks: boolean; looks: boolean; alive?: boolean };
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -396,7 +396,7 @@ export const DEFAULT_SETTINGS: Settings = {
   wakeToName: false,
   growthRule: "days",
   islandDepth: "normal",
-  islandMinis: { tasks: true, looks: false },
+  islandMinis: { tasks: true, looks: false, alive: true },
 };
 
 type Listener = () => void;

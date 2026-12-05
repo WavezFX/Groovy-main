@@ -269,6 +269,7 @@ async function main() {
   island.launch();
   if (boot?.smokeView === "frames") void frameTest(island);
   else if (boot?.smokeView === "quiet") void quietTest(island);
+  else if (boot?.smokeView === "quiet-minis") void quietTest(island, true);
   else if (boot?.smokeView === "peak") peakHold(island);
   else if (boot?.smokeView) holdForSmokeTest(island, boot.smokeView);
 
@@ -335,9 +336,16 @@ async function frameTest(island: Island) {
  * runs over 30 s is counted, with where each was set. All of it falls inside
  * the first minute, when the island never sleeps, so the page is awake.
  */
-async function quietTest(island: Island) {
+async function quietTest(island: Island, minis = false) {
   const wait = (ms: number) => new Promise((r) => window.setTimeout(r, ms));
   await wait(4000);
+  // GROOVY_SMOKE_VIEW=quiet-minis (docs/ui/island/MINIS_ALIVE.md): the same
+  // 30 s with Night, Ember and Frost in the corner, looking around. This
+  // page only; the settings file is not touched.
+  if (minis) {
+    State.settings = { ...State.settings, islandMinis: { tasks: true, looks: true, alive: true } };
+    island.applySettings();
+  }
   island.setPinned(false);
   island.collapse();
   await wait(8000);
@@ -353,7 +361,7 @@ async function quietTest(island: Island) {
     .sort((a, b) => b.kb - a.kb);
   const heapMb = (n?: number) => (n == null ? null : Math.round((n / 1048576) * 10) / 10);
   await Bridge.frameReport({
-    quiet: { ...count, mode: State.mode, view: State.view, seconds: 30 },
+    quiet: { ...count, mode: State.mode, view: State.view, seconds: 30, ...(minis ? { minis: document.querySelectorAll("#mini-grid canvas").length, rest: (await Bridge.minisRest()) === true } : {}) },
     island: { jsHeapMb: heapMb(heap?.usedJSHeapSize), jsHeapTotalMb: heapMb(heap?.totalJSHeapSize), domNodes: document.getElementsByTagName("*").length, files: files.slice(0, 15) },
   });
 }

@@ -94,6 +94,11 @@ pub fn look() -> Look {
     Look::from_u8(LOOK.load(Ordering::Relaxed))
 }
 
+/// Windows' battery saver is on (the minis keep still then too).
+pub fn battery_saver() -> bool {
+    os::battery_saver_on()
+}
+
 /// Turns the blur on or off as the settings and Windows say, and tells the
 /// island page (which then draws a light tint, or its own glass, instead of black).
 pub fn apply(app: &AppHandle) {
