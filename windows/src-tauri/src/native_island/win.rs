@@ -40,6 +40,8 @@ pub enum Input {
 
 pub struct Config {
     pub look: String,
+    /// The squircle pill (Settings → Island → Shape → Pill).
+    pub squircle: bool,
     pub name: String,
     /// Where along the top, 0 left … 1 right (the island's own setting).
     pub fraction: f64,
@@ -73,6 +75,7 @@ struct State {
     scale: f32,
     pos: (i32, i32),
     palette: Palette,
+    squircle: bool,
     name: String,
     time: fn() -> (u32, u32, u32),
     on_input: Rc<dyn Fn(Input)>,
@@ -196,6 +199,7 @@ pub fn create(cfg: Config) -> bool {
             scale,
             pos: (x, 0),
             palette: draw::palette(&cfg.look),
+            squircle: cfg.squircle,
             name: cfg.name,
             time: cfg.time,
             on_input: Rc::from(cfg.on_input),
@@ -336,7 +340,7 @@ unsafe fn render(s: &mut State) {
     };
     text_mask(s, &label, if open > 0.5 { 1 } else { 0 });
     let mask = s.text.as_ref().map(|(_, _, m)| m);
-    let scene = Scene { palette: s.palette, open, blink: s.anim.shut(t), scale: s.scale, text: mask, dot: s.notice.as_ref().map(|n| n.1) };
+    let scene = Scene { palette: s.palette, open, blink: s.anim.shut(t), scale: s.scale, text: mask, dot: s.notice.as_ref().map(|n| n.1), squircle: s.squircle };
     draw::draw(&mut s.canvas, &scene);
     std::ptr::copy_nonoverlapping(s.canvas.px.as_ptr(), s.gdi.bits, s.canvas.px.len());
     let size = SIZE { cx: s.canvas.w as i32, cy: s.canvas.h as i32 };

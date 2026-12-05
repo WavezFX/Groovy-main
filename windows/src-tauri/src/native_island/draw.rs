@@ -128,6 +128,21 @@ impl Canvas {
         });
     }
 
+    /// A squircle (squircle.rs: four corners `rx` wide and `ry` tall, continuous curvature).
+    pub fn squircle(&mut self, r: Rect, rx: f32, ry: f32, c: Rgba) {
+        self.paint((r.x - 1.0, r.y - 1.0, r.x + r.w + 1.0, r.y + r.h + 1.0), c, |px, py| {
+            crate::squircle::coverage(px as f64, py as f64, r.x as f64, r.y as f64, r.w as f64, r.h as f64, rx as f64, ry as f64) as f32
+        });
+    }
+
+    /// A one-pixel line just inside the squircle's edge.
+    pub fn squircle_rim(&mut self, r: Rect, rx: f32, ry: f32, c: Rgba) {
+        self.paint((r.x - 1.0, r.y - 1.0, r.x + r.w + 1.0, r.y + r.h + 1.0), c, |px, py| {
+            let d = crate::squircle::distance(px as f64, py as f64, r.x as f64, r.y as f64, r.w as f64, r.h as f64, rx as f64, ry as f64) as f32;
+            (0.5 - d).clamp(0.0, 1.0) - (0.5 - (d + 1.0)).clamp(0.0, 1.0)
+        });
+    }
+
     pub fn ellipse(&mut self, cx: f32, cy: f32, rx: f32, ry: f32, c: Rgba) {
         if rx <= 0.0 || ry <= 0.0 {
             return;
@@ -230,13 +245,23 @@ pub struct Layout {
 }
 
 pub fn layout(open: f32, scale: f32) -> Layout {
+    layout_shaped(open, scale, false)
+}
+
+/// The squircle pill (Settings → Island → Shape → Pill) floats this far
+/// under the top edge; the hover band still starts at the edge.
+pub const SQUIRCLE_GAP: f32 = 4.0;
+
+/// `layout`, for the squircle pill when `squircle` (floating, all four corners round).
+pub fn layout_shaped(open: f32, scale: f32, squircle: bool) -> Layout {
     let o = open.clamp(0.0, 1.15);
     let w = (FOLDED.0 + (OPEN.0 - FOLDED.0) * o) * scale;
     let h = (FOLDED.1 + (OPEN.1 - FOLDED.1) * o.min(1.0)) * scale;
-    let pill = Rect { x: (WIN_W * scale - w) / 2.0, y: 0.0, w, h };
+    let top = if squircle { SQUIRCLE_GAP * scale } else { 0.0 };
+    let pill = Rect { x: (WIN_W * scale - w) / 2.0, y: top, w, h };
     let m = HOVER_MARGIN * scale;
-    let hover = Rect { x: pill.x - m, y: 0.0, w: pill.w + 2.0 * m, h: pill.h + m };
-    let cy = pill.h / 2.0;
+    let hover = Rect { x: pill.x - m, y: 0.0, w: pill.w + 2.0 * m, h: top + pill.h + m };
+    let cy = top + pill.h / 2.0;
     let eye_r = (2.6 * scale * (1.0 + 0.2 * o.min(1.0)), 4.6 * scale * (1.0 + 0.2 * o.min(1.0)));
     let ex = pill.x + h * 0.62;
     let gap = 5.6 * scale * (1.0 + 0.2 * o.min(1.0));
@@ -256,6 +281,9 @@ pub struct Scene<'a> {
     pub text: Option<&'a Mask>,
     /// A notice is showing: a dot in its tint at the pill's right end.
     pub dot: Option<Rgba>,
+    /// The squircle pill (the web island's Pill shape): floating, its four
+    /// corners squircles (squircle.rs, the same curve) instead of a bar.
+    pub squircle: bool,
 }
 
 const GLASS: Rgba = Rgba(0.07, 0.075, 0.085, 0.86);
@@ -264,11 +292,18 @@ const INK: Rgba = Rgba(0.93, 0.95, 0.96, 0.92);
 
 pub fn draw(c: &mut Canvas, s: &Scene) -> Layout {
     c.clear();
-    let l = layout(s.open, s.scale);
+    let l = layout_shaped(s.open, s.scale, s.squircle);
     let p = l.pill;
-    let (rt, rb) = (6.0 * s.scale, p.h / 2.0);
-    c.rounded_rect(p, rt, rb, GLASS);
-    c.rounded_rim(p, rt, rb, RIM);
+    if s.squircle {
+        // The web pill's proportions (src/core/pill.ts: corners 28 / 17 on a 34 px pill).
+        let (rx, ry) = (p.h * 28.0 / 34.0, p.h / 2.0);
+        c.squircle(p, rx, ry, GLASS);
+        c.squircle_rim(p, rx, ry, RIM);
+    } else {
+        let (rt, rb) = (6.0 * s.scale, p.h / 2.0);
+        c.rounded_rect(p, rt, rb, GLASS);
+        c.rounded_rim(p, rt, rb, RIM);
+    }
     // His glow first, then the eyes over it.
     let glow = Rgba(s.palette.glow.0, s.palette.glow.1, s.palette.glow.2, s.palette.glow.3 * 0.42);
     let inside = Rect { x: p.x + 1.0, y: p.y + 1.0, w: p.w - 2.0, h: p.h - 2.0 };
@@ -286,7 +321,7 @@ pub fn draw(c: &mut Canvas, s: &Scene) -> Layout {
     }
     if let Some(d) = s.dot {
         let r = 3.5 * s.scale;
-        c.ellipse(p.x + p.w - p.h * 0.5, p.h / 2.0, r, r, d);
+        c.ellipse(p.x + p.w - p.h * 0.5, p.y + p.h / 2.0, r, r, d);
     }
     if s.open < 0.05 {
         c.hit_band(l.hover);
@@ -380,8 +415,28 @@ mod tests {
 
     fn scene(open: f32, blink: f32) -> (Canvas, Layout) {
         let mut c = Canvas::new(WIN_W as u32, WIN_H as u32);
-        let l = draw(&mut c, &Scene { palette: palette("night"), open, blink, scale: 1.0, text: None, dot: None });
+        let l = draw(&mut c, &Scene { palette: palette("night"), open, blink, scale: 1.0, text: None, dot: None, squircle: false });
         (c, l)
+    }
+
+    #[test]
+    fn the_squircle_pill_floats_under_the_edge_with_no_square_corner() {
+        for scale in [1.0f32, 1.5, 2.0] {
+            let mut c = Canvas::new((WIN_W * scale) as u32, (WIN_H * scale) as u32);
+            let l = draw(&mut c, &Scene { palette: palette("night"), open: 0.0, blink: 0.0, scale, text: None, dot: None, squircle: true });
+            let p = l.pill;
+            assert_eq!(p.y, SQUIRCLE_GAP * scale);
+            let mid = (p.x + p.w / 2.0) as u32;
+            assert!(c.alpha(mid, (p.y + p.h / 2.0) as u32) > 200, "glass in the middle");
+            assert!(c.alpha(mid, 0) <= 1, "the gap above it: only the hover band");
+            // The box's four corners are outside the squircle.
+            for (x, y) in [(p.x + 1.0, p.y + 1.0), (p.x + p.w - 2.0, p.y + 1.0), (p.x + 1.0, p.y + p.h - 2.0), (p.x + p.w - 2.0, p.y + p.h - 2.0)] {
+                assert!(c.alpha(x as u32, y as u32) <= 1, "corner {x},{y} at {scale}");
+            }
+            // The eyes sit in the floating pill's middle.
+            assert!((l.eyes[0].1 - (p.y + p.h / 2.0)).abs() < 0.01);
+            assert!(l.hover.y == 0.0 && l.hover.h > p.y + p.h, "hovering reaches up to the screen's edge");
+        }
     }
 
     #[test]
@@ -441,7 +496,7 @@ mod tests {
     fn text_is_composited_in_the_ink_colour() {
         let mut c = Canvas::new(WIN_W as u32, WIN_H as u32);
         let m = Mask { w: 4, h: 4, a: vec![255; 16] };
-        let l = draw(&mut c, &Scene { palette: palette("frost"), open: 0.0, blink: 0.0, scale: 1.0, text: Some(&m), dot: None });
+        let l = draw(&mut c, &Scene { palette: palette("frost"), open: 0.0, blink: 0.0, scale: 1.0, text: Some(&m), dot: None, squircle: false });
         let (x, y) = (l.text.0 as u32 + 1, l.text.1 as u32);
         let i = ((y * c.w + x) * 4) as usize;
         assert!(c.px[i] > 200 && c.px[i + 1] > 200 && c.px[i + 2] > 200);
@@ -456,7 +511,7 @@ mod tests {
         let long = notice_text("Choose Groovy's AI to start chatting, and much more besides");
         assert!(long.ends_with('…') && long.chars().count() <= 34);
         let mut c = Canvas::new(WIN_W as u32, WIN_H as u32);
-        let l = draw(&mut c, &Scene { palette: palette("night"), open: 1.0, blink: 0.0, scale: 1.0, text: None, dot: hex("#FF0000") });
+        let l = draw(&mut c, &Scene { palette: palette("night"), open: 1.0, blink: 0.0, scale: 1.0, text: None, dot: hex("#FF0000"), squircle: false });
         let (x, y) = ((l.pill.x + l.pill.w - l.pill.h * 0.5) as u32, (l.pill.h / 2.0) as u32);
         let i = ((y * c.w + x) * 4) as usize;
         assert!(c.px[i + 2] > 200 && c.px[i + 1] < 60, "a red dot");

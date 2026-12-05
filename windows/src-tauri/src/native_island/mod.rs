@@ -46,14 +46,15 @@ static OPENING: Mutex<Option<Instant>> = Mutex::new(None);
 #[cfg(windows)]
 pub fn start(app: &AppHandle) -> bool {
     use tauri::{Listener, Manager};
-    let (look, name, fraction) = {
+    let (look, name, fraction, squircle) = {
         let shared = app.state::<crate::Shared>();
         let s = shared.settings.lock().unwrap();
-        (s.groovy_look.clone(), s.assistant.name.clone(), s.island_x)
+        (s.groovy_look.clone(), s.assistant.name.clone(), s.island_x, s.island_shape == "pill")
     };
     let handle = app.clone();
     let made = win::create(win::Config {
         look,
+        squircle,
         name,
         fraction,
         time: || {
