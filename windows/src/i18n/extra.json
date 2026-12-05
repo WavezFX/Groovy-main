@@ -24183,6 +24183,28 @@
    "pt-BR": "Clássica fica presa à borda de cima. Pílula flutua como uma cápsula pequena e cresce quando você a usa.",
    "ru": "Классика свисает с верхнего края. Капсула парит небольшой и раскрывается, когда вы ей пользуетесь.",
    "id": "Klasik menggantung dari tepi atas. Pil melayang sebagai kapsul kecil dan membesar saat Anda memakainya."
+  },
+  "Let them look around": {
+   "zh-Hans": "让它们四处张望",
+   "hi": "उन्हें इधर-उधर देखने दें",
+   "es": "Que miren a su alrededor",
+   "ar": "دعها تتلفّت حولها",
+   "fr": "Les laisser regarder autour d'eux",
+   "bn": "ওদের চারপাশে তাকাতে দিন",
+   "pt-BR": "Deixar que olhem ao redor",
+   "ru": "Пусть оглядываются",
+   "id": "Biarkan mereka melihat-lihat"
+  },
+  "They glance around, blink and hop now and then; still while a game or full-screen app runs, on battery saver or with animations off.": {
+   "zh-Hans": "它们会不时张望、眨眼和蹦跳；运行游戏或全屏应用、开启节电模式或关闭动画时保持静止。",
+   "hi": "वे बीच-बीच में इधर-उधर देखते, पलकें झपकाते और उछलते हैं; गेम या फ़ुल-स्क्रीन ऐप चलने पर, बैटरी सेवर में या एनिमेशन बंद होने पर स्थिर रहते हैं।",
+   "es": "Miran a su alrededor, parpadean y dan saltitos de vez en cuando; se quedan quietos con un juego o una app a pantalla completa, con el ahorro de batería o sin animaciones.",
+   "ar": "تتلفّت وترمش وتقفز بين حين وآخر؛ وتبقى ساكنة أثناء تشغيل لعبة أو تطبيق بملء الشاشة، أو في وضع توفير البطارية، أو عند إيقاف الحركات.",
+   "fr": "Ils regardent autour d'eux, clignent des yeux et sautillent de temps en temps ; immobiles pendant un jeu ou une app en plein écran, en économiseur de batterie ou sans animations.",
+   "bn": "ওরা মাঝে মাঝে চারপাশে তাকায়, চোখ পিটপিট করে আর লাফায়; গেম বা ফুল-স্ক্রিন অ্যাপ চললে, ব্যাটারি সেভারে বা অ্যানিমেশন বন্ধ থাকলে স্থির থাকে।",
+   "pt-BR": "Eles olham ao redor, piscam e dão pulinhos de vez em quando; ficam parados durante um jogo ou app em tela cheia, na economia de bateria ou com as animações desligadas.",
+   "ru": "Время от времени они оглядываются, моргают и подпрыгивают; замирают, пока идёт игра или полноэкранное приложение, в режиме экономии заряда или без анимаций.",
+   "id": "Sesekali mereka melihat-lihat, berkedip, dan melompat kecil; diam saat game atau aplikasi layar penuh berjalan, saat penghemat baterai aktif, atau saat animasi dimatikan."
   }
  }
 }

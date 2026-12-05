@@ -327,7 +327,7 @@ export interface Settings {
    */
   islandShape?: string;
   /** Which little Groovys sit in the closed island's corner (core/islandprefs.ts). */
-  islandMinis?: { tasks: boolean; looks: boolean };
+  islandMinis?: { tasks: boolean; looks: boolean; alive?: boolean };
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -402,7 +402,7 @@ export const DEFAULT_SETTINGS: Settings = {
   growthRule: "days",
   islandDepth: "normal",
   islandShape: "pill",
-  islandMinis: { tasks: true, looks: false },
+  islandMinis: { tasks: true, looks: false, alive: true },
 };
 
 type Listener = () => void;

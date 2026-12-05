@@ -54,6 +54,8 @@ export const ISLAND_STRINGS = {
   shapeLine: N_("Classic hangs from the top edge. Pill floats as a small capsule and grows when you use it."),
   classic: N_("Classic"),
   pill: N_("Pill"),
+  minisAlive: N_("Let them look around"),
+  minisAliveLine: N_("They glance around, blink and hop now and then; still while a game or full-screen app runs, on battery saver or with animations off."),
 };
 
 /** A small drawing of each shape for its button: the bar under the edge, or the floating squircle. */
@@ -210,7 +212,7 @@ export async function islandPage(settings: Settings, save: () => Promise<void> |
       clear(previewSlot);
       previewSlot.append(minisPreview(settings.islandMinis, parseSkin(settings.groovyLook)));
     };
-    const setMinis = (key: "tasks" | "looks", v: boolean) => {
+    const setMinis = (key: "tasks" | "looks" | "alive", v: boolean) => {
       settings.islandMinis = { ...parseMiniPrefs(settings.islandMinis), [key]: v };
       void save();
       showPreview();
@@ -218,6 +220,7 @@ export async function islandPage(settings: Settings, save: () => Promise<void> |
     const minisCtl = h("div", { class: "hub-i-minis" },
       h("label", {}, h("span", { text: t(ISLAND_STRINGS.minisTasks) }), toggle(minis.tasks, (v) => setMinis("tasks", v))),
       h("label", {}, h("span", { text: t(ISLAND_STRINGS.minisLooks) }), toggle(minis.looks, (v) => setMinis("looks", v))),
+      h("label", { title: t(ISLAND_STRINGS.minisAliveLine) }, h("span", { text: t(ISLAND_STRINGS.minisAlive) }), toggle(minis.alive, (v) => setMinis("alive", v))),
       previewSlot,
     );
     showPreview();

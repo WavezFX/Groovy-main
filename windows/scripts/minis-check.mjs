@@ -49,7 +49,8 @@ const framesAtRest = () => page.evaluate(() => new Promise((done) => {
 }));
 const setLooks = (looks) => page.evaluate((looks) => {
   const { island, State } = window.groovy;
-  State.settings = { ...State.settings, islandMinis: { tasks: true, looks } };
+  // Still minis here ("Let them look around" off): scripts/minis-alive-check.mjs checks them alive.
+  State.settings = { ...State.settings, islandMinis: { tasks: true, looks, alive: false } };
   island.applySettings();
 }, looks);
 const box = await page.evaluate(() => {

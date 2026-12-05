@@ -97,7 +97,7 @@ test("Rust lets the window be as tall as Tall asks, within 60 % of the screen", 
   assert.match(rs, /lh\.min\(island_max_h\(/);
   const settings = read("../src-tauri/src/settings.rs");
   assert.match(settings, /island_depth: "normal"\.into\(\)/);
-  assert.match(settings, /Self \{ tasks: true, looks: false \}/);
+  assert.match(settings, /Self \{ tasks: true, looks: false, alive: true \}/);
 });
 
 // ── 3. Little Groovys ────────────────────────────────────────────────────────
@@ -123,8 +123,9 @@ test("calls, dictation, uploads, downloads and timers get a mini each", () => {
 });
 
 test("one mini per look, in its colour, only when chosen; tasks can be turned off", () => {
-  assert.deepEqual(parseMiniPrefs(undefined), { tasks: true, looks: false }, "the default: tasks on, looks off");
-  assert.deepEqual(parseMiniPrefs({ looks: true }), { tasks: true, looks: true });
+  assert.deepEqual(parseMiniPrefs(undefined), { tasks: true, looks: false, alive: true }, "the default: tasks on, looks off, alive");
+  assert.deepEqual(parseMiniPrefs({ looks: true }), { tasks: true, looks: true, alive: true });
+  assert.deepEqual(parseMiniPrefs({ alive: false }), { tasks: true, looks: false, alive: false });
   const looks = miniItems([task("a")], NO_ACTIVITY, { tasks: false, looks: true }, "ember");
   assert.deepEqual(looks.map((m) => m.key), ["look:night", "look:ember", "look:frost"]);
   assert.deepEqual(looks.map((m) => m.detail), ["", "Wearing", ""]);
@@ -146,6 +147,6 @@ test("the corner's minis are quiet: drawn once, moving only after a change", () 
   assert.match(src, /quiet/);
   assert.match(src, /export function miniBotsMoving/);
   const island = read("../src/island/island.ts");
-  assert.match(island, /13, undefined, true\)/);
+  assert.match(island, /13, undefined, true, alive\)/);
   assert.match(island, /miniBotsMoving\(\)/);
 });

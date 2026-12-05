@@ -65,6 +65,12 @@ interface StateLook {
   loops: boolean;
 }
 
+/**
+ * The small moves the corner's minis make when their life scheduler asks
+ * (mochi/minibots.ts, docs/ui/island/MINIS_ALIVE.md). Each is one short act.
+ */
+export type MiniMove = "hop" | "squish" | "puff" | "bounce" | "worry" | "nod" | "sway" | "flicker" | "wobble";
+
 type ParticleKind = "fleck" | "ember" | "bubble" | "drop" | "z" | "ring" | "glint";
 
 interface Particle {
@@ -253,6 +259,16 @@ export function danceTransform(seconds: number, level: number, R: number) {
 
 export class BotEngine {
   isMini = false;
+  /**
+   * The corner's minis: moved only by minibots' shared life scheduler. No
+   * glances, blinks or cues of their own, and their breath advances only
+   * while they are drawn, so a burst never starts with a jump.
+   */
+  lifeDriven = false;
+  /** A mini that stands for a look: its blink and its element's hint. */
+  miniLook: "night" | "ember" | "frost" | null = null;
+  /** A life-driven mini's own clock (seconds drawn), for the breath. */
+  private lifeT = Math.random() * 5;
   /** Solid body colour for mini bots / integration pills (null = Groovy gradient). */
   bodyColor: RGB | null = null;
 
@@ -479,7 +495,7 @@ export class BotEngine {
   /** A blink in the look's own manner (CHARACTER_MOTION.md §2). */
   blink() {
     if (this.locks.has("open")) return;
-    const look = this.isMini ? "night" : this.skin;
+    const look = this.isMini ? this.miniLook ?? "night" : this.skin;
     if (look === "ember") {
       // The glow dips first, then the lid.
       this.act(0.36, (a, o) => {
@@ -658,6 +674,82 @@ export class BotEngine {
     return e === "flame" ? "ember" : e === "water" ? "bubble" : "fleck";
   }
 
+  /**
+   * A life-driven mini looks at (x, y), each −1…1 (left…right, up…down): the
+   * eyes get there first on their quick spring, the head follows a beat later.
+   */
+  lookTo(x: number, y: number) {
+    this.glance.x = clamp(x, -1, 1);
+    this.glance.y = clamp(y, -1, 1);
+  }
+
+  /** One small move of a life-driven mini; returns how long it lasts (s). */
+  miniMove(kind: MiniMove, seed = 0): number {
+    switch (kind) {
+      case "hop": {
+        // A crouch, a little lift, a soft landing on the springs.
+        this.act(0.56, (a, o) => {
+          const crouch = envelope(a, 0.07, 0, 0.1);
+          o.sy -= 0.07 * crouch; o.sx += 0.05 * crouch;
+          o.oy -= 0.13 * envelope(a - 0.07, 0.13, 0.03, 0.3);
+          o.sy += 0.05 * envelope(a - 0.07, 0.07, 0, 0.18);
+        });
+        return 0.56;
+      }
+      case "squish":
+        // Settles into itself, like a cushion sat on, then fills again.
+        this.act(0.46, (a, o) => {
+          const k = envelope(a, 0.1, 0.06, 0.3);
+          o.sy -= 0.06 * k; o.sx += 0.05 * k; o.bow += 0.03 * k;
+        });
+        return 0.46;
+      case "puff":
+        this.puff();
+        return 0.7;
+      case "bounce":
+        // Two quick little hops, the second smaller: "over here".
+        this.act(0.62, (a, o) => {
+          const beat = Math.abs(Math.sin((a / 0.26) * Math.PI));
+          o.oy -= 0.09 * beat * (a < 0.26 ? 1 : 0.55) * (1 - easeOut(a / 0.62));
+          o.sy += 0.03 * beat * (1 - a / 0.62);
+        });
+        return 0.62;
+      case "worry":
+        // A small shiver that dies away, eyes lowered.
+        this.act(0.5, (a, o) => {
+          const k = 1 - a / 0.5;
+          o.ox += 0.022 * Math.sin(a * 2 * Math.PI * 14) * k * k;
+          o.pitch += 0.06 * envelope(a, 0.1, 0.25, 0.15);
+          o.sy -= 0.02 * envelope(a, 0.1, 0.25, 0.15);
+        });
+        return 0.5;
+      case "nod":
+        // Busy: a quick dip at the work, as if checking a line.
+        this.act(0.36, (a, o) => { o.pitch += 0.11 * envelope(a, 0.08, 0.05, 0.2); o.oy += 0.02 * envelope(a, 0.08, 0.05, 0.2); });
+        return 0.36;
+      case "sway":
+        // Leaf (Night): leans one way and swings back past centre, like a leaf in a breath of air.
+        this.act(0.7, (a, o) => { o.tilt += 0.1 * Math.sin((a / 0.7) * Math.PI * 2 + (seed % 2 ? Math.PI : 0)) * (1 - easeOut(a / 0.7) * 0.6); });
+        return 0.7;
+      case "flicker":
+        // Flame (Ember): stretches up in two uneven licks, the eyes flare.
+        this.act(0.6, (a, o) => {
+          const env = envelope(a, 0.1, 0.25, 0.25);
+          o.sy += 0.05 * env * (0.6 + 0.4 * flicker(a * 2.2, seed));
+          o.sx -= 0.025 * env;
+          o.es += 0.07 * env;
+        });
+        return 0.6;
+      case "wobble":
+        // Droplet (Frost): wide then tall, a jelly wobble that settles.
+        this.act(0.7, (a, o) => {
+          const w = Math.sin((a / 0.7) * Math.PI * 4) * (1 - a / 0.7);
+          o.sx += 0.055 * w; o.sy -= 0.055 * w;
+        });
+        return 0.7;
+    }
+  }
+
   /** Happy puff: corners fill fast, he lifts 6 % and settles on the spring. */
   private puff() {
     this.act(0.7, (a, o) => {
@@ -792,6 +884,7 @@ export class BotEngine {
   update(dt: number) {
     const n = now();
     dt = clamp(dt, 0, 0.1);
+    if (this.lifeDriven) this.lifeT += dt;
 
     for (const [prop, g] of [...this.glides]) {
       const k = (n - g.t0) / g.dur;
@@ -818,7 +911,7 @@ export class BotEngine {
       for (const a of finished) a.done?.();
     }
 
-    const t = n - this.t0;
+    const t = this.lifeDriven ? this.lifeT : n - this.t0;
     const shown: EyeShape = this.eyeOverride ?? this.cfg.eye;
 
     // Where he looks: the pointer, or what the state is doing.
@@ -827,7 +920,14 @@ export class BotEngine {
     const moved = Math.abs(gx - this.lastLook.x) + Math.abs(gy - this.lastLook.y) > 0.004;
     this.lastLook.x = gx; this.lastLook.y = gy;
     this.lastLook.still = moved ? 0 : this.lastLook.still + dt;
-    if (this.state === "thinking") {
+    if (this.lifeDriven) {
+      // The life scheduler chose where he looks (asleep: down, eyes shut).
+      gx = this.state === "sleeping" ? 0 : this.glance.x;
+      gy = this.state === "sleeping" ? -0.3 : this.glance.y;
+      // The body follows the eyes a little: a lean and a small shift that way.
+      o.ox += gx * 0.03;
+      o.tilt += gx * 0.045;
+    } else if (this.state === "thinking") {
       const ph = (t / 2.8) * Math.PI * 2;
       gx = gx * 0.25 + Math.sin(ph) * 0.35;
       gy = gy * 0.25 - 0.55 + Math.sin(ph * 2) * 0.12;
@@ -854,12 +954,14 @@ export class BotEngine {
     this.tgSx = 1;
     this.tgSy = 1;
     this.tgEs = 1;
-    this.chase("yaw", this.tgYaw, 1.9, 0.82, dt);
-    this.chase("pitch", this.tgPitch, 1.9, 0.82, dt);
+    // A life-driven mini's head follows quicker, so a glance settles within its burst.
+    const headHz = this.lifeDriven ? 3.6 : 1.9;
+    this.chase("yaw", this.tgYaw, headHz, 0.82, dt);
+    this.chase("pitch", this.tgPitch, headHz, 0.82, dt);
     stepSpring(this.eyeX, clamp((this.tgYaw - this.yaw) * 0.22, -0.1, 0.1), 9, 0.9, dt, 0.0004);
     stepSpring(this.eyeY, clamp((this.tgPitch - this.pitch) * 0.18, -0.08, 0.08), 9, 0.9, dt, 0.0004);
 
-    this.chase("tilt", this.tgTilt + o.tilt, 1.5, 0.5, dt);
+    this.chase("tilt", this.tgTilt + o.tilt, this.lifeDriven ? 3 : 1.5, this.lifeDriven ? 0.6 : 0.5, dt);
     this.chase("sx", 1 + o.sx, 4.2, 0.42, dt);
     this.chase("sy", 1 + o.sy, 4.2, 0.42, dt);
     this.chase("oy", o.oy, 3.4, 0.5, dt);
@@ -879,7 +981,7 @@ export class BotEngine {
     }
 
     // Blinks every 3.5–9 s, never at the top of a breath; a double one time in eight.
-    if (n > this.nextBlink) {
+    if (!this.lifeDriven && n > this.nextBlink) {
       const calm = shown === "pill" || shown === "wide" || shown === "tired";
       if (calm && this.state !== "sleeping" && this.state !== "dizzy") {
         this.blink();
@@ -904,9 +1006,9 @@ export class BotEngine {
       if (this.permanentEye) this.eyeOverrideUntil = Number.POSITIVE_INFINITY;
     }
 
-    if (this.isMini && n > this.miniNextBehavior) this.miniCue();
+    if (this.isMini && !this.lifeDriven && n > this.miniNextBehavior) this.miniCue();
 
-    if (n > this.nextAmbient) {
+    if (!this.lifeDriven && n > this.nextAmbient) {
       this.nextAmbient = n + 1.6;
       if (this.state === "sleeping") this.emit("z", 1);
       if (!this.isMini && this.state === "ratelimit" && Math.random() < 0.5) this.emit("drop", 1);
@@ -1045,7 +1147,7 @@ export class BotEngine {
     const cx = W / 2 + this.ox * R;
     const cy = H / 2 + this.particleOverhang / 2 + this.oy * R + R * 0.06;
     const n = now();
-    const t = n - this.t0;
+    const t = this.lifeDriven ? this.lifeT : n - this.t0;
     // The pillow breath: the height changes under 1.5 %; he holds it while proud.
     const held = n < this.heldBreath;
     const b = this.lite ? 0 : held ? 1 : breath(t, this.state === "sleeping" ? 6.5 : 4.2);

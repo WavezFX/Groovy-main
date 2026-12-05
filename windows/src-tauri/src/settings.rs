@@ -232,17 +232,19 @@ pub struct Settings {
 }
 
 /// The little Groovys in the closed island's corner: one per running task
-/// (on by default) and one per look (off by default).
+/// (on by default) and one per look (off by default); `alive`: they look
+/// around by themselves (on by default, docs/ui/island/MINIS_ALIVE.md).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct IslandMinis {
     pub tasks: bool,
     pub looks: bool,
+    pub alive: bool,
 }
 
 impl Default for IslandMinis {
     fn default() -> Self {
-        Self { tasks: true, looks: false }
+        Self { tasks: true, looks: false, alive: true }
     }
 }
 
@@ -872,7 +874,7 @@ mod tests {
   "growthRule": "days",
   "islandDepth": "tall",
   "islandShape": "pill",
-  "islandMinis": { "tasks": false, "looks": true }
+  "islandMinis": { "tasks": false, "looks": true, "alive": false }
 }"##;
 
     fn custom() -> Value {
@@ -1682,13 +1684,16 @@ mod tests {
     #[test]
     fn the_minis_choice_goes_from_the_save_to_settings_changed() {
         let mut sent = serde_json::to_value(Settings::default()).unwrap();
-        sent["islandMinis"] = json!({ "tasks": true, "looks": true });
+        sent["islandMinis"] = json!({ "tasks": true, "looks": true, "alive": false });
         let saved: Settings = serde_json::from_value(sent).unwrap();
-        assert_eq!(saved.island_minis, IslandMinis { tasks: true, looks: true });
+        assert_eq!(saved.island_minis, IslandMinis { tasks: true, looks: true, alive: false });
         let emitted = serde_json::to_value(&saved).unwrap();
-        assert_eq!(emitted["islandMinis"], json!({ "tasks": true, "looks": true }));
-        // Off again, and a half-written choice keeps the other default.
+        assert_eq!(emitted["islandMinis"], json!({ "tasks": true, "looks": true, "alive": false }));
+        // Off again, and a half-written choice keeps the other defaults
+        // (a settings file from before "Let them look around" has them alive).
         let off: Settings = serde_json::from_value(json!({ "islandMinis": { "looks": false } })).unwrap();
-        assert_eq!(off.island_minis, IslandMinis { tasks: true, looks: false });
+        assert_eq!(off.island_minis, IslandMinis { tasks: true, looks: false, alive: true });
+        let old: Settings = serde_json::from_value(json!({ "islandMinis": { "tasks": true, "looks": true } })).unwrap();
+        assert!(old.island_minis.alive);
     }
 }

@@ -80,8 +80,8 @@ test("a quiet mini draws its first frame, then nothing at rest, and once more af
   tickMiniBots(0.016);
   assert.equal(frames, 1, "the first frame is drawn on the first tick");
 
-  // Its moment of movement over: one settled frame, then still.
-  clock += 1000;
+  // Its moment of movement over (and its springs landed): one settled frame, then still.
+  clock += 1000 + minibots.SETTLE_CAP_MS;
   tickMiniBots(0.016);
   assert.equal(frames, 2);
   assert.equal(miniBotsMoving(), false, "at rest the minis keep no frame loop alive");
@@ -105,13 +105,88 @@ test("a quiet mini draws its first frame, then nothing at rest, and once more af
   pruneMiniBots();
 });
 
+test("alive: three look minis take staggered turns on one timer, draw only in short bursts, and stop with no timer when paused", (t) => {
+  const timers = new Map();
+  let id = 0;
+  const own = { set: window.setTimeout, clear: window.clearTimeout };
+  window.setTimeout = (fn, ms) => { timers.set(++id, { fn, at: clock + ms }); return id; };
+  window.clearTimeout = (i) => timers.delete(i);
+  try {
+    let gate = true;
+    minibots.onMiniRedraw(() => {});
+    minibots.setMiniLife(() => gate);
+    const slots = ["night", "ember", "frost"].map((look) => createMiniBot({ id: `alive:${look}`, color: "#46EB78", state: "idle", look }, 13, undefined, true, true));
+    minibots.armMiniLife();
+    assert.equal(timers.size, 1, "one timer for the three");
+    // 30 s as the island runs it: frames at 24 fps while a mini turns, else straight to the next timer.
+    const end = clock + 30_000;
+    let ticks = 0;
+    let run = 0;
+    let longest = 0;
+    let bursts = 0;
+    let maxTimers = 0;
+    while (clock < end) {
+      maxTimers = Math.max(maxTimers, timers.size);
+      if (miniBotsMoving()) {
+        if (run === 0) bursts++;
+        clock += 42;
+        tickMiniBots(0.042);
+        ticks++;
+        run++;
+        longest = Math.max(longest, run);
+        continue;
+      }
+      run = 0;
+      const next = [...timers].sort((a, b) => a[1].at - b[1].at)[0];
+      if (!next || next[1].at > end) { clock = end; break; }
+      timers.delete(next[0]);
+      clock = Math.max(clock, next[1].at);
+      next[1].fn();
+    }
+    t.diagnostic(`three look minis, 30 s: ${ticks} frames in ${bursts} bursts, longest ${longest} frames`);
+    assert.equal(maxTimers, 1, "never more than one timer");
+    assert.ok(bursts >= 12, `alive: ${bursts} turns in 30 s`);
+    assert.ok(longest * 42 <= 1300, "a burst is short");
+    assert.ok(ticks < 30 * 24 * 0.6, `most of the time still (${ticks} frames)`);
+
+    // Paused (the island opened, hid, slept, Game Mode…): the timer goes and nothing is drawn.
+    gate = false;
+    minibots.armMiniLife();
+    assert.equal(timers.size, 0, "paused: no timer at all");
+    assert.equal(minibots.miniLifeArmed(), false);
+    // Reduced motion: same.
+    gate = true;
+    const mm = globalThis.matchMedia;
+    globalThis.matchMedia = () => ({ matches: true, addEventListener() {} });
+    minibots.armMiniLife();
+    assert.equal(timers.size, 0, "reduced motion: no timer");
+    globalThis.matchMedia = mm;
+    minibots.armMiniLife();
+    assert.equal(timers.size, 1, "back: one timer again");
+
+    // "Let them look around" off: the minis are built still (no life), so nothing is armed.
+    for (const s of slots) s.childNodes[0].isConnected = false;
+    pruneMiniBots();
+    assert.equal(timers.size, 0, "no minis on the page: no timer");
+    const still = createMiniBot({ id: "still:night", color: "#46EB78", state: "idle", look: "night" }, 13, undefined, true, false);
+    minibots.armMiniLife();
+    assert.equal(timers.size, 0, "a mini that isn't alive sets no timer");
+    still.childNodes[0].isConnected = false;
+    pruneMiniBots();
+  } finally {
+    window.setTimeout = own.set;
+    window.clearTimeout = own.clear;
+    minibots.setMiniLife(() => false);
+  }
+});
+
 test("the island redraws its minis when it wakes or is shown again", () => {
   const island = readFileSync(new URL("../src/island/island.ts", import.meta.url), "utf8");
   const woke = island.slice(island.indexOf('onEvent<number>("island-woke"'), island.indexOf('onEvent<number>("island-woke"') + 200);
   assert.match(woke, /redrawQuietMinis\(\)/);
   assert.match(woke, /ensureRunning\(\)/);
   assert.match(island, /visibilitychange[\s\S]{0,160}redrawQuietMinis\(\)/);
-  assert.match(island, /onMiniRedraw\(\(\) => this\.ensureRunning\(\)\)/);
+  assert.match(island, /onMiniRedraw\(\(\) => this\.ensureRunning\(true\)\)/);
 });
 
 test("Settings → Looks: the switch shows its state, the save carries islandMinis, the preview shows three minis", async () => {
@@ -133,9 +208,9 @@ test("Settings → Looks: the switch shows its state, the save carries islandMin
   looks.fire("click");
   assert.ok(looks.classList.contains("on"));
   assert.equal(looks.getAttribute("aria-pressed"), "true");
-  assert.deepEqual(settings.islandMinis, { tasks: true, looks: true });
+  assert.deepEqual(settings.islandMinis, { tasks: true, looks: true, alive: true });
   const saved = sent("save_settings").at(-1).settings;
-  assert.deepEqual(saved.islandMinis, { tasks: true, looks: true }, "the save sends the choice to Rust");
+  assert.deepEqual(saved.islandMinis, { tasks: true, looks: true, alive: true }, "the save sends the choice to Rust");
   assert.equal(preview().find(".mini").length, 3, "the preview shows Night, Ember and Frost");
   frames = 0;
   runFrames();
@@ -156,7 +231,7 @@ test("Settings → Looks: the switch shows its state, the save carries islandMin
   looks.fire("click");
   assert.ok(!looks.classList.contains("on"));
   assert.equal(looks.getAttribute("aria-pressed"), "false");
-  assert.deepEqual(sent("save_settings").at(-1).settings.islandMinis, { tasks: true, looks: false });
+  assert.deepEqual(sent("save_settings").at(-1).settings.islandMinis, { tasks: true, looks: false, alive: true });
   assert.equal(preview().find(".mini").length, 0);
   assert.deepEqual(miniItems([], NO_ACTIVITY, parseMiniPrefs({ tasks: true, looks: false }), "night"), []);
 });
