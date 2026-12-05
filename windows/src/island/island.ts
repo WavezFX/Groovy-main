@@ -25,7 +25,7 @@ import { BotEngine } from "../mochi/engine";
 import { SEED_ISLAND, SeedIntro, seedKind } from "../mochi/seed";
 import { MOTION, duration, easeOut } from "../core/motion";
 import { DebouncedSave, chooseLook, shownLook } from "../core/lookchoice";
-import { armMiniLife, createMiniBot, miniBotsMoving, pruneMiniBots, onMiniRedraw, redrawQuietMinis, setMiniLife, syncMiniBotStates, tickMiniBots } from "../mochi/minibots";
+import { armMiniLife, createMiniBot, miniBotsMoving, pruneMiniBots, onMiniRedraw, onMiniRest, redrawQuietMinis, setMiniLife, syncMiniBotStates, tickMiniBots } from "../mochi/minibots";
 import { parseSkin } from "../mochi/skins";
 import { clearSlot, currentWardrobe, tryOn, wear } from "../mochi/appearance";
 import { VoiceHost } from "./voice";
@@ -261,6 +261,7 @@ export class Island {
     // seen, with the setting on; Rust says when the PC wants quiet (Game Mode,
     // a full-screen app, battery saver). Anything else: no timer at all.
     setMiniLife(() => this.minisMayMove(), async () => (await Bridge.minisRest()) === true);
+    onMiniRest((r) => void Bridge.log(`island: minis ${r ? "keep still (Game Mode, full screen or battery saver)" : "may look around again"}`));
     void onEvent<number>("island-woke", () => {
       this.minisAsleep = false;
       redrawQuietMinis();
@@ -1508,9 +1509,21 @@ export class Island {
 
   /** Whether the corner's minis may take their turns now (MINIS_ALIVE.md). */
   private minisMayMove(): boolean {
-    return State.mode === "compact" && this.liveShown === null && this.miniShown.length > 0 && !State.paused && !this.minisAsleep &&
-      document.visibilityState === "visible" && parseMiniPrefs(State.settings.islandMinis).alive;
+    return this.minisStill() === "";
   }
+
+  /** Why the corner's minis keep still now ("" when they may move); logged when it changes. */
+  minisStill(): string {
+    const why = State.mode !== "compact" ? `island ${State.mode}` : this.liveShown !== null ? `strip ${this.liveShown}` : this.miniShown.length === 0 ? "no minis"
+      : State.paused ? "paused" : this.minisAsleep ? "asleep" : document.visibilityState !== "visible" ? "page hidden"
+      : !parseMiniPrefs(State.settings.islandMinis).alive ? "setting off" : "";
+    if (why !== this.minisWhy && (this.miniShown.length > 0 || this.minisWhy === "")) {
+      this.minisWhy = why;
+      void Bridge.log(`island: minis ${why ? `still (${why})` : "look around"}`);
+    }
+    return why;
+  }
+  private minisWhy = "-";
 
   /** `forMinis`: only a corner mini's turn wants frames (see `minisOnly`). */
   ensureRunning(forMinis = false) {

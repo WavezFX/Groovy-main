@@ -74,7 +74,14 @@ export function setMiniLife(gate: () => boolean, rest: (() => Promise<boolean>) 
   armMiniLife();
 }
 
-const lifeAllowed = () => !reducedMotion() && !resting && lifeGate();
+/**
+ * CI only (the quiet-minis measurement): Windows runners have animation
+ * effects off, which keeps the minis still; the measurement asks them to
+ * move anyway, so it measures something.
+ */
+export const miniLifeTest = { ignoreReducedMotion: false };
+
+const lifeAllowed = () => (miniLifeTest.ignoreReducedMotion || !reducedMotion()) && !resting && lifeGate();
 
 /**
  * Sets or clears the one timer: call on any change of what the page shows
@@ -88,6 +95,17 @@ export function armMiniLife() {
 /** For tests and the quiet check: whether the minis' timer is set. */
 export function miniLifeArmed(): boolean {
   return life.armed;
+}
+
+/** For CI's quiet-minis report: why the minis are or aren't moving. */
+export function miniLifeState() {
+  return { armed: life.armed, minis: life.size, reduced: reducedMotion(), resting, restAgeMs: Math.round(now() - restAt), gate: lifeGate() };
+}
+
+/** Told when the PC's answer (Game Mode, full screen, battery saver) changes; the island logs it. */
+let onRest: (resting: boolean) => void = () => {};
+export function onMiniRest(fn: (resting: boolean) => void) {
+  onRest = fn;
 }
 
 function playTurns(canvases: HTMLCanvasElement[]) {
@@ -114,6 +132,7 @@ life.onDue = (canvases) => {
   // Ask Rust once (Game Mode, full screen, battery saver), then play or rest.
   void restCheck().catch(() => false).then((r) => {
     restAt = now();
+    if (resting !== (r === true)) onRest(r === true);
     resting = r === true;
     if (!resting) return playTurns(canvases);
     life.arm(false);

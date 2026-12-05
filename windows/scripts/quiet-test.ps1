@@ -88,7 +88,7 @@ if (-not $SkipMinis) {
     Get-Process -Name groovy -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
     if (Test-Path $mreport) {
       $mq = (Get-Content $mreport -Raw | ConvertFrom-Json).quiet
-      $minisLine = "three look minis alive, 30 s: frames $($mq.frames), timeouts $($mq.timeouts), intervals $($mq.intervals); CPU $mcpu% ($($mq.minis) minis shown, resting $($mq.rest); island $($mq.mode)/$($mq.view))"
+      $minisLine = "three look minis alive, 30 s: frames $($mq.frames), timeouts $($mq.timeouts), intervals $($mq.intervals); CPU $mcpu% ($($mq.minis) minis shown, resting $($mq.rest), still: $($mq.still), life $($mq.life | ConvertTo-Json -Compress); island $($mq.mode)/$($mq.view))"
       foreach ($s in @($mq.sources | Select-Object -First 6)) { Write-Host ("    minis {0}: {1} calls" -f $s.at, $s.calls) }
     } else {
       $minisLine = "three look minis alive: no report after $TimeoutSeconds s"
@@ -97,6 +97,8 @@ if (-not $SkipMinis) {
     $minisLine = "three look minis alive: $($_.Exception.Message)"
   }
   Write-Host "  $minisLine"
+  $glog = Join-Path (Join-Path $env:LOCALAPPDATA "Groovy") "groovy.log"
+  if (Test-Path $glog) { Select-String -Path $glog -Pattern "island: minis" | Select-Object -Last 8 | ForEach-Object { Write-Host "    $($_.Line)" } }
 }
 
 if ($env:GITHUB_STEP_SUMMARY) {

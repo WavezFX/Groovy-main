@@ -2,6 +2,7 @@
 
 import "./style.css";
 import "./views/glass.css";
+import { miniLifeState, miniLifeTest } from "./mochi/minibots";
 import { Bridge, IS_TAURI, onEvent, type MailInbox, type RunState } from "./core/bridge";
 import { dropSprites } from "./mochi/sprites";
 import { Sound } from "./core/sound";
@@ -343,6 +344,8 @@ async function quietTest(island: Island, minis = false) {
   // 30 s with Night, Ember and Frost in the corner, looking around. This
   // page only; the settings file is not touched.
   if (minis) {
+    // Reported as `life.reduced`: the runner's animation effects may be off.
+    miniLifeTest.ignoreReducedMotion = true;
     State.settings = { ...State.settings, islandMinis: { tasks: true, looks: true, alive: true } };
     island.applySettings();
   }
@@ -361,7 +364,7 @@ async function quietTest(island: Island, minis = false) {
     .sort((a, b) => b.kb - a.kb);
   const heapMb = (n?: number) => (n == null ? null : Math.round((n / 1048576) * 10) / 10);
   await Bridge.frameReport({
-    quiet: { ...count, mode: State.mode, view: State.view, seconds: 30, ...(minis ? { minis: document.querySelectorAll("#mini-grid canvas").length, rest: (await Bridge.minisRest()) === true } : {}) },
+    quiet: { ...count, mode: State.mode, view: State.view, seconds: 30, ...(minis ? { minis: document.querySelectorAll("#mini-grid canvas").length, rest: (await Bridge.minisRest()) === true, still: island.minisStill(), life: miniLifeState() } : {}) },
     island: { jsHeapMb: heapMb(heap?.usedJSHeapSize), jsHeapTotalMb: heapMb(heap?.totalJSHeapSize), domNodes: document.getElementsByTagName("*").length, files: files.slice(0, 15) },
   });
 }
