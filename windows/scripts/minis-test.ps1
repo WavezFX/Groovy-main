@@ -7,13 +7,19 @@
 #   3-woken.png   the island woken by the cursor (the minis drawn again).
 # Counts the coloured pixels where the minis sit in each. Report only (the
 # workflow step has continue-on-error); the user's settings.json is put back.
+# -Shape pill (Settings -> Island -> Shape, the island pill): the same corner
+# in the small floating pill, then a click opens it and
+#   4-expanded.png  the pill grown into the open island
+# is taken instead of the sleep and wake shots.
 #
 #   pwsh scripts/minis-test.ps1 -Exe release\test\groovy.exe -OutDir minis-shots
+#   pwsh scripts/minis-test.ps1 -Exe release\test\groovy.exe -OutDir pill-shots -Shape pill
 
 param(
   [Parameter(Mandatory = $true)][string]$Exe,
   [string]$OutDir = "minis-shots",
-  [int]$SleepWithin = 70
+  [int]$SleepWithin = 70,
+  [ValidateSet("classic", "pill")][string]$Shape = "classic"
 )
 
 $ErrorActionPreference = "Stop"
@@ -23,7 +29,10 @@ Add-Type -AssemblyName System.Drawing
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type @"
 using System.Runtime.InteropServices;
-public static class MinisWin { [DllImport("user32.dll")] public static extern bool SetProcessDPIAware(); }
+public static class MinisWin {
+  [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+  [DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint dx, uint dy, uint data, System.UIntPtr extra);
+}
 "@
 [MinisWin]::SetProcessDPIAware() | Out-Null
 
@@ -58,10 +67,13 @@ $shotW = [math]::Min(700, $screen.Width)
 $shotX = [int](($screen.Width - $shotW) / 2)
 # The corner (island.ts applyGeometry): the closed island is 288 px wide; its
 # minis sit from 25.5 + 45 px to 25.5 px left of its right edge, 32 px tall.
+# The pill (core/pill.ts): 108 px wide, 34 tall, 6 px under the edge, its
+# minis 15 px in from its right end.
 $cx = $shotW / 2
-$minisLeft = [int]($cx + (144 - 25.5 - 45 - 6) * $zoom)
-$minisRight = [int]($cx + (144 - 25.5 + 6) * $zoom)
-$minisBottom = [int](34 * $zoom)
+$half, $inset, $bottom = if ($Shape -eq "pill") { 54, 15, 42 } else { 144, 25.5, 34 }
+$minisLeft = [int]($cx + ($half - $inset - 45 - 6) * $zoom)
+$minisRight = [int]($cx + ($half - $inset + 6) * $zoom)
+$minisBottom = [int]($bottom * $zoom)
 
 function Get-Shot([string]$name) {
   $bmp = New-Object System.Drawing.Bitmap $shotW, 120
@@ -95,6 +107,7 @@ try {
   $s["islandMinis"] = @{ tasks = $true; looks = $true }
   $s["hatchDone"] = $true
   $s["openOnHover"] = $false
+  $s["islandShape"] = $Shape
   $s | ConvertTo-Json -Depth 40 | Set-Content -Path $settings -Encoding utf8
   Remove-Item $log -Force -ErrorAction SilentlyContinue
 
@@ -110,7 +123,31 @@ try {
   Start-Sleep -Seconds 12
   if (-not (Get-Shot "1-folded.png")) { $failed += "folded: the three minis aren't on screen" }
 
-  if (Wait-Log "island: asleep (" 1 $SleepWithin) {
+  if ($Shape -eq "pill") {
+    # A click in the pill's middle opens it: the morph, then the open island.
+    [System.Windows.Forms.Cursor]::Position = New-Object System.Drawing.Point ([int]($screen.Width / 2)), ([int](23 * $zoom))
+    Start-Sleep -Milliseconds 300
+    [MinisWin]::mouse_event(0x0002, 0, 0, 0, [System.UIntPtr]::Zero)
+    [MinisWin]::mouse_event(0x0004, 0, 0, 0, [System.UIntPtr]::Zero)
+    Start-Sleep -Milliseconds 1800
+    $tall = [int][math]::Min(360 * $zoom, $screen.Height)
+    $bmp = New-Object System.Drawing.Bitmap $shotW, $tall
+    $g = [System.Drawing.Graphics]::FromImage($bmp)
+    $g.CopyFromScreen($shotX, 0, 0, 0, $bmp.Size)
+    $g.Dispose()
+    $bmp.Save((Join-Path $OutDir "4-expanded.png"))
+    # Open: something lit well below where the folded pill ends.
+    $lit = 0
+    for ($y = [int](60 * $zoom); $y -lt [int](200 * $zoom); $y += 4) {
+      for ($x = [int]($cx - 200 * $zoom); $x -lt [int]($cx + 200 * $zoom); $x += 4) {
+        $p = $bmp.GetPixel($x, $y)
+        if ([math]::Abs($p.R - $p.G) -gt 0 -or $p.R -gt 30) { $lit++ }
+      }
+    }
+    $bmp.Dispose()
+    Write-Host "  4-expanded: $lit sampled px drawn below the folded pill"
+    [System.Windows.Forms.Cursor]::Position = $away
+  } elseif (Wait-Log "island: asleep (" 1 $SleepWithin) {
     Start-Sleep -Seconds 2
     if (-not (Get-Shot "2-asleep.png")) { $failed += "asleep: the stand-in has no minis" }
     $woke = Count-Log "island: awake after"
@@ -135,8 +172,8 @@ if (Test-Path $log) {
   Select-String -Path $log -Pattern "island: minis|island: (falling )?asleep|island: awak|island: waking" | Select-Object -Last 12 | ForEach-Object { Write-Host "  $($_.Line)" }
 }
 if ($env:GITHUB_STEP_SUMMARY) {
-  "### Little Groovys on the closed island" | Out-File -Append $env:GITHUB_STEP_SUMMARY
-  $(if ($failed.Count) { "- " + ($failed -join "`n- ") } else { "Night, Ember and Frost shown folded, asleep and woken (artifact island-minis)." }) | Out-File -Append $env:GITHUB_STEP_SUMMARY
+  $(if ($Shape -eq "pill") { "### The island pill, folded and open" } else { "### Little Groovys on the closed island" }) | Out-File -Append $env:GITHUB_STEP_SUMMARY
+  $(if ($failed.Count) { "- " + ($failed -join "`n- ") } else { if ($Shape -eq "pill") { "Night, Ember and Frost in the folded pill, then the pill opened (artifact island-pill)." } else { "Night, Ember and Frost shown folded, asleep and woken (artifact island-minis)." } }) | Out-File -Append $env:GITHUB_STEP_SUMMARY
 }
 if ($failed.Count) { throw ($failed -join "; ") }
 Write-Host "the three look minis show on the closed island"

@@ -237,6 +237,23 @@ jobs:
           retention-days: 3
           if-no-files-found: ignore
 
+      # The island pill (Settings -> Island -> Shape -> Pill, the default for
+      # new installs): folded with the three look minis, then clicked open.
+      # Report only, like the minis step above.
+      - name: The island pill, folded and open (report only)
+        continue-on-error: true
+        shell: pwsh
+        run: ./scripts/minis-test.ps1 -Exe release/test/groovy.exe -OutDir pill-shots -Shape pill
+
+      - name: Upload the island pill screenshots
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: island-pill
+          path: windows/pill-shots/
+          retention-days: 3
+          if-no-files-found: ignore
+
       # Round 4A item 3: idle under 150 MB with Settings open too. Reports the
       # total with Settings in use, left unfocused, and after it closes itself.
       - name: Idle with Settings open, left unfocused, and closed after sitting unused
