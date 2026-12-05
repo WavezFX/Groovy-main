@@ -24106,6 +24106,39 @@
    "pt-BR": "Entrar com seu plano",
    "ru": "Войти с вашим тарифом",
    "id": "Masuk dengan paket Anda"
+  },
+  "The closed island's corner": {
+   "zh-Hans": "关闭的岛的角落",
+   "hi": "बंद आइलैंड का कोना",
+   "es": "La esquina de la isla cerrada",
+   "ar": "زاوية الجزيرة المغلقة",
+   "fr": "Le coin de l’île fermée",
+   "bn": "বন্ধ আইল্যান্ডের কোণ",
+   "pt-BR": "O canto da ilha fechada",
+   "ru": "Угол закрытого острова",
+   "id": "Sudut pulau yang tertutup"
+  },
+  "Task minis appear while something runs.": {
+   "zh-Hans": "有任务运行时，任务小 Groovy 才会出现。",
+   "hi": "काम के छोटे Groovy तभी दिखते हैं जब कुछ चल रहा हो।",
+   "es": "Los Groovys de tareas aparecen mientras algo está en curso.",
+   "ar": "تظهر Groovy المهام الصغيرة أثناء تشغيل شيء ما.",
+   "fr": "Les petits Groovy des tâches apparaissent quand quelque chose tourne.",
+   "bn": "কিছু চলার সময়ই কাজের ছোট Groovy দেখা যায়।",
+   "pt-BR": "Os Groovys de tarefas aparecem enquanto algo está em andamento.",
+   "ru": "Маленькие Groovy задач появляются, пока что-то выполняется.",
+   "id": "Groovy kecil tugas muncul saat ada yang berjalan."
+  },
+  "Nothing shows in the corner.": {
+   "zh-Hans": "角落里什么也不显示。",
+   "hi": "कोने में कुछ नहीं दिखता।",
+   "es": "No se muestra nada en la esquina.",
+   "ar": "لا يظهر شيء في الزاوية.",
+   "fr": "Rien ne s’affiche dans le coin.",
+   "bn": "কোণে কিছুই দেখা যায় না।",
+   "pt-BR": "Nada aparece no canto.",
+   "ru": "В углу ничего не показывается.",
+   "id": "Tidak ada yang tampil di sudut."
   }
  }
 }

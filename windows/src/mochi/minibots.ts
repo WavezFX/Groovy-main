@@ -33,6 +33,12 @@ interface Mini {
 
 const minis = new Map<HTMLCanvasElement, Mini>();
 
+/** Starts the frame loop that ticks the minis (the island's); set by the island. */
+let onRedraw: () => void = () => {};
+export function onMiniRedraw(start: () => void) {
+  onRedraw = start;
+}
+
 /** Device pixels per CSS pixel, capped at 2 so a mini never costs much to draw. */
 const ratio = () => Math.min(2, window.devicePixelRatio || 1);
 
@@ -51,6 +57,12 @@ export function createMiniBot(task: MiniSource, bodySize: number, dancing?: () =
   canvas.width = canvas.height = Math.round(size * ratio());
   canvas.style.width = canvas.style.height = `${size}px`;
   slot.append(canvas);
+  // A canvas whose pixels the browser dropped (a lost context, the island's
+  // webview suspended and resumed) comes back blank: draw it once more.
+  canvas.addEventListener("contextrestored", () => {
+    redrawQuietMinis();
+    onRedraw();
+  });
 
   const engine = new BotEngine();
   engine.isMini = true;
@@ -89,6 +101,15 @@ export function syncMiniBotStates(tasks: MiniSource[]) {
     m.engine.setState(task.state);
     m.engine.bodyColor = hexToRGB(task.color);
   }
+}
+
+/**
+ * Every quiet mini draws one settled frame at the next tick, without moving:
+ * after the island wakes from sleep or the page is shown again, whose canvases
+ * may have come back blank. One frame each, then still again.
+ */
+export function redrawQuietMinis() {
+  for (const [canvas, m] of minis) if (m.quiet && canvas.isConnected) m.stale = true;
 }
 
 /** Whether a quiet mini is still moving (the frame loop keeps going for it). */

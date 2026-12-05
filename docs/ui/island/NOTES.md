@@ -30,6 +30,14 @@ The owner's four island requests. Screenshots in this folder were rendered headl
 - Page dots work in every state (above); keys for pages; Escape goes back before it closes.
 - Mini buttons are real buttons with `aria-label`s and a focus ring; the corner is a labelled toolbar.
 
+## 5. Minis fix (branch groovy-ai-minis-fix, 5 Dec 2026)
+- **The owner's report** (`owner-report-no-minis.png`): the folded island with nothing in its corner, the switches seemingly doing nothing.
+- **Ruled out, with evidence:** the save → settings-changed → island path (headless, the real page with a mocked Tauri bus firing the real `settings-changed` handler: Looks on → 3 minis drawn, off → 0); Rust carries `islandMinis` both ways (new test); `State.mode` is `compact` when folded and nothing hides `#mini-grid` (no glass rule, inside the window and its region); the switch flips its class and `aria-pressed`.
+- **Causes:** (e) with only Tasks on (the default) and nothing running, the corner is empty by design, and Settings didn't say so. (a, Windows) quiet minis are drawn once and never again at rest; a canvas that comes back blank after the island's webview is suspended and resumed (island sleep) or hidden stays blank, while the big Groovy is redrawn on wake.
+- **Fix:** `redrawQuietMinis()` (one settled frame, no movement) on `island-woke`, when the page becomes visible, and on a canvas's `contextrestored`. Settings shows a preview of the corner under the switches and "Task minis appear while something runs."
+- **Cost at rest:** 0 frames in 1 s with three minis shown (`scripts/minis-check.mjs`); one frame per wake.
+- Screens: `minis-fix-1-folded-looks-on.png`, `minis-fix-2-folded-looks-off.png`, `minis-fix-3-folded-looks-on.png`, `minis-fix-4-settings-looks-off.png`, `minis-fix-5-settings-looks-on.png`. CI's Windows shots (folded, asleep, woken): `ci-minis-*.png` when downloaded.
+
 ## Not done / to check on Windows
 - Moving the island to another monitor applies the new screen's cap at the next open or view change, not mid-animation.
 - The minis' label uses the compact island's middle; on a very narrow island (Compact width 288) long names are cut with an ellipsis at 150 px.

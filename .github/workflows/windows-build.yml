@@ -221,6 +221,22 @@ jobs:
         shell: pwsh
         run: ./scripts/sleep-test.ps1 -Exe release/test/groovy.exe -OutDir sleep-shots
 
+      # The little Groovys on the closed island (the owner, Dec 2026): Looks on,
+      # the island folded, asleep and woken, photographed for the owner.
+      - name: Little Groovys show on the closed island (report only)
+        continue-on-error: true
+        shell: pwsh
+        run: ./scripts/minis-test.ps1 -Exe release/test/groovy.exe -OutDir minis-shots
+
+      - name: Upload the little Groovys screenshots
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: island-minis
+          path: windows/minis-shots/
+          retention-days: 3
+          if-no-files-found: ignore
+
       # Round 4A item 3: idle under 150 MB with Settings open too. Reports the
       # total with Settings in use, left unfocused, and after it closes itself.
       - name: Idle with Settings open, left unfocused, and closed after sitting unused

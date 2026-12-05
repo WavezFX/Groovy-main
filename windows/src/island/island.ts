@@ -25,7 +25,7 @@ import { BotEngine } from "../mochi/engine";
 import { SEED_ISLAND, SeedIntro, seedKind } from "../mochi/seed";
 import { MOTION, duration, easeOut } from "../core/motion";
 import { DebouncedSave, chooseLook, shownLook } from "../core/lookchoice";
-import { createMiniBot, miniBotsMoving, pruneMiniBots, syncMiniBotStates, tickMiniBots } from "../mochi/minibots";
+import { createMiniBot, miniBotsMoving, pruneMiniBots, onMiniRedraw, redrawQuietMinis, syncMiniBotStates, tickMiniBots } from "../mochi/minibots";
 import { parseSkin } from "../mochi/skins";
 import { clearSlot, currentWardrobe, tryOn, wear } from "../mochi/appearance";
 import { VoiceHost } from "./voice";
@@ -233,7 +233,18 @@ export class Island {
     // Reminders come due in Rust (tasks.rs), once each.
     void onEvent<TaskItem>("reminder", (task) => this.showReminder(task));
     // Back from sleep (round 4F item 1): draw once, then rest again.
-    void onEvent<number>("island-woke", () => this.ensureRunning());
+    // The corner's quiet minis draw one frame again too: a resumed webview may
+    // have dropped their pixels, and they don't redraw at rest.
+    onMiniRedraw(() => this.ensureRunning());
+    void onEvent<number>("island-woke", () => {
+      redrawQuietMinis();
+      this.ensureRunning();
+    });
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState !== "visible") return;
+      redrawQuietMinis();
+      this.ensureRunning();
+    });
     const endReminder = () => {
       State.reminderDue = null;
       State.notify();
@@ -1831,6 +1842,9 @@ export class Island {
       }
       this.miniGrid.classList.toggle("one-row", shown.length + (more > 0 ? 1 : 0) <= 3);
       pruneMiniBots();
+      // One line per change of what the corner shows (rare): CI's minis step reads it.
+      const prefs = parseMiniPrefs(State.settings.islandMinis);
+      void Bridge.log(`island: minis ${shown.length}${more > 0 ? ` +${more}` : ""} (tasks ${prefs.tasks ? "on" : "off"}, looks ${prefs.looks ? "on" : "off"})${shown.length ? `: ${shown.map((m) => m.key).join(", ")}` : ""}`);
     }
     // Names and states change without a rebuild: the labels read them fresh.
     for (const b of Array.from(this.miniGrid.children) as HTMLElement[]) {

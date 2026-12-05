@@ -16,6 +16,8 @@ import { btn, statusPill, toggle } from "../hub/ui";
 import { DEPTHS, parseDepth, parseMiniPrefs, type IslandDepth } from "../core/islandprefs";
 import { tileColor, tileMark, tileName, tilesCard } from "./tilesgrid";
 import { board, islandScene } from "../hub/board";
+import { parseSkin } from "../mochi/skins";
+import { minisPreview } from "./minispreview";
 
 export const ISLAND_STRINGS = {
   tiles: N_("Tiles"),
@@ -161,16 +163,23 @@ export async function islandPage(settings: Settings, save: () => Promise<void> |
     }
     // Which little Groovys show: tasks on, looks off unless chosen.
     const minis = parseMiniPrefs(settings.islandMinis);
+    // A preview of the corner beside them, so each switch shows what it does.
+    const previewSlot = h("div", { class: "hub-i-minis-slot" });
+    const showPreview = () => {
+      clear(previewSlot);
+      previewSlot.append(minisPreview(settings.islandMinis, parseSkin(settings.groovyLook)));
+    };
+    const setMinis = (key: "tasks" | "looks", v: boolean) => {
+      settings.islandMinis = { ...parseMiniPrefs(settings.islandMinis), [key]: v };
+      void save();
+      showPreview();
+    };
     const minisCtl = h("div", { class: "hub-i-minis" },
-      h("label", {}, h("span", { text: t(ISLAND_STRINGS.minisTasks) }), toggle(minis.tasks, (v) => {
-        settings.islandMinis = { ...parseMiniPrefs(settings.islandMinis), tasks: v };
-        void save();
-      })),
-      h("label", {}, h("span", { text: t(ISLAND_STRINGS.minisLooks) }), toggle(minis.looks, (v) => {
-        settings.islandMinis = { ...parseMiniPrefs(settings.islandMinis), looks: v };
-        void save();
-      })),
+      h("label", {}, h("span", { text: t(ISLAND_STRINGS.minisTasks) }), toggle(minis.tasks, (v) => setMinis("tasks", v))),
+      h("label", {}, h("span", { text: t(ISLAND_STRINGS.minisLooks) }), toggle(minis.looks, (v) => setMinis("looks", v))),
+      previewSlot,
     );
+    showPreview();
     clear(glassSlot);
     glassSlot.append(seg);
     const feel = h("div", { class: "hub-card hub-b-list" },

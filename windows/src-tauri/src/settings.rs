@@ -1637,4 +1637,20 @@ mod tests {
         assert_eq!(std::fs::read(&file).unwrap(), CUSTOM.as_bytes());
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    /// Settings → Island → Looks (the owner, Dec 2026): what the settings
+    /// window saves (camelCase) is read whole, and what Rust sends back to the
+    /// island as settings-changed (the whole Settings) carries the choice.
+    #[test]
+    fn the_minis_choice_goes_from_the_save_to_settings_changed() {
+        let mut sent = serde_json::to_value(Settings::default()).unwrap();
+        sent["islandMinis"] = json!({ "tasks": true, "looks": true });
+        let saved: Settings = serde_json::from_value(sent).unwrap();
+        assert_eq!(saved.island_minis, IslandMinis { tasks: true, looks: true });
+        let emitted = serde_json::to_value(&saved).unwrap();
+        assert_eq!(emitted["islandMinis"], json!({ "tasks": true, "looks": true }));
+        // Off again, and a half-written choice keeps the other default.
+        let off: Settings = serde_json::from_value(json!({ "islandMinis": { "looks": false } })).unwrap();
+        assert_eq!(off.island_minis, IslandMinis { tasks: true, looks: false });
+    }
 }
