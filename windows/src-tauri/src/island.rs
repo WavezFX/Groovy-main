@@ -489,6 +489,18 @@ static FOLDED: Mutex<(f64, f64)> = Mutex::new((pill_place::PILL_W, pill_place::P
 static ANCHOR: Mutex<Anchor> = Mutex::new(Anchor { h: Side::Centre, v: Edge::Top });
 /// A drag in progress: the pill's centre and the cursor when it started (physical).
 static DRAG: Mutex<Option<((f64, f64), (f64, f64))>> = Mutex::new(None);
+/// Where the cursor poll last saw the left button go down (physical), and when.
+/// A drag is measured from there: the page's "start" arrives a frame or two
+/// later, when the pointer may already have moved (CI's quick drag lagged 17 px).
+static PRESSED_AT: Mutex<Option<((f64, f64), std::time::Instant)>> = Mutex::new(None);
+
+/// The press a drag starting now began with: the poll's, if recent, else `now`.
+fn press_point(now: (f64, f64)) -> (f64, f64) {
+    match *PRESSED_AT.lock().unwrap() {
+        Some((p, at)) if at.elapsed() < Duration::from_millis(1500) => p,
+        _ => now,
+    }
+}
 
 pub fn anchor() -> Anchor {
     *ANCHOR.lock().unwrap()
@@ -626,7 +638,8 @@ pub fn drag(app: &AppHandle, phase: &str, free: bool, page: (f64, f64)) {
         (page.0 * s, page.1 * s)
     });
     if phase == "start" {
-        *DRAG.lock().unwrap() = pill_centre(app).map(|c| (c, cursor));
+        let pressed = press_point(cursor);
+        *DRAG.lock().unwrap() = pill_centre(app).map(|c| (c, pressed));
         return;
     }
     let Some((c0, k0)) = *DRAG.lock().unwrap() else { return };
@@ -891,6 +904,7 @@ pub fn spawn_cursor_poll(app: AppHandle, gate: Arc<PollGate>) {
                 // to catch a click away.
                 wait = if !pressed && cursor_far(x, y, size) { period * 3 } else { period };
                 if pressed && !was_pressed {
+                    *PRESSED_AT.lock().unwrap() = Some(((cx, cy), std::time::Instant::now()));
                     let r = *gate.rect.lock().unwrap();
                     let on = r.hit(x, y, 0.0);
                     if !on {

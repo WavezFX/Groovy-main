@@ -175,4 +175,5 @@ landed on Groovy, so it opened his wardrobe).
   page, the window played by `#root` from a copy of pill_place.rs's maths);
   `move/rim-before-after.png` (the `.pill` rule that also hit the island).
   On Windows, CI's pill step drags it to the bottom-right corner and opens it
-  there (`5-moved-folded.png`, `6-moved-open.png` in artifact `island-pill`).
+  there (`5-moved-folded.png`, `6-moved-open.png` in artifact `island-pill`;
+  from build 47654196807: `move/ci-moved-folded.png`, `move/ci-moved-open.png`).
