@@ -482,7 +482,10 @@ mod os {
                 data: &mut policy as *mut AccentPolicy as *mut _,
                 size: std::mem::size_of::<AccentPolicy>(),
             };
-            set(hwnd, &mut data).as_bool()
+            let took = set(hwnd, &mut data).as_bool();
+            // A new accent can bring the frame back: no border in the accent colour.
+            crate::platform::no_frame_border_hwnd(hwnd.0 as isize);
+            took
         }
     }
 

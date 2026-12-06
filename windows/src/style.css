@@ -886,7 +886,10 @@ body:not(.glass) #island.pill {
   padding: 0 8px;
 }
 
-.pill {
+/* A service pill. Not the island when its shape is Pill (#island.pill, pill
+   move): this rule gave it a white rim, a transform transition that lagged its
+   anchor, and the corner's minis a 7 px shift. */
+.pill:not(#island) {
   position: relative;
   height: 28px;
   border-radius: 999px;
@@ -899,11 +902,11 @@ body:not(.glass) #island.pill {
     box-shadow 0.18s, filter 0.18s;
 }
 
-.pill .mini {
+.pill:not(#island) .mini {
   margin-left: 7px;
 }
 
-.pill:hover {
+.pill:not(#island):hover {
   transform: scale(1.04);
   filter: brightness(1.06);
 }
@@ -3513,9 +3516,24 @@ html[data-dir="rtl"] #views :is(.bubble, .reply .md-p, .reply .md-h, .reply .md-
    core/glass.ts: the Glass strength setting and the backdrop's brightness),
    a thin light rim and a soft top highlight. With no blur at all the tint is
    opaque enough that nothing behind can be read. ── */
-/* Round 3D item 10: the operating state, subtly on the island's rim. */
+/* Round 3D item 10: the operating state, subtly. Conversation: Groovy's green
+   on the rim while you talk. Offline: a small neutral dot at the top centre,
+   never a coloured line round the island (pill move, 6 Dec 2026: the old
+   amber rim, rgba(245, 184, 75, 0.5) over black = #7b5c26, was the gold
+   outline in docs/ui/island/owner-report-no-minis.png; tests/outline.test.mjs). */
 body[data-run="conversation"] #island { outline: 1px solid rgba(70, 235, 120, 0.45); outline-offset: -1px; }
-body[data-run="offline"] #island { outline: 1px solid rgba(245, 184, 75, 0.5); outline-offset: -1px; }
+body[data-run="offline"] #island-clip::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  left: 50%;
+  width: 4px;
+  height: 4px;
+  margin-left: -2px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.42);
+  pointer-events: none;
+}
 
 /* The island's glass per strength: views/glass.css (shared with the Settings preview). */
 body.glass .home-card,

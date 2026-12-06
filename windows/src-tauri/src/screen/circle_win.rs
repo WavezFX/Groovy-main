@@ -105,6 +105,7 @@ unsafe fn window() {
         return answer(None);
     };
     CURRENT.store(hwnd.0 as isize, Ordering::SeqCst);
+    crate::platform::no_frame_border_hwnd(hwnd.0 as isize);
     let _ = SetLayeredWindowAttributes(hwnd, COLORREF(0), 70, LWA_ALPHA);
     let _ = ShowWindow(hwnd, SW_SHOW);
     let _ = SetForegroundWindow(hwnd);

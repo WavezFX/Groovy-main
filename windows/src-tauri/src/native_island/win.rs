@@ -184,6 +184,8 @@ pub fn create(cfg: Config) -> bool {
             let _ = DestroyWindow(hwnd);
             return false;
         };
+        // No accent-coloured border from Windows 11 (pill move).
+        crate::platform::no_frame_border_hwnd(hwnd.0 as isize);
         let text_size = ((250.0 * scale) as u32, (26.0 * scale) as u32);
         let Some((text_dc, text_bitmap, text_bits)) = section(text_size.0, text_size.1) else {
             let _ = DestroyWindow(hwnd);

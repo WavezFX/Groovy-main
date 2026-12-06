@@ -1394,15 +1394,23 @@ pub(crate) fn prepare_island_window(handle: &AppHandle, win: &tauri::WebviewWind
     // Where Tauri takes the drop itself (Linux), its paths are the
     // ones ingest_file may copy (files.rs).
     let moved = handle.state::<Shared>().gate.clone();
+    let framed = win.clone();
     win.on_window_event(move |event| match event {
         tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) => {
             files::allow_dropped(paths.iter().map(|p| p.to_string_lossy().to_string()));
         }
+        // A new DPI rebuilds the frame: no accent border again (pill move).
+        tauri::WindowEvent::ScaleFactorChanged { .. } => {
+            platform::no_frame_border(&framed);
+            moved.geometry_changed();
+        }
         // The cursor poll's cached geometry (island.rs) is read again.
-        tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_) | tauri::WindowEvent::ScaleFactorChanged { .. } => moved.geometry_changed(),
+        tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_) => moved.geometry_changed(),
         _ => {}
     });
     platform::make_non_activating(win);
+    // Windows 11 draws no accent-coloured 1 px border round the island.
+    platform::no_frame_border(win);
     resources::webview::trim(win);
     #[cfg(windows)]
     webview_drop::install(handle);

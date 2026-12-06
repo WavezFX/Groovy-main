@@ -527,6 +527,9 @@ fn start_pointer_watch() {
 /// Window opacity is Windows-only (Settings' fade); the page's own fade covers Linux.
 pub fn set_window_alpha(_win: &WebviewWindow, _alpha: Option<u8>) {}
 
+/// Windows 11's accent border (platform/windows.rs); nothing to turn off here.
+pub fn no_frame_border(_win: &WebviewWindow) {}
+
 pub fn apps_dark() -> bool {
     true
 }

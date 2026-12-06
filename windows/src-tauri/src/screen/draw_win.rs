@@ -99,6 +99,7 @@ unsafe fn run(area: (i32, i32, i32, i32), ms: u32) {
         return;
     };
     CURRENT.store(hwnd.0 as isize, Ordering::SeqCst);
+    crate::platform::no_frame_border_hwnd(hwnd.0 as isize);
     let _ = SetLayeredWindowAttributes(hwnd, COLORREF(KEY), 235, LWA_COLORKEY | LWA_ALPHA);
     let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
     SetTimer(Some(hwnd), 1, ms, None);

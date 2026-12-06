@@ -427,6 +427,41 @@ pub fn set_window_alpha(win: &WebviewWindow, alpha: Option<u8>) {
     }
 }
 
+/// No system border round a frameless window (pill move, 6 Dec 2026). With
+/// "Show accent colour on title bars and window borders" on, Windows 11
+/// (build 22000+) draws a 1 px border in the accent colour round top-level
+/// windows; DWMWA_BORDER_COLOR = DWMWA_COLOR_NONE turns it off. dwmapi is
+/// looked up at run time, so an older Windows (which has no such border and
+/// refuses the attribute) is a harmless no-op. Safe to call again whenever
+/// the frame may have been rebuilt.
+pub fn no_frame_border_hwnd(raw: isize) {
+    use ::windows::core::s;
+    use ::windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
+    type SetAttr = unsafe extern "system" fn(HWND, u32, *const core::ffi::c_void, u32) -> i32;
+    if raw == 0 {
+        return;
+    }
+    static SET: std::sync::OnceLock<Option<SetAttr>> = std::sync::OnceLock::new();
+    let set = SET.get_or_init(|| unsafe {
+        let module = LoadLibraryW(w!("dwmapi.dll")).ok()?;
+        let proc = GetProcAddress(module, s!("DwmSetWindowAttribute"))?;
+        Some(std::mem::transmute::<unsafe extern "system" fn() -> isize, SetAttr>(proc))
+    });
+    if let Some(set) = set {
+        let none: u32 = super::DWMWA_COLOR_NONE;
+        unsafe {
+            let _ = set(HWND(raw as *mut _), super::DWMWA_BORDER_COLOR, &none as *const u32 as *const _, 4);
+        }
+    }
+}
+
+/// `no_frame_border_hwnd` for a Tauri window.
+pub fn no_frame_border(win: &WebviewWindow) {
+    if let Some(hwnd) = hwnd_of(win) {
+        no_frame_border_hwnd(hwnd.0 as isize);
+    }
+}
+
 /// Windows' apps are in dark mode (Settings → Personalisation → Colours).
 pub fn apps_dark() -> bool {
     use ::windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD};

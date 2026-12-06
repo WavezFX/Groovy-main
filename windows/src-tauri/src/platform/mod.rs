@@ -20,6 +20,13 @@ mod linux_focus;
 #[cfg(target_os = "linux")]
 pub use self::linux_focus::{focus_session_window, process_ancestors, window_owners};
 
+/// DwmSetWindowAttribute's border colour (Windows 11, build 22000+) and the
+/// value that means "no border at all" (platform/windows.rs no_frame_border).
+#[cfg_attr(not(windows), allow(dead_code))]
+pub const DWMWA_BORDER_COLOR: u32 = 34;
+#[cfg_attr(not(windows), allow(dead_code))]
+pub const DWMWA_COLOR_NONE: u32 = 0xFFFF_FFFE;
+
 /// Wall-clock time in the user's time zone, for log lines and backup names.
 pub struct LocalTime {
     pub year: u32,

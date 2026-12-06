@@ -494,6 +494,7 @@ mod os {
             None,
         )
         .ok()?;
+        crate::platform::no_frame_border_hwnd(hwnd.0 as isize);
         let dc = CreateCompatibleDC(None);
         let mut bits: *mut std::ffi::c_void = std::ptr::null_mut();
         let Ok(bitmap) = CreateDIBSection(Some(dc), &dib(w, h), DIB_RGB_COLORS, &mut bits, None, 0) else {

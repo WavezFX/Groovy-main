@@ -383,7 +383,11 @@ fn create_window(app: &AppHandle, _mode: DesktopMode) -> Option<WebviewWindow> {
     }
     let built = builder.build();
     match built {
-        Ok(win) => Some(win),
+        Ok(win) => {
+            // No accent-coloured border from Windows 11 round him (pill move).
+            crate::platform::no_frame_border(&win);
+            Some(win)
+        }
         Err(err) => {
             crate::log::line(format!("desktop Groovy window failed: {err}"));
             None
