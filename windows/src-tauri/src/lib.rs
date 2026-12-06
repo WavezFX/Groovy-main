@@ -194,8 +194,13 @@ fn save_settings(app: AppHandle, shared: State<Shared>, settings: Settings) {
         let mut settings = settings.clone();
         settings.assistant = settings.assistant.sanitised();
         settings.desktop_mochi = current.desktop_mochi.clone();
-        // So is where the island sits along the top (island_move).
+        // So is where the island sits along the top (island_move), and where
+        // the pill was dragged (pill_drag), unless the display it lives on
+        // was changed: then it starts again at that display's top centre.
         settings.island_x = current.island_x;
+        settings.island_position = if screen_changed { None } else { current.island_position.clone() };
+        // The once-only move to Pill is never undone by a window's older copy.
+        settings.pill_default = current.pill_default || settings.pill_default;
         // Same for the phone link: only its own commands turn it on or off.
         settings.phone_link = current.phone_link;
         settings.phone_chat = current.phone_chat;
@@ -1476,6 +1481,13 @@ pub fn run() {
     if !first_run && !loaded.hover_default {
         loaded.open_on_hover = true;
         loaded.hover_default = true;
+        if let Err(e) = settings::save(&loaded) {
+            log::line(format!("could not save settings: {e}"));
+        }
+    }
+    // Pill move (6 Dec 2026): Pill is everyone's island, once; a Classic chosen after stays.
+    if !first_run && settings::make_pill_default(&mut loaded) {
+        log::line("island shape: Pill is now the default (moved once; Classic stays available in Settings)");
         if let Err(e) = settings::save(&loaded) {
             log::line(format!("could not save settings: {e}"));
         }

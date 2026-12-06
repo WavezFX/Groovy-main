@@ -105,6 +105,8 @@ const INTERNAL = {
   closeOnLeaveOffered: "a one-time notice was shown",
   bargeInDefault: "a one-time default was applied",
   hoverDefault: "a one-time default was applied",
+  pillDefault: "a one-time default was applied (Pill for everyone, pill move)",
+  islandPosition: "where the pill sits: set by dragging it, its menu, double-click or the arrow keys",
   growth: "the single growth record of earlier versions: moved once to the look he wears (checked below)",
   growths: "each look's growth, counted by the growth clock",
   seasonalEarned: "seasonal wardrobe items earned while Groovy ran in their season",
@@ -113,7 +115,7 @@ const INTERNAL = {
 };
 
 /** The keys the Rust struct has that the page's Settings type doesn't list (Rust keeps them). */
-const RUST_ONLY = ["islandX", "desktopMochi", "phoneLink", "phoneChat", "phoneChatModels", "phoneDetails", "phoneAnswers", "phoneDiffs", "phoneUsage", "phoneServices", "phoneRelay", "phoneRelayUrl"];
+const RUST_ONLY = ["islandX", "pillDefault", "islandPosition", "desktopMochi", "phoneLink", "phoneChat", "phoneChatModels", "phoneDetails", "phoneAnswers", "phoneDiffs", "phoneUsage", "phoneServices", "phoneRelay", "phoneRelayUrl"];
 
 const pageExists = (place) => {
   const [id, tab] = place.split(":");

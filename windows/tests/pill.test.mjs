@@ -1,8 +1,8 @@
 // The island's Pill shape (the owner, Dec 2026): a small floating capsule with
 // squircle corners that grows into the open island. Checks the geometry and
 // the squircle path at several sizes, the hit bounds (the same as Rust's
-// island.rs / squircle.rs), the morph's order, the setting's migration (an
-// existing settings file stays Classic, a new install gets Pill) and the
+// island.rs / squircle.rs), the morph's order, the setting's migration
+// (Pill for everyone, moved once; a Classic chosen afterwards stays) and the
 // Settings row that switches it.
 
 import { test } from "node:test";
@@ -154,17 +154,23 @@ test("the overshoot is small, lands exactly, and the window makes room for it", 
   assert.ok(700 * (1 + PILL_OVERSHOOT) <= 720);
 });
 
-test("the setting: anything but pill is Classic; a new install's defaults are Pill", async () => {
-  assert.equal(parseShape(undefined), "classic", "an existing settings file has none");
-  assert.equal(parseShape("classic"), "classic");
-  assert.equal(parseShape("round"), "classic");
+test("the setting: Pill for everyone, Classic only when chosen (pill move)", async () => {
+  assert.equal(parseShape(undefined), "pill", "a settings file without a shape: Pill");
+  assert.equal(parseShape("classic"), "classic", "chosen in Settings");
+  assert.equal(parseShape("round"), "pill");
   assert.equal(parseShape("pill"), "pill");
   const { DEFAULT_SETTINGS } = await import("../src/core/state.ts");
   assert.equal(DEFAULT_SETTINGS.islandShape, "pill");
-  // Rust: Settings::default() is pill, a file without the field classic.
+  // Rust: Settings::default() is pill, a file without the field too, and every
+  // install from before is moved to Pill once (pillDefault), so a Classic
+  // chosen afterwards stays.
   const rust = readFileSync(new URL("../src-tauri/src/settings.rs", import.meta.url), "utf8");
-  assert.match(rust, /#\[serde\(default = "classic_shape"\)\]\s*pub island_shape: String/);
+  assert.doesNotMatch(rust, /classic_shape/);
   assert.match(rust, /island_shape: "pill"\.into\(\)/);
+  assert.match(rust, /#\[serde\(default\)\]\s*pub pill_default: bool/);
+  const lib = readFileSync(new URL("../src-tauri/src/lib.rs", import.meta.url), "utf8");
+  assert.match(lib, /!first_run && settings::make_pill_default\(&mut loaded\)/);
+  assert.match(lib, /settings\.pill_default = current\.pill_default \|\| settings\.pill_default/, "a window's older copy never undoes it");
   assert.equal(cornerShapeSupported(), false, "no CSS here: the clip-path fallback would be used");
 });
 
@@ -183,7 +189,10 @@ test("Settings → Island → Island shape switches it, with its preview", async
   root().append(page);
   const btn = (id) => page.find("button").find((b) => b.getAttribute("data-shape") === id);
   const preview = () => page.find(".hub-i-island")[0];
-  assert.equal(btn("classic").getAttribute("aria-checked"), "true", "an existing user is on Classic");
+  assert.equal(btn("pill").getAttribute("aria-checked"), "true", "no shape in the file: Pill");
+  assert.ok(preview().classList.contains("pill"));
+  btn("classic").fire("click");
+  assert.equal(settings.islandShape, "classic");
   assert.ok(!preview().classList.contains("pill"));
   btn("pill").fire("click");
   assert.equal(settings.islandShape, "pill");

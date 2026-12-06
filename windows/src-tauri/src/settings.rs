@@ -222,11 +222,19 @@ pub struct Settings {
     /// `mochi_outfit`: src/core/islandprefs.ts reads anything else as "normal".
     pub island_depth: String,
     /// The island's shape (the owner, Dec 2026, src/core/pill.ts): "pill", a
-    /// small floating squircle capsule, for new installs; "classic", the bar
-    /// hanging from the top edge, for every settings file written before it
-    /// (a missing field), so nobody's island changes shape by itself.
-    #[serde(default = "classic_shape")]
+    /// small floating squircle capsule, everyone's default (pill move, 6 Dec
+    /// 2026); "classic", the bar hanging from the top edge, when chosen in
+    /// Settings. A file without the field reads as Pill.
     pub island_shape: String,
+    /// Pill became everyone's default (pill move, 6 Dec 2026). A saved file
+    /// can't tell a Classic chosen in Settings from the old default (every
+    /// save wrote "classic"), so every existing install is moved to Pill once,
+    /// then this is set and a Classic chosen afterwards stays. Missing from a
+    /// file: false (not Default's true), so the move happens.
+    #[serde(default)]
+    pub pill_default: bool,
+    /// Where the pill was dragged (pill move): None at the top centre.
+    pub island_position: Option<IslandPosition>,
     /// Which little Groovys sit in the closed island's corner.
     pub island_minis: IslandMinis,
 }
@@ -361,14 +369,41 @@ impl Default for Settings {
             growth_rule: "days".into(),
             island_depth: "normal".into(),
             island_shape: "pill".into(),
+            pill_default: true,
+            island_position: None,
             island_minis: IslandMinis::default(),
         }
     }
 }
 
-/// An existing settings file without a shape keeps the island it had.
-fn classic_shape() -> String {
-    "classic".into()
+/// Where the moved pill sits (pill move, 6 Dec 2026): the display it is on
+/// (island.rs's `at:` key, the one "Island lives on" uses, found again after
+/// a rearrangement or a resolution change) and the folded pill's centre as
+/// fractions of that display's work area, so it comes back in the same place
+/// at any resolution or DPI and is clamped on screen if the display is gone.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct IslandPosition {
+    pub display: String,
+    pub x: f64,
+    pub y: f64,
+}
+
+impl Default for IslandPosition {
+    fn default() -> Self {
+        IslandPosition { display: String::new(), x: 0.5, y: 0.0 }
+    }
+}
+
+/// Once per install from before Pill was everyone's default: Pill, and the
+/// flag that says it was done. True when the settings changed (to be saved).
+pub fn make_pill_default(settings: &mut Settings) -> bool {
+    if settings.pill_default {
+        return false;
+    }
+    settings.pill_default = true;
+    settings.island_shape = "pill".into();
+    true
 }
 
 pub use crate::platform::{config_dir, local_dir};
@@ -873,7 +908,9 @@ mod tests {
   "wakeToName": true,
   "growthRule": "days",
   "islandDepth": "tall",
-  "islandShape": "pill",
+  "islandShape": "classic",
+  "pillDefault": false,
+  "islandPosition": { "display": "at:1920,0|DELL U2720Q|2560x1440", "x": 0.95, "y": 0.9 },
   "islandMinis": { "tasks": false, "looks": true, "alive": false }
 }"##;
 
@@ -958,20 +995,42 @@ mod tests {
     }
 
     #[test]
-    fn new_installs_get_the_pill_and_existing_users_keep_classic() {
+    fn everyone_gets_the_pill_once_and_a_classic_chosen_after_stays() {
         assert_eq!(Settings::default().island_shape, "pill");
-        // A file from before the setting (any field, no shape): Classic.
+        assert!(Settings::default().pill_default);
+        // A file from before the setting (any field, no shape): Pill.
         let old: Settings = serde_json::from_str(r#"{"islandDepth": "tall"}"#).unwrap();
-        assert_eq!(old.island_shape, "classic");
-        let empty: Settings = serde_json::from_str("{}").unwrap();
-        assert_eq!(empty.island_shape, "classic");
-        // A choice made is kept, both ways, and survives a save.
-        let pill: Settings = serde_json::from_str(r#"{"islandShape": "pill"}"#).unwrap();
-        assert_eq!(pill.island_shape, "pill");
+        assert_eq!(old.island_shape, "pill");
+        // A file that says Classic from before the migration (the old default
+        // or a choice: the file can't tell): moved to Pill once.
+        let mut before: Settings = serde_json::from_str(r#"{"islandShape": "classic"}"#).unwrap();
+        assert!(!before.pill_default);
+        assert!(make_pill_default(&mut before));
+        assert_eq!(before.island_shape, "pill");
+        assert!(before.pill_default);
+        // Classic chosen afterwards survives a save and every later start.
+        before.island_shape = "classic".into();
+        let mut after: Settings = serde_json::from_str(&serde_json::to_string(&before).unwrap()).unwrap();
+        assert!(!make_pill_default(&mut after));
+        assert_eq!(after.island_shape, "classic");
+        // A Pill choice is kept too.
+        let pill: Settings = serde_json::from_str(r#"{"islandShape": "pill", "pillDefault": true}"#).unwrap();
         let back: Settings = serde_json::from_str(&serde_json::to_string(&pill).unwrap()).unwrap();
         assert_eq!(back.island_shape, "pill");
-        let classic: Settings = serde_json::from_str(r#"{"islandShape": "classic"}"#).unwrap();
-        assert_eq!(classic.island_shape, "classic");
+    }
+
+    #[test]
+    fn the_pill_position_round_trips_and_defaults_to_the_top_centre() {
+        let d = Settings::default();
+        assert_eq!(d.island_position, None);
+        let mut s = d.clone();
+        s.island_position = Some(IslandPosition { display: "at:0,0|DELL|1920x1080".into(), x: 0.9, y: 0.95 });
+        let back: Settings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+        assert_eq!(back.island_position, s.island_position);
+        let json = serde_json::to_value(&s).unwrap();
+        assert_eq!(json["islandPosition"]["x"], 0.9);
+        let old: Settings = serde_json::from_str("{}").unwrap();
+        assert_eq!(old.island_position, None);
     }
 
     #[test]
@@ -1327,12 +1386,9 @@ mod tests {
                 .unwrap_or_else(|| panic!("a file without {key} was thrown away"));
             let mut expected = custom();
             // A one-time switch missing from a file is still to do.
-            let to_do = ["smallSpeechSet"].contains(&key.as_str());
-            // An older file keeps the island's shape it had: Classic.
+            let to_do = ["smallSpeechSet", "pillDefault"].contains(&key.as_str());
             expected[key] = if to_do {
                 json!(false)
-            } else if key == "islandShape" {
-                json!("classic")
             } else {
                 defaults()[key].clone()
             };
@@ -1640,6 +1696,8 @@ mod tests {
                 "growthRule",
                 "islandDepth",
                 "islandShape",
+                "pillDefault",
+                "islandPosition",
                 "islandMinis",
             ]
         );

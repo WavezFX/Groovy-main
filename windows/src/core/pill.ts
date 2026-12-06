@@ -21,9 +21,9 @@
 
 export type IslandShape = "classic" | "pill";
 
-/** Anything but "pill" is Classic: an older settings file has no shape. */
+/** Pill is everyone's island (pill move, 6 Dec 2026): anything but "classic", chosen in Settings, is the Pill. */
 export function parseShape(v: unknown): IslandShape {
-  return v === "pill" ? "pill" : "classic";
+  return v === "classic" ? "classic" : "pill";
 }
 
 /** How far under the top edge of the screen the pill floats. */
