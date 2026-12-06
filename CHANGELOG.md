@@ -162,6 +162,22 @@ Status words used below: **implemented** (code merged, unit-tested),
 - CI cargo cache holds only downloaded crates and is never saved after a
   cancelled run (a half-written cache broke run 8).
 
+### Island: the pill moves, and is everyone's island (6 Dec 2026)
+- **The Pill is now the default island for everyone.** Existing installs are
+  moved to the Pill once, on the first start of this version (the settings
+  file could not tell a Classic chosen in Settings from the old default).
+  Classic is still in Settings → Island → Island shape, and a Classic chosen
+  after this stays.
+- **Move the pill:** drag it anywhere on any screen; it snaps gently to the
+  edges, the corners and the top centre (hold Alt to place it freely), is
+  remembered per screen and opens away from the edges so it always fits.
+  Double-click, or right-click → "Move to top centre", to send it back;
+  right-click → "Hide for 1 hour" or "Hide until I call Groovy"; arrow keys
+  nudge it.
+- **No gold outline round the island:** the Offline state's amber rim is now
+  a small neutral dot, and Windows 11's accent-coloured window border is
+  turned off on Groovy's frameless windows.
+
 ### Known limitations
 - No GGUF model or llama.cpp runtime ships inside the installer: both are
   downloaded on request from Settings → Models (sizes shown before download).

@@ -50,6 +50,7 @@ import {
   PILL_BOT, PILL_GAP, PILL_HIT_MARGIN, PILL_MINI_INSET, PILL_MORPH_MS, PILL_OPEN_R, PILL_OVERSHOOT, PILL_W_ALONE,
   cornerShapeSupported, easeOutSoftBack, insideSquircle, morphPlan, parseShape, pillRadii, pillRestSize, squirclePath, type Leg,
 } from "../core/pill";
+import { DEFAULT_ANCHOR, PILL_DOUBLE_CLICK_MS, anchorStyle, anchoredRect, isDrag, nudgeFor, parseAnchor, type PillAnchor } from "../core/pillmove";
 import { capMinis, maxIslandHeight, miniItems, parseDepth, parseMiniPrefs, viewHeight, type LiveActivity, type MiniItem } from "../core/islandprefs";
 
 const BOT_OVERHANG = 40;
@@ -122,6 +123,16 @@ export class Island {
   private pillEdge: SVGPathElement | null = null;
   private pillEdgeSvg: SVGSVGElement | null = null;
   private lastClip = "";
+  /** How the island grows from a moved pill (pill move; Rust's pill_place.rs). */
+  private anchor: PillAnchor = DEFAULT_ANCHOR;
+  /** The anchor the island's CSS was last placed for ("" for Classic). */
+  private placedFor = "";
+  /** The folded pill's size as last told to Rust. */
+  private foldedSent = "";
+  /** Hidden away ("Hide for 1 hour", "Hide until I call Groovy"). */
+  private away = false;
+  /** When the folded pill was last clicked open (a second click soon after: double-click). */
+  private foldedClickAt = -Infinity;
 
   private engine = new BotEngine();
   /** Held open by a brain setup or a voice call (see the update loop). */
@@ -267,6 +278,15 @@ export class Island {
     };
     // Reminders come due in Rust (tasks.rs), once each.
     void onEvent<TaskItem>("reminder", (task) => this.showReminder(task));
+    // Moving the pill (pill move): which way it grows from where it was put,
+    // and whether it is hidden away for now.
+    void onEvent<unknown>("island-anchor", (a) => this.setAnchor(parseAnchor(a)));
+    void Bridge.islandAnchor().then((a) => a && this.setAnchor(parseAnchor(a)));
+    void onEvent<number | null>("island-away", () => {
+      this.away = true;
+      if (State.mode === "expanded") this.collapse();
+    });
+    void onEvent<null>("island-back", () => (this.away = false));
     // Back from sleep (round 4F item 1): draw once, then rest again.
     // The corner's quiet minis draw one frame again too: a resumed webview may
     // have dropped their pixels, and they don't redraw at rest.
@@ -765,6 +785,11 @@ export class Island {
     const prev = State.mode;
     if (mode === prev) return;
     State.mode = mode;
+    // Hidden away until called (pill move): anything that opens it is a call.
+    if (mode === "expanded" && this.away) {
+      this.away = false;
+      void Bridge.islandBack();
+    }
     if (mode === "expanded") Sound.play("open");
     if (prev === "expanded") {
       Sound.play("close");
@@ -1072,6 +1097,12 @@ export class Island {
     if (this.stripActive()) return { ...size, ry: size.r };
     if (State.mode === "compact") {
       const { w, h, rx, ry } = pillRestSize(this.miniShown.length);
+      // Rust places and snaps the folded pill by its size (pill_place.rs).
+      const folded = `${w}x${h}`;
+      if (folded !== this.foldedSent) {
+        this.foldedSent = folded;
+        void Bridge.pillFolded(w, h);
+      }
       return { w, h, r: rx, ry };
     }
     if (State.mode === "hidden") return { w: PILL_W_ALONE * 0.6, h: 0, r: PILL_OPEN_R, ry: PILL_OPEN_R };
@@ -1179,7 +1210,8 @@ export class Island {
     this.pill = pill;
     this.islandEl.classList.toggle("pill", pill);
     this.islandEl.classList.toggle("pill-clip", pill && !this.cornerShape);
-    this.islandEl.style.top = pill ? `${PILL_GAP}px` : "";
+    this.placedFor = "";
+    this.placeIsland();
     if (!pill) {
       this.islandEl.style.clipPath = "";
       this.lastClip = "";
@@ -1239,7 +1271,7 @@ export class Island {
     this.islandEl.style.width = `${w}px`;
     this.islandEl.style.height = `${hh}px`;
     this.islandEl.style.borderRadius = this.pill ? `${r}px / ${ry}px` : `0 0 ${r}px ${r}px`;
-    this.islandEl.style.transform = `translateX(-50%)`;
+    this.placeIsland();
     if (this.pill && !this.cornerShape) {
       // The squircle as a path, from this frame's size (only while it moves).
       const d = squirclePath(w, hh, r, ry);
@@ -1259,8 +1291,8 @@ export class Island {
     this.greetingCanvas.style.left = `${(w - EXPANDED_W) / 2}px`;
     this.uploadCanvas.el.style.left = `${(w - EXPANDED_W) / 2}px`;
 
-    const viewportW = window.innerWidth > 0 ? window.innerWidth : PANEL_W;
-    const rect = { x: (viewportW - w) / 2, y: this.pill ? PILL_GAP : 0, w, h: hh, r, ry };
+    const at = this.islandRect();
+    const rect = { x: at.x, y: at.y, w, h: hh, r, ry };
     const p = this.pushedRect;
     if (Math.abs(p.x - rect.x) > 0.5 || Math.abs(p.y - rect.y) > 0.5 || Math.abs(p.w - rect.w) > 0.5 || Math.abs(p.h - rect.h) > 0.5 || Math.abs(p.r - rect.r) > 0.5 || Math.abs(p.ry - rect.ry) > 0.5) {
       this.pushedRect = rect;
@@ -1293,12 +1325,50 @@ export class Island {
     });
   }
 
-  /** Island rect in window coordinates (origin top-left of the 720×320 window). */
+  /** Island rect in window coordinates (origin top-left of the window). */
   private islandRect(): { x: number; y: number; w: number; h: number } {
     const w = this.width.value;
     const hh = this.height.value;
     const viewportW = window.innerWidth > 0 ? window.innerWidth : PANEL_W;
-    return { x: (viewportW - w) / 2, y: this.pill ? PILL_GAP : 0, w, h: hh };
+    if (!this.pill) return { x: (viewportW - w) / 2, y: 0, w, h: hh };
+    // A moved pill sits at the side of its window it grows from (pill move).
+    const viewportH = window.innerHeight > 0 ? window.innerHeight : hh + PILL_GAP;
+    const { x, y } = anchoredRect(this.anchor, viewportW, viewportH, w, hh);
+    return { x, y, w, h: hh };
+  }
+
+  /** Rust chose how the island grows from the pill: drawn from that side. */
+  private setAnchor(a: PillAnchor) {
+    if (a.h === this.anchor.h && a.v === this.anchor.v) return;
+    this.anchor = a;
+    this.placeIsland();
+    this.pushedRect = { x: -1, y: -1, w: -1, h: -1, r: -1, ry: -1 };
+    this.dirty = true;
+    this.ensureRunning();
+  }
+
+  /**
+   * The island's CSS place in its window: Classic and the top-centre pill at
+   * the top centre; a moved pill pinned to the side it grows from, so the
+   * browser keeps it there as the window grows (no frame at the old place).
+   * Written only when it changes.
+   */
+  private placeIsland() {
+    const key = this.pill ? `${this.anchor.h}/${this.anchor.v}` : "classic";
+    if (key === this.placedFor) return;
+    this.placedFor = key;
+    const st = this.islandEl.style;
+    if (!this.pill) {
+      st.left = st.right = st.bottom = st.top = "";
+      st.transform = "translateX(-50%)";
+      return;
+    }
+    const a = anchorStyle(this.anchor);
+    st.left = a.left;
+    st.right = a.right;
+    st.top = a.top;
+    st.bottom = a.bottom;
+    st.transform = a.transform;
   }
 
   // ── Window collapse (hidden → tiny wake strip, zero polling) ────────────────
@@ -1327,15 +1397,46 @@ export class Island {
   // ── Input ───────────────────────────────────────────────────────────────────
 
   // ── Sliding the island along the top of the screen ─────────────────────────
-  /** A press on the closed island: where it started, and where the island was. */
-  private slide: { x0: number; from: number; travel: number; moved: boolean; frame: number } | null = null;
+  /**
+   * A press on the closed island: where it started, and where the island was.
+   * `free`: the pill, dragged anywhere (pill move); else Classic's slide along
+   * the top. `folded`: the press was on the folded island (a click opens it).
+   */
+  private slide: { x0: number; y0: number; from: number; travel: number; moved: boolean; frame: number; free: boolean; folded: boolean; alt: boolean; at: [number, number] } | null = null;
 
-  private startSlide(screenX: number) {
-    const slide = { x0: screenX, from: 0.5, travel: 1, moved: false, frame: 0 };
+  private startSlide(screenX: number, screenY = 0) {
+    const free = this.pill;
+    const slide = { x0: screenX, y0: screenY, from: 0.5, travel: 1, moved: false, frame: 0, free, folded: State.mode !== "expanded", alt: false, at: [screenX, screenY] as [number, number] };
     this.slide = slide;
+    // Rust notes where the press began (the cursor, physical px): the pill then
+    // keeps the same place under the pointer all the way (no jump at the threshold).
+    if (free) {
+      void Bridge.pillDrag("start", false, screenX, screenY);
+      return;
+    }
     void Bridge.islandTrack().then((t) => {
       if (t && this.slide === slide) [slide.from, slide.travel] = t;
     });
+  }
+
+  /** The pill follows the pointer (Rust reads the cursor itself; pill_place.rs snaps it). */
+  private movePill(s: NonNullable<Island["slide"]>, screenX: number, screenY: number, alt: boolean): boolean {
+    s.at = [screenX, screenY];
+    s.alt = alt;
+    if (!s.moved) {
+      if (!isDrag(screenX - s.x0, screenY - s.y0)) return true;
+      s.moved = true;
+      // A hover-opened island folds into the pill being carried.
+      if (State.mode === "expanded" && this.fsm.openedByHover) this.collapse();
+      this.fsm.holdHover();
+    }
+    if (!s.frame) {
+      s.frame = requestAnimationFrame(() => {
+        s.frame = 0;
+        if (this.slide === s) void Bridge.pillDrag("move", s.alt, s.at[0], s.at[1]);
+      });
+    }
+    return true;
   }
 
   private slideFraction(screenX: number): number {
@@ -1344,12 +1445,14 @@ export class Island {
   }
 
   /** True while the press is a slide (so nothing else handles the move). */
-  private moveSlide(screenX: number, buttons: number): boolean {
+  private moveSlide(screenX: number, buttons: number, screenY = 0, alt = false): boolean {
     const s = this.slide!;
     if (!(buttons & 1)) {
+      if (s.moved && s.free) void Bridge.pillDrag("end", s.alt, s.at[0], s.at[1]);
       this.slide = null;
       return false;
     }
+    if (s.free) return this.movePill(s, screenX, screenY, alt);
     if (!s.moved && Math.abs(screenX - s.x0) <= DRAG_THRESHOLD) return true;
     s.moved = true;
     if (!s.frame) {
@@ -1361,14 +1464,19 @@ export class Island {
     return true;
   }
 
-  private endSlide(screenX: number) {
+  private endSlide(screenX: number, screenY = 0, alt = false) {
     const s = this.slide!;
     this.slide = null;
     if (s.frame) cancelAnimationFrame(s.frame);
-    if (s.moved) {
+    if (s.moved && s.free) {
+      void Bridge.pillDrag("end", alt, screenX, screenY);
+      Sound.play("pop");
+    } else if (s.moved) {
       void Bridge.islandMove(this.slideFraction(screenX), true);
       Sound.play("pop");
     } else if (State.mode !== "expanded") {
+      // A click without movement still opens it.
+      if (s.folded) this.foldedClickAt = performance.now();
       this.fsm.click();
     }
   }
@@ -1393,6 +1501,24 @@ export class Island {
       if (e.button === 2) return;
       // A little Groovy in the corner opens its own task (its click handler).
       if (e.target instanceof Element && e.target.closest("#mini-grid")) return;
+      if (this.pill && e.button === 0 && !isControl(e.target)) {
+        // A double-click on the pill (its first click opened it): back to the top centre.
+        if (e.detail >= 2 && performance.now() - this.foldedClickAt < PILL_DOUBLE_CLICK_MS) {
+          this.foldedClickAt = -Infinity;
+          this.botPress = null;
+          void Bridge.pillHome();
+          if (State.mode === "expanded") this.collapse();
+          return;
+        }
+        // The folded pill, Groovy's face included: a press may be a drag
+        // (pill move); without movement it opens on release, as before.
+        if (State.mode !== "expanded") {
+          this.botPress = null;
+          this.fsm.holdHover();
+          this.startSlide(e.screenX, e.screenY);
+          return;
+        }
+      }
       // A click skips the intro.
       if (State.mode === "expanded" && State.view === "greeting") {
         this.intro?.skip();
@@ -1402,7 +1528,7 @@ export class Island {
       // field): it may be a slide along the top of the screen. A plain click on
       // the closed island still opens it, on release.
       if (e.button === 0 && !this.isBotHit(e.clientX, e.clientY) && !isControl(e.target)) {
-        this.startSlide(e.screenX);
+        this.startSlide(e.screenX, e.screenY);
         return;
       }
       if (State.mode !== "expanded") {
@@ -1428,7 +1554,7 @@ export class Island {
 
     // Dragging Groovy out of the island puts him on the desktop.
     window.addEventListener("mousemove", (e) => {
-      if (this.slide && this.moveSlide(e.screenX, e.buttons)) return;
+      if (this.slide && this.moveSlide(e.screenX, e.buttons, e.screenY, e.altKey)) return;
       if (this.desktop.carrying) {
         this.desktop.carry(e.clientX, e.clientY);
         return;
@@ -1446,7 +1572,7 @@ export class Island {
       this.desktop.pickUp(e.clientX, e.clientY);
     });
     window.addEventListener("mouseup", (e) => {
-      if (this.slide) this.endSlide(e.screenX);
+      if (this.slide) this.endSlide(e.screenX, e.screenY, e.altKey);
       this.botPress = null;
       if (this.desktop.carrying) this.desktop.carryEnd(e.clientX, e.clientY);
     });
@@ -1463,6 +1589,13 @@ export class Island {
     // a terminal — so it may fold a waiting card away, as Escape in the notch
     // does on macOS.
     window.addEventListener("keydown", (e) => {
+      // The arrow keys move the folded pill while it has the keyboard (pill move).
+      const nudge = this.pill && State.mode === "compact" && !isControl(e.target) ? nudgeFor(e.key, e.shiftKey) : null;
+      if (nudge) {
+        e.preventDefault();
+        void Bridge.pillNudge(nudge[0], nudge[1]);
+        return;
+      }
       if (e.key === "Escape" && State.mode === "expanded") {
         if (State.pendingApproval) this.foldApproval();
         // A grown tile or quick settings folds back to the tiles first.
@@ -2149,6 +2282,7 @@ function screenHeight(): number {
 function isControl(target: EventTarget | null): boolean {
   return (
     target instanceof Element &&
-    !!target.closest("button, input, select, textarea, a, label, [contenteditable], .chat-log, .wardrobe-grid, .pill")
+    // `.pill` is a service pill in a view; the island itself has the class when its shape is Pill.
+    !!target.closest("button, input, select, textarea, a, label, [contenteditable], .chat-log, .wardrobe-grid, .pill:not(#island)")
   );
 }

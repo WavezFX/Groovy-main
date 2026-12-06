@@ -24205,6 +24205,39 @@
    "pt-BR": "Eles olham ao redor, piscam e dão pulinhos de vez em quando; ficam parados durante um jogo ou app em tela cheia, na economia de bateria ou com as animações desligadas.",
    "ru": "Время от времени они оглядываются, моргают и подпрыгивают; замирают, пока идёт игра или полноэкранное приложение, в режиме экономии заряда или без анимаций.",
    "id": "Sesekali mereka melihat-lihat, berkedip, dan melompat kecil; diam saat game atau aplikasi layar penuh berjalan, saat penghemat baterai aktif, atau saat animasi dimatikan."
+  },
+  "Move to top centre": {
+   "zh-Hans": "移到顶部中央",
+   "hi": "ऊपर बीच में ले जाएँ",
+   "es": "Mover arriba al centro",
+   "ar": "انقل إلى أعلى المنتصف",
+   "fr": "Placer en haut au centre",
+   "bn": "উপরে মাঝখানে সরান",
+   "pt-BR": "Mover para o topo, no centro",
+   "ru": "Переместить вверх по центру",
+   "id": "Pindahkan ke tengah atas"
+  },
+  "Hide for 1 hour": {
+   "zh-Hans": "隐藏 1 小时",
+   "hi": "1 घंटे के लिए छिपाएँ",
+   "es": "Ocultar durante 1 hora",
+   "ar": "إخفاء لمدة ساعة",
+   "fr": "Masquer pendant 1 heure",
+   "bn": "১ ঘণ্টার জন্য লুকান",
+   "pt-BR": "Ocultar por 1 hora",
+   "ru": "Скрыть на 1 час",
+   "id": "Sembunyikan selama 1 jam"
+  },
+  "Hide until I call Groovy": {
+   "zh-Hans": "隐藏，直到我呼叫 Groovy",
+   "hi": "जब तक मैं Groovy को न बुलाऊँ, छिपाएँ",
+   "es": "Ocultar hasta que llame a Groovy",
+   "ar": "إخفاء حتى أنادي Groovy",
+   "fr": "Masquer jusqu’à ce que j’appelle Groovy",
+   "bn": "আমি Groovy-কে না ডাকা পর্যন্ত লুকান",
+   "pt-BR": "Ocultar até eu chamar o Groovy",
+   "ru": "Скрыть, пока я не позову Groovy",
+   "id": "Sembunyikan sampai saya memanggil Groovy"
   }
  }
 }

@@ -821,6 +821,20 @@ export const Bridge = {
   islandTrack: () => call<[number, number]>("island_track"),
   islandMove: (fraction: number, save: boolean) => call<void>("island_move", { fraction, save }),
 
+  // ── Moving the pill anywhere (pill move, island.rs / pill_place.rs) ───────
+  /** "start", "move", "end" of a drag; `alt` places it without snapping; x, y: screen px (used only without Rust's cursor). */
+  pillDrag: (phase: "start" | "move" | "end", alt: boolean, x: number, y: number) => call<void>("pill_drag", { phase, alt, x, y }),
+  /** The arrow keys: move the folded pill by (dx, dy) CSS px. */
+  pillNudge: (dx: number, dy: number) => call<void>("pill_nudge", { dx, dy }),
+  /** Double-click or "Move to top centre". */
+  pillHome: () => call<void>("pill_home"),
+  /** The folded pill's size (with the minis or not). */
+  pillFolded: (width: number, height: number) => call<void>("pill_folded", { width, height }),
+  /** How the island grows from the pill now ({ h, v }). */
+  islandAnchor: () => call<unknown>("island_anchor"),
+  /** Called while hidden away: show the island again. */
+  islandBack: () => call<void>("island_back"),
+
   // ── Voice (voice.rs, livekit.rs) ──────────────────────────────────────────
   /** 16 kHz mono 16-bit samples to text; `wake` asks for the quick pass. */
   /** A full-screen app or game has the screen (round 3C item 2). */

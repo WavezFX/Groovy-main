@@ -9,12 +9,11 @@ than plain rounded corners, with room for more later.
 - **Settings → Island → Look and feel → Island shape: Classic | Pill.** Each
   button carries a small drawing of its shape; the glass preview above the
   row floats with squircle corners when Pill is chosen. Applied live.
-- **Pill is the default for new installs only.** Rust's `Settings::default()`
-  says `islandShape: "pill"`; the field has `#[serde(default = "classic_shape")]`,
-  so any settings file written before it (every existing user) reads as
-  Classic until they switch. To make Pill everyone's default, change
-  `classic_shape()` in `windows/src-tauri/src/settings.rs` to return `"pill"`
-  (and its test `new_installs_get_the_pill_and_existing_users_keep_classic`).
+- **Pill is everyone's default** (pill move, 6 Dec 2026). A settings file
+  can't tell a Classic chosen in Settings from the old default (every save
+  wrote "classic"), so every existing install is moved to Pill once
+  (`settings::make_pill_default`, flag `pillDefault`); a Classic chosen after
+  that stays. A file without the field reads as Pill.
 - Classic is untouched: same sizes, same motion, same region and hit test.
 
 ## The squircle
@@ -140,3 +139,40 @@ photographs the real window (artifact `island-pill`); from build
 47533209282: `ci-pill-folded.png` (the pill over magenta: region, blur and
 minis inside the squircle) and `ci-pill-open.png` (clicked open; the click
 landed on Groovy, so it opened his wardrobe).
+
+## Moving it (pill move, 6 Dec 2026; pictures in `move/`)
+
+- **Drag** the folded pill (press anywhere on it but the minis, Groovy's face
+  included; 5 px before it counts as a drag, so a click still opens it). It
+  goes anywhere on any display and snaps within 16 px to the edges, the
+  corners and the top edge's centre (6 px from the edge, like the default);
+  **Alt** places it freely. A hover-opened island folds into the pill as the
+  drag starts. Rust reads the cursor (physical px) and places the window:
+  `pill_place.rs` (pure, tested) and `island::drag`.
+- **Remembered** in `islandPosition`: the display's `at:` key and the
+  pill's centre as fractions of its work area, so it comes back at the same
+  place after a restart, a resolution or DPI change or a rearrangement, and
+  is clamped onto the island's usual display if that one is gone. Every
+  display's size, scale and work area is watched (`current_screen_key`).
+- **Opening grows away from the edges** (`pill_place::anchor_for`, with the
+  largest open size): downward if it fits below, else upward; centred if half
+  the width fits on each side, else from the end nearer an edge. The window is
+  placed so that side of the pill stays put (`window_origin`, then kept on
+  screen); the page pins the island to the same side of its window with CSS
+  (`anchorStyle`), so it never draws a frame at the old place while the
+  window grows, and the region (`glass::anchored_left`, bottom-aligned when it
+  grows up), the hit test and click-through use the same rectangle
+  (`island-anchor` event). The squircle morph is unchanged.
+- **Out of the way:** double-click, or right-click → "Move to top centre";
+  "Hide for 1 hour" / "Hide until I call Groovy" (the window hides and the
+  cursor poll parks; anything that opens the island brings it back); arrow
+  keys nudge 8 px (Shift 32) while the folded pill has the keyboard.
+- Classic stays top-docked; the native island prototype is drawn at the
+  moved place. Dropping it on the top centre of its usual display clears the
+  position (as "Move to top centre").
+- Pictures: `move/drag-and-open.gif`, `move/frame-strip.png`,
+  `move/moved-open.png` (headless, `scripts/pill-move-screens.mjs`: the real
+  page, the window played by `#root` from a copy of pill_place.rs's maths);
+  `move/rim-before-after.png` (the `.pill` rule that also hit the island).
+  On Windows, CI's pill step drags it to the bottom-right corner and opens it
+  there (`5-moved-folded.png`, `6-moved-open.png` in artifact `island-pill`).

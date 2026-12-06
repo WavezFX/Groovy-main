@@ -45,6 +45,9 @@ pub struct Config {
     pub name: String,
     /// Where along the top, 0 left … 1 right (the island's own setting).
     pub fraction: f64,
+    /// Where the pill was dragged (its centre, physical px; pill move): the
+    /// native pill sits there instead of at the top.
+    pub centre: Option<(f64, f64)>,
     /// Local hour, minute and second.
     pub time: fn() -> (u32, u32, u32),
     pub on_input: Box<dyn Fn(Input)>,
@@ -163,14 +166,19 @@ pub fn create(cfg: Config) -> bool {
         let scale = if dpi > 0 { dpi as f32 / 96.0 } else { 1.0 };
         let (w, h) = ((draw::WIN_W * scale).round() as u32, (draw::WIN_H * scale).round() as u32);
         let screen_w = GetSystemMetrics(SM_CXSCREEN);
-        let x = ((screen_w - w as i32).max(0) as f64 * cfg.fraction.clamp(0.0, 1.0)).round() as i32;
+        let mut x = ((screen_w - w as i32).max(0) as f64 * cfg.fraction.clamp(0.0, 1.0)).round() as i32;
+        let mut y = 0;
+        if let Some((cx, cy)) = cfg.centre {
+            x = (cx - w as f64 / 2.0).round() as i32;
+            y = (cy - (draw::SQUIRCLE_GAP as f64 + 15.0) * scale as f64).round() as i32;
+        }
         let Ok(hwnd) = CreateWindowExW(
             WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
             w!("GroovyNativeIsland"),
             w!("Groovy"),
             WS_POPUP,
             x,
-            0,
+            y,
             w as i32,
             h as i32,
             None,
@@ -199,7 +207,7 @@ pub fn create(cfg: Config) -> bool {
             gdi: Gdi { dc, bitmap, bits, text_dc, text_bitmap, text_bits, text_size, fonts },
             canvas: Canvas::new(w, h),
             scale,
-            pos: (x, 0),
+            pos: (x, y),
             palette: draw::palette(&cfg.look),
             squircle: cfg.squircle,
             name: cfg.name,

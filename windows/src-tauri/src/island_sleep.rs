@@ -42,6 +42,9 @@ pub const ISLAND_EVENTS: &[&str] = &[
     "growth-changed",
     "hook",
     "integration",
+    "island-anchor",
+    "island-away",
+    "island-back",
     "island-glass",
     "island-glass-boost",
     "island-notice",
@@ -96,6 +99,7 @@ pub fn held(event: &str) -> Held {
     match event {
         "cursor" | "pointer-inside" | "live-bands" | "click-outside" | "call-mic-frame" => Held::Drop,
         "growth-changed" | "memory-pressure" | "runtime-state" | "runtime-release" | "island-glass" | "island-glass-boost"
+        | "island-anchor" | "island-away" | "island-back"
         | "sounds-changed" | "mail-inboxes" | "integration" | "spotify-artwork" | "call-light" => Held::Keep,
         _ => Held::Wake,
     }

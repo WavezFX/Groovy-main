@@ -51,12 +51,15 @@ pub fn start(app: &AppHandle) -> bool {
         let s = shared.settings.lock().unwrap();
         (s.groovy_look.clone(), s.assistant.name.clone(), s.island_x, s.island_shape == "pill")
     };
+    // A moved pill (pill move): the native one sits where it was put.
+    let centre = if squircle { crate::island::moved_pill_centre(app) } else { None };
     let handle = app.clone();
     let made = win::create(win::Config {
         look,
         squircle,
         name,
         fraction,
+        centre,
         time: || {
             let t = crate::platform::local_time();
             (t.hour, t.minute, t.second)

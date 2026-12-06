@@ -12,6 +12,7 @@ use std::time::Duration;
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, Monitor, PhysicalPosition, PhysicalSize, WebviewWindow};
 
+use crate::pill_place::{self, Anchor, Area, Edge, Side};
 use crate::platform::{self, cursor_physical, left_button_down};
 
 /// Logical size of the full window — the largest island view, like the macOS panel.
@@ -455,6 +456,13 @@ pub fn fitted_size(fit: Option<(f64, f64)>) -> (f64, f64) {
 
 /// Where the window goes and how big it is, in physical pixels.
 fn bounds(app: &AppHandle, m: &Monitor, collapsed: bool) -> (i32, i32, u32, u32) {
+    // A moved pill (pill move): from where it was put, growing away from the edges.
+    if !collapsed {
+        if let Some((pm, area, c)) = pill_spot(app) {
+            return pill_bounds(app, &pm, &area, c);
+        }
+    }
+    set_anchor(app, Anchor::default());
     let scale = m.scale_factor();
     let mp = *m.position();
     let ms = *m.size();
@@ -473,6 +481,263 @@ fn bounds(app: &AppHandle, m: &Monitor, collapsed: bool) -> (i32, i32, u32, u32)
     (x, mp.y, pw, ph)
 }
 
+// ── Moving the pill (pill move, 6 Dec 2026; pill_place.rs) ───────────────────
+
+/// The folded pill's logical size, as the page last said (with minis or not).
+static FOLDED: Mutex<(f64, f64)> = Mutex::new((pill_place::PILL_W, pill_place::PILL_H));
+/// How the island grows from the pill now; the page draws it the same way.
+static ANCHOR: Mutex<Anchor> = Mutex::new(Anchor { h: Side::Centre, v: Edge::Top });
+/// A drag in progress: the pill's centre and the cursor when it started (physical).
+static DRAG: Mutex<Option<((f64, f64), (f64, f64))>> = Mutex::new(None);
+
+pub fn anchor() -> Anchor {
+    *ANCHOR.lock().unwrap()
+}
+
+fn set_anchor(app: &AppHandle, a: Anchor) {
+    {
+        let mut now = ANCHOR.lock().unwrap();
+        if *now == a {
+            return;
+        }
+        *now = a;
+    }
+    crate::log::line(format!("island: grows from {:?}/{:?}", a.h, a.v).to_lowercase());
+    let _ = app.emit_to(WINDOW_LABEL, "island-anchor", a);
+}
+
+pub fn folded() -> (f64, f64) {
+    *FOLDED.lock().unwrap()
+}
+
+/// The page's folded pill size (it changes with the minis).
+pub fn set_folded(w: f64, h: f64) {
+    if w.is_finite() && h.is_finite() && w > 0.0 && h > 0.0 {
+        *FOLDED.lock().unwrap() = (w.min(PANEL_W), h.min(PANEL_H));
+    }
+}
+
+/// A display's work area (the screen less the taskbar), physical.
+fn area_of(m: &Monitor) -> Area {
+    let wa = m.work_area();
+    let (w, h) = (wa.size.width as f64, wa.size.height as f64);
+    // Some systems report no work area: the whole display then.
+    if w < 1.0 || h < 1.0 {
+        let (p, s) = (m.position(), m.size());
+        return Area { x: p.x as f64, y: p.y as f64, w: s.width as f64, h: s.height as f64, scale: m.scale_factor() };
+    }
+    Area { x: wa.position.x as f64, y: wa.position.y as f64, w, h, scale: m.scale_factor() }
+}
+
+/// The moved pill: its display (the remembered one, or the island's usual one
+/// when that display is gone), that display's work area and the pill's
+/// centre there, clamped on screen. None for Classic or a pill at the top
+/// centre (never moved, or sent back).
+fn pill_spot(app: &AppHandle) -> Option<(Monitor, Area, (f64, f64))> {
+    let shared = app.try_state::<crate::Shared>()?;
+    let (pill, pos, screen) = {
+        let s = shared.settings.lock().unwrap();
+        (s.island_shape == "pill", s.island_position.clone(), s.screen.clone())
+    };
+    let pos = pos.filter(|_| pill)?;
+    let monitors = app.available_monitors().ok()?;
+    let ids: Vec<DisplayId> = monitors.iter().map(describe).collect();
+    let m = match pick_display(&pos.display, &ids) {
+        Some(i) => monitors[i].clone(),
+        None => target_monitor(app, &screen)?,
+    };
+    let area = area_of(&m);
+    let c = pill_place::from_fractions((pos.x, pos.y), folded(), &area);
+    Some((m, area, c))
+}
+
+/// The window for a moved pill: the size the page asked for, placed so the
+/// pill's fixed side stays put and the island grows away from the edges.
+fn pill_bounds(app: &AppHandle, m: &Monitor, area: &Area, c: (f64, f64)) -> (i32, i32, u32, u32) {
+    let scale = m.scale_factor();
+    let max_h = island_max_h(area.h / scale);
+    let (lw, lh) = fitted_size(*FIT.lock().unwrap());
+    let pw = (lw * scale).round().max(1.0) as u32;
+    let ph = (lh.min(max_h) * scale).round().max(1.0) as u32;
+    let folded = folded();
+    let anchor = pill_place::anchor_for(c, folded, area, (PANEL_W, max_h));
+    set_anchor(app, anchor);
+    let (x, y) = pill_place::window_origin(c, folded, anchor, (pw as f64, ph as f64), area);
+    (x, y, pw, ph)
+}
+
+/// A moved pill's centre (physical), for the native island; None at the top centre.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn moved_pill_centre(app: &AppHandle) -> Option<(f64, f64)> {
+    pill_spot(app).map(|(_, _, c)| c)
+}
+
+/// The pill's centre now (physical): where it was moved to, or the top centre.
+fn pill_centre(app: &AppHandle) -> Option<(f64, f64)> {
+    if let Some((_, _, c)) = pill_spot(app) {
+        return Some(c);
+    }
+    let screen = app.try_state::<crate::Shared>()?.settings.lock().unwrap().screen.clone();
+    let m = target_monitor(app, &screen)?;
+    let scale = m.scale_factor();
+    let (mp, ms) = (*m.position(), *m.size());
+    let fraction = app.try_state::<crate::Shared>()?.settings.lock().unwrap().island_x;
+    let panel = (PANEL_W * scale).round() as i32;
+    // The window's centre (island_left centres it under the panel's place).
+    let w = (folded().0 * scale).round() as i32;
+    let left = island_left(ms.width as i32, panel, w, fraction);
+    Some((mp.x as f64 + left as f64 + w as f64 / 2.0, mp.y as f64 + (pill_place::EDGE_GAP + folded().1 / 2.0) * scale))
+}
+
+/// Puts the pill's centre at `c` on display `i` and moves the window there;
+/// `save` writes it to the settings file (a drag's end, a nudge).
+fn put_pill(app: &AppHandle, monitors: &[Monitor], i: usize, c: (f64, f64), save: bool) {
+    let Some(shared) = app.try_state::<crate::Shared>() else { return };
+    let area = area_of(&monitors[i]);
+    let (fx, fy) = pill_place::to_fractions(c, &area);
+    let settings = {
+        let mut s = shared.settings.lock().unwrap();
+        s.island_position = Some(crate::settings::IslandPosition { display: describe(&monitors[i]).key(), x: fx, y: fy });
+        s.clone()
+    };
+    if !shared.gate.collapsed.load(Ordering::Relaxed) {
+        if let Some(win) = window(app) {
+            let (x, y, w, h) = bounds(app, &monitors[i], false);
+            platform::set_bounds(&win, x, y, w, h);
+            crate::glass::refit(app);
+        }
+    }
+    if save {
+        crate::log::line(format!("island: pill moved to {:.3},{:.3} on {}", fx, fy, describe(&monitors[i]).key()));
+        if let Err(err) = crate::settings::save(&settings) {
+            crate::log::line(format!("could not save settings: {err}"));
+        }
+    }
+}
+
+/// Dragging the folded pill (the page sends "start", "move" and "end" once
+/// past its drag threshold). The cursor is read here, in physical pixels, so
+/// a drag across displays of different scale stays under it; without a
+/// cursor to read (Linux) the page's screen position is used. `free` (Alt):
+/// no snapping.
+pub fn drag(app: &AppHandle, phase: &str, free: bool, page: (f64, f64)) {
+    let cursor = cursor_physical().unwrap_or_else(|| {
+        let s = window(app).and_then(|w| w.scale_factor().ok()).unwrap_or(1.0);
+        (page.0 * s, page.1 * s)
+    });
+    if phase == "start" {
+        *DRAG.lock().unwrap() = pill_centre(app).map(|c| (c, cursor));
+        return;
+    }
+    let Some((c0, k0)) = *DRAG.lock().unwrap() else { return };
+    if phase == "end" {
+        *DRAG.lock().unwrap() = None;
+    }
+    let Ok(monitors) = app.available_monitors() else { return };
+    let areas: Vec<Area> = monitors.iter().map(area_of).collect();
+    let Some(i) = pill_place::area_at(&areas, cursor) else { return };
+    let c = pill_place::snap((c0.0 + cursor.0 - k0.0, c0.1 + cursor.1 - k0.1), folded(), &areas[i], free);
+    // Dropped at the top centre of the island's usual display: home again,
+    // exactly where "Move to top centre" puts it.
+    if phase == "end" && pill_place::at_top_centre(c, folded(), &areas[i]) {
+        let screen = app.try_state::<crate::Shared>().map(|s| s.settings.lock().unwrap().screen.clone()).unwrap_or_default();
+        if target_monitor(app, &screen).is_some_and(|m| describe(&m) == describe(&monitors[i])) {
+            pill_home(app);
+            return;
+        }
+    }
+    put_pill(app, &monitors, i, c, phase == "end");
+}
+
+/// The arrow keys move the pill `dx`, `dy` logical px (clamped on screen, no
+/// snapping: a snap would pull a small step back).
+pub fn nudge(app: &AppHandle, dx: f64, dy: f64) {
+    let Some(c) = pill_centre(app) else { return };
+    let Ok(monitors) = app.available_monitors() else { return };
+    let areas: Vec<Area> = monitors.iter().map(area_of).collect();
+    let Some(i) = pill_place::area_at(&areas, c) else { return };
+    let s = areas[i].scale;
+    let c = pill_place::clamp((c.0 + dx * s, c.1 + dy * s), folded(), &areas[i]);
+    put_pill(app, &monitors, i, c, true);
+}
+
+/// Double-click or "Move to top centre": back where it started.
+pub fn pill_home(app: &AppHandle) {
+    let Some(shared) = app.try_state::<crate::Shared>() else { return };
+    let (settings, screen) = {
+        let mut s = shared.settings.lock().unwrap();
+        if s.island_position.is_none() && s.island_x == 0.5 {
+            return;
+        }
+        s.island_position = None;
+        s.island_x = 0.5;
+        (s.clone(), s.screen.clone())
+    };
+    let collapsed = shared.gate.collapsed.load(Ordering::Relaxed);
+    apply_geometry(app, &screen, collapsed);
+    crate::log::line("island: pill back at the top centre");
+    if let Err(err) = crate::settings::save(&settings) {
+        crate::log::line(format!("could not save settings: {err}"));
+    }
+}
+
+// ── Out of the way for a while ("Hide for 1 hour", "Hide until I call Groovy") ──
+
+/// Set while the island is hidden away; the number tells a stale timer apart.
+static AWAY: Mutex<Option<u64>> = Mutex::new(None);
+static AWAY_COUNT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Hides the island window and parks the cursor poll (nothing runs); back
+/// after `minutes`, or when Groovy is called (the page asks: wake word,
+/// shortcut, tray, a notice that opens it).
+pub fn go_away(app: &AppHandle, minutes: Option<u64>) {
+    let n = AWAY_COUNT.fetch_add(1, Ordering::Relaxed) + 1;
+    *AWAY.lock().unwrap() = Some(n);
+    if let Some(shared) = app.try_state::<crate::Shared>() {
+        shared.gate.set_active(false);
+    }
+    if let Some(win) = window(app) {
+        let _ = win.hide();
+    }
+    crate::log::line(format!("island: hidden {}", minutes.map_or("until called".to_string(), |m| format!("for {m} min"))));
+    let _ = app.emit_to(WINDOW_LABEL, "island-away", minutes);
+    if let Some(m) = minutes {
+        let app = app.clone();
+        // One sleeping thread, no polling; a newer hide or an earlier return makes it a no-op.
+        let _ = std::thread::Builder::new().name("groovy-island-away".into()).spawn(move || {
+            std::thread::sleep(Duration::from_secs(m * 60));
+            if *AWAY.lock().unwrap() == Some(n) {
+                come_back(&app);
+            }
+        });
+    }
+}
+
+/// The island shows again (where it was).
+pub fn come_back(app: &AppHandle) {
+    if AWAY.lock().unwrap().take().is_none() {
+        return;
+    }
+    if let Some(win) = window(app) {
+        let _ = win.show();
+    }
+    if let Some(shared) = app.try_state::<crate::Shared>() {
+        shared.gate.set_active(!shared.gate.collapsed.load(Ordering::Relaxed));
+    }
+    crate::log::line("island: back");
+    let _ = app.emit_to(WINDOW_LABEL, "island-back", ());
+}
+
+/// The display the island is on: the moved pill's, else the chosen one.
+fn island_monitor(app: &AppHandle, pref: &str, collapsed: bool) -> Option<Monitor> {
+    if !collapsed {
+        if let Some((m, _, _)) = pill_spot(app) {
+            return Some(m);
+        }
+    }
+    target_monitor(app, pref)
+}
+
 /// The page asks for the window to be the island's size: grown before the
 /// island grows, shrunk after it has shrunk. Moved and sized in one step.
 pub fn fit(app: &AppHandle, width: f64, height: f64) {
@@ -489,7 +754,7 @@ pub fn fit(app: &AppHandle, width: f64, height: f64) {
         return;
     }
     let pref = shared.settings.lock().unwrap().screen.clone();
-    let (Some(win), Some(m)) = (window(app), target_monitor(app, &pref)) else { return };
+    let (Some(win), Some(m)) = (window(app), island_monitor(app, &pref, false)) else { return };
     let (x, y, w, h) = bounds(app, &m, false);
     platform::set_bounds(&win, x, y, w, h);
     crate::glass::refit(app);
@@ -498,7 +763,7 @@ pub fn fit(app: &AppHandle, width: f64, height: f64) {
 /// Places and sizes the window. `collapsed` picks the wake strip instead of the island.
 pub fn apply_geometry(app: &AppHandle, pref: &str, collapsed: bool) {
     let Some(win) = window(app) else { return };
-    let Some(m) = target_monitor(app, pref) else { return };
+    let Some(m) = island_monitor(app, pref, collapsed) else { return };
 
     let scale = m.scale_factor();
     let ms = *m.size();
@@ -533,17 +798,21 @@ pub fn apply_geometry(app: &AppHandle, pref: &str, collapsed: bool) {
     }
 }
 
-/// Position, size and scale of the monitor the island lives on. Any change here
-/// means the island has to be placed again.
-fn current_screen_key(app: &AppHandle) -> Option<(i32, i32, u32, u32, u64)> {
-    let pref = app
-        .try_state::<crate::Shared>()
-        .map(|s| s.settings.lock().unwrap().screen.clone())
-        .unwrap_or_else(|| "primary".into());
-    let m = target_monitor(app, &pref)?;
-    let p = m.position();
-    let size = m.size();
-    Some((p.x, p.y, size.width, size.height, m.scale_factor().to_bits()))
+/// Position, size, work area and scale of every display. Any change here
+/// means the island has to be placed again (a moved pill can be on any of
+/// them, and its remembered place is fitted to the new layout).
+fn current_screen_key(app: &AppHandle) -> Option<u64> {
+    use std::hash::{Hash, Hasher};
+    let monitors = app.available_monitors().ok()?;
+    if monitors.is_empty() {
+        return None;
+    }
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    for m in &monitors {
+        let (p, s, wa) = (m.position(), m.size(), m.work_area());
+        (p.x, p.y, s.width, s.height, wa.position.x, wa.position.y, wa.size.width, wa.size.height, m.scale_factor().to_bits()).hash(&mut h);
+    }
+    Some(h.finish())
 }
 
 /// How far outside the island's window the cursor counts as far away.
@@ -565,7 +834,7 @@ pub fn spawn_cursor_poll(app: AppHandle, gate: Arc<PollGate>) {
         let mut was_pressed = false;
         // Remembered across wakes so a display change while hidden is noticed the
         // moment the island comes back.
-        let mut last_screen: Option<(i32, i32, u32, u32, u64)> = None;
+        let mut last_screen: Option<u64> = None;
         // Without a cursor to read (Linux) the loop only watches the display
         // layout, and twice a second is plenty for that: waking at 60 Hz just to
         // find no cursor costs CPU for nothing.

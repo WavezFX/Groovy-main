@@ -126,6 +126,16 @@ pub fn centred_left(window_w: f64, w: f64) -> f64 {
     ((window_w - w) / 2.0).max(0.0)
 }
 
+/// The left edge of an island `w` wide in a window `window_w` wide, at the
+/// side a moved pill grows from (centred, at the left, at the right).
+pub fn anchored_left(side: crate::pill_place::Side, window_w: f64, w: f64) -> f64 {
+    match side {
+        crate::pill_place::Side::Centre => centred_left(window_w, w),
+        crate::pill_place::Side::Left => 0.0,
+        crate::pill_place::Side::Right => (window_w - w).max(0.0),
+    }
+}
+
 pub fn look() -> Look {
     Look::from_u8(LOOK.load(Ordering::Relaxed))
 }
@@ -297,9 +307,15 @@ fn reshape(win: &tauri::WebviewWindow) {
     }
     // The island sits at the top centre of the window, whose size follows
     // it (island::fit): centre it on the window as it is now, not as the
-    // page last measured it.
+    // page last measured it. A moved pill grows from one side or upward
+    // (island::anchor, pill move): the region sits at that side, as the page draws it.
     if let Ok(size) = win.inner_size() {
-        shape.0 = centred_left(size.width as f64 / scale, shape.2);
+        let (ww, wh) = (size.width as f64 / scale, size.height as f64 / scale);
+        let a = crate::island::anchor();
+        shape.0 = anchored_left(a.h, ww, shape.2);
+        if a.v == crate::pill_place::Edge::Bottom {
+            shape.1 = (wh - shape.3).max(0.0);
+        }
     }
     let pill = *PILL.lock().unwrap();
     let r = match pill {
@@ -685,6 +701,15 @@ mod tests {
         assert_eq!(region((268.0, 0.0, 184.0, 0.0, 14.0), 1.0), None);
         assert_eq!(region((0.0, 0.0, 0.0, 30.0, 14.0), 1.0), None);
         assert_eq!(region((0.0, 0.0, 100.0, 30.0, 14.0), f64::NAN), None);
+    }
+
+    #[test]
+    fn a_moved_pill_sits_at_the_side_it_grows_from() {
+        use crate::pill_place::Side;
+        assert_eq!(anchored_left(Side::Centre, 700.0, 62.0), 319.0);
+        assert_eq!(anchored_left(Side::Left, 700.0, 62.0), 0.0);
+        assert_eq!(anchored_left(Side::Right, 700.0, 62.0), 638.0);
+        assert_eq!(anchored_left(Side::Right, 50.0, 62.0), 0.0);
     }
 
     #[test]

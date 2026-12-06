@@ -70,6 +70,7 @@ mod skills;
 mod speech;
 mod spotify;
 mod squircle;
+mod pill_place;
 mod studio;
 mod system;
 mod tasks;
@@ -705,6 +706,8 @@ fn island_move(app: AppHandle, shared: State<'_, Shared>, fraction: f64, save: b
     let (screen, collapsed, settings) = {
         let mut s = shared.settings.lock().unwrap();
         s.island_x = fraction;
+        // Placed along the top (Settings' slider): a dragged pill comes back up there.
+        s.island_position = None;
         (s.screen.clone(), shared.gate.collapsed.load(Ordering::Relaxed), s.clone())
     };
     island::apply_geometry(&app, &screen, collapsed);
@@ -713,6 +716,46 @@ fn island_move(app: AppHandle, shared: State<'_, Shared>, fraction: f64, save: b
             log::line(format!("could not save settings: {err}"));
         }
     }
+}
+
+/// Dragging the folded pill (pill move): "start", "move", "end"; `alt`
+/// places it without snapping; `x`, `y` the page's screen position (used
+/// only where Rust can't read the cursor).
+#[tauri::command]
+fn pill_drag(app: AppHandle, phase: String, alt: bool, x: f64, y: f64) {
+    island::drag(&app, &phase, alt, (x, y));
+}
+
+/// The arrow keys move the focused pill (logical px).
+#[tauri::command]
+fn pill_nudge(app: AppHandle, dx: f64, dy: f64) {
+    if dx.is_finite() && dy.is_finite() {
+        island::nudge(&app, dx.clamp(-200.0, 200.0), dy.clamp(-200.0, 200.0));
+    }
+}
+
+/// Double-click on the pill, or "Move to top centre".
+#[tauri::command]
+fn pill_home(app: AppHandle) {
+    island::pill_home(&app);
+}
+
+/// The folded pill's size (with the minis or not), for placing and snapping.
+#[tauri::command]
+fn pill_folded(width: f64, height: f64) {
+    island::set_folded(width, height);
+}
+
+/// How the island grows from the pill now (where the page draws it in the window).
+#[tauri::command]
+fn island_anchor() -> pill_place::Anchor {
+    island::anchor()
+}
+
+/// Groovy was called while hidden away: the island shows again.
+#[tauri::command]
+fn island_back(app: AppHandle) {
+    island::come_back(&app);
 }
 
 /// Where the island sits along the top, and the display's free width in
@@ -1349,6 +1392,16 @@ fn context_menu(window: tauri::WebviewWindow) -> Result<(), String> {
     let wardrobe = item("ctx-wardrobe", i18n::n_("Wardrobe…")).map_err(|e| e.to_string())?;
     let studio = item("ctx-studio", i18n::n_("Coding Studio")).map_err(|e| e.to_string())?;
     let sep = PredefinedMenuItem::separator(app).map_err(|e| e.to_string())?;
+    // The pill (pill move): out of the way in one click.
+    let pill = app.try_state::<Shared>().is_some_and(|s| s.settings.lock().unwrap().island_shape == "pill");
+    if pill && window.label() == island::WINDOW_LABEL {
+        let home = item("ctx-pill-home", i18n::n_("Move to top centre")).map_err(|e| e.to_string())?;
+        let hour = item("ctx-hide-hour", i18n::n_("Hide for 1 hour")).map_err(|e| e.to_string())?;
+        let call = item("ctx-hide-call", i18n::n_("Hide until I call Groovy")).map_err(|e| e.to_string())?;
+        let sep2 = PredefinedMenuItem::separator(app).map_err(|e| e.to_string())?;
+        let menu = Menu::with_items(app, &[&open, &settings, &sep, &wardrobe, &studio, &sep2, &home, &hour, &call]).map_err(|e| e.to_string())?;
+        return window.popup_menu(&menu).map_err(|e| e.to_string());
+    }
     let menu = Menu::with_items(app, &[&open, &settings, &sep, &wardrobe, &studio]).map_err(|e| e.to_string())?;
     window.popup_menu(&menu).map_err(|e| e.to_string())
 }
@@ -1362,6 +1415,9 @@ fn on_context_menu(app: &AppHandle, id: &str) {
             let _ = app.emit_to(island::WINDOW_LABEL, "open-wardrobe", ());
         }
         "ctx-studio" => studio::show(app),
+        "ctx-pill-home" => island::pill_home(app),
+        "ctx-hide-hour" => island::go_away(app, Some(60)),
+        "ctx-hide-call" => island::go_away(app, None),
         _ => {}
     }
 }
@@ -1605,6 +1661,12 @@ pub fn run() {
             ollama_setup,
             island_move,
             island_track,
+            pill_drag,
+            pill_nudge,
+            pill_home,
+            pill_folded,
+            island_anchor,
+            island_back,
             voice_transcribe,
             callmic::call_mic_start,
             callmic::call_mic_stop,

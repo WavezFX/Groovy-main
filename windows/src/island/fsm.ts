@@ -124,6 +124,11 @@ export class IslandStateMachine {
     }
   }
 
+  /** A press on the folded pill (pill move): it may be a drag, so the hover doesn't open it under the pointer. */
+  holdHover() {
+    this.clear("hoverOpen");
+  }
+
   mouseLeft() {
     this.clear("hoverOpen");
     switch (this.state) {
