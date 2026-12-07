@@ -90,7 +90,8 @@ export const VIEW_LAYOUTS: Record<IslandViewName, ViewLayout> = {
   searching: { height: 160, botX: 52, botY: null, botDiameter: 44, agentMode: "column" },
   result: { height: 160, botX: 52, botY: null, botDiameter: 44, agentMode: "column" },
   note: { height: 160, botX: 60, botY: null, botDiameter: 50, agentMode: "column" },
-  settings: { height: 212, botX: 54, botY: null, botDiameter: 46, agentMode: "none" },
+  // Capsules (Dec 2026): four 32 px rows and a caption line.
+  settings: { height: 232, botX: 54, botY: null, botDiameter: 46, agentMode: "none" },
   greeting: { height: 150, botX: 320, botY: 90, botDiameter: 0, agentMode: "none" },
   // Mac: 160. The extra 24 hold the two lines with top agent, project, busiest
   // day, longest session, permissions and questions, which the Mac card leaves
@@ -99,7 +100,8 @@ export const VIEW_LAYOUTS: Record<IslandViewName, ViewLayout> = {
   wardrobe: { height: 248, botX: 68, botY: null, botDiameter: 58, agentMode: "none" },
   // The normal state (round 3, mockups MixF/MixE): "Up next" with Groovy in the
   // left card, the tiles (or the player) in the right one. Cards 152 high.
-  home: { height: 236, botX: 55, botY: 136, botDiameter: 50, agentMode: "none" },
+  // Capsules (Dec 2026): 12 more for the page dots under the tiles.
+  home: { height: 248, botX: 55, botY: 142, botDiameter: 50, agentMode: "none" },
   notify: { height: 160, botX: 60, botY: null, botDiameter: 52, agentMode: "none" },
   // Round 5 item 6: the three hatchlings draw themselves; the main Groovy waits.
   hatch: { height: 236, botX: 320, botY: 90, botDiameter: 0, agentMode: "none" },

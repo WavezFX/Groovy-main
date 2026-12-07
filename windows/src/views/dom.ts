@@ -144,3 +144,9 @@ export function dot(color: string, size = 7): HTMLElement {
     style: `width:${size}px;height:${size}px;background:${color}`,
   });
 }
+
+/** One of the capsules' stroke icons (views/icons.ts STROKE) at 12, 16 or 20 px. */
+export function stroke(path: string, size: 12 | 16 | 20 = 16): SVGSVGElement {
+  // The same optical weight at every size: 1.75 px at 16, a little more when small.
+  return svg(path, size, { stroke: size === 12 ? 2.2 : size === 20 ? 1.6 : 1.75 });
+}

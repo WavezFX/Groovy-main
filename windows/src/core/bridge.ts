@@ -504,6 +504,9 @@ export const Bridge = {
   /** The island's shape for the region and the hit test: Classic's rectangle, or the pill's squircle (corners `radius` wide, `radiusY` tall). */
   setIslandRect: (x: number, y: number, width: number, height: number, radius: number, shape: "classic" | "pill" = "classic", radiusY = radius) =>
     call<void>("set_island_rect", { x, y, width, height, radius, shape, radiusY }),
+  /** Backdrop None: the open island's capsules ([x, y, w, h, r] from its top-left), so Windows' blur sits only behind them; [] for the whole island. */
+  setIslandParts: (width: number, height: number, parts: [number, number, number, number, number][]) =>
+    call<void>("set_island_parts", { width, height, parts }),
   /** The growth clock's record only (mochi/growth.ts); Rust keeps the furthest. */
   saveGrowth: (growths: unknown) => call<void>("save_growth", { growths }),
   /** The window is sized to the island (round 3 §8 B): grown before it grows, shrunk after. */
@@ -799,6 +802,8 @@ export const Bridge = {
   /** One chat turn. The API key and any file bytes never leave Rust. */
   chatSend: (query: string, context: ChatContext | null, spoken = false) =>
     callOrThrow<{ text: string; action?: { id: number; tool: string; label: string } }>("chat_send", { query, context, spoken }),
+  /** The chat's Stop: the answer being written ends (its chatSend fails with "stopped"). */
+  chatStop: () => call<void>("chat_stop"),
   /** "Test my voice setup": "say hello" to the brain the calls use. */
   voiceProbe: () => callOrThrow<{ answer: string; brain: string }>("voice_probe"),
   /** One line in %LOCALAPPDATA%\Groovy\logs\voice.log. */

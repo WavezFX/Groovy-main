@@ -2,8 +2,8 @@
 // colours and wording are copied from the Swift views so both platforms read
 // identically.
 
-import { h, svg, clear, dot } from "./dom";
-import { ICONS } from "./icons";
+import { h, svg, clear, dot, stroke } from "./dom";
+import { ICONS, STROKE } from "./icons";
 import { Ticker } from "./ticker";
 import { State, type AgentTask } from "../core/state";
 import { washRGBA, type IslandViewName, type Wash } from "../core/layout";
@@ -86,6 +86,8 @@ export interface ViewHost {
   tick?(nowMs: number): boolean | void;
   /** Ctrl+O / Ctrl+E while the view is on screen (island/shortcuts.ts). */
   command?(command: ViewCommand): void;
+  /** Shown in the top bar's capsule while the view is on (the chat's model chip). */
+  headerItem?: HTMLElement;
 }
 
 // ── Shared pieces ─────────────────────────────────────────────────────────────
@@ -130,13 +132,15 @@ function stack(padLeft: number, padRight: number, ...children: Node[]): HTMLElem
 
 export function buildHeader(actions: ViewActions): ViewHost {
   // Home: "Up next" and the tiles (round 3); the agents are one of the tiles.
-  const tabHome = h("button", { class: "tab", title: tl("Home"), onclick: () => go("home") }, svg(ICONS.house, 18));
-  const tabChat = h("button", { class: "tab", title: tl("Ask"), onclick: () => go("prompt") }, svg(ICONS.bubble, 18));
-  const tabDrop = h("button", { class: "tab", title: tl("Drop"), onclick: () => go("upload") }, svg(ICONS.plus, 18));
+  // The top bar is one small centred capsule (capsules, Dec 2026): the tabs,
+  // the chat's model chip, then the gear and the sound; stroke icons at 16.
+  const tabHome = h("button", { class: "tab", title: tl("Home"), onclick: () => go("home") }, stroke(STROKE.house, 16));
+  const tabChat = h("button", { class: "tab", title: tl("Ask"), onclick: () => go("prompt") }, stroke(STROKE.chat, 16));
+  const tabDrop = h("button", { class: "tab", title: tl("Drop"), onclick: () => go("upload") }, stroke(STROKE.plus, 16));
 
   // Round 4 item 2: the gear unfolds quick settings out of the island; a long
   // press, or "All settings →" in the panel, opens the Control Centre.
-  const gearBtn = h("button", { class: "gear", "aria-label": tl("Quick settings") }, svg(ICONS.gear, 20));
+  const gearBtn = h("button", { class: "gear", "aria-label": tl("Quick settings") }, stroke(STROKE.gear, 16));
   let pressTimer = 0;
   let longPressed = false;
   gearBtn.addEventListener("pointerdown", () => {
@@ -152,7 +156,7 @@ export function buildHeader(actions: ViewActions): ViewHost {
     if (longPressed) return;
     go(State.view === "settings" ? "home" : "settings");
   });
-  const soundBtn = h("button", { title: tl("Mute"), onclick: () => actions.toggleSound() }, svg(ICONS.speakerOn, 20));
+  const soundBtn = h("button", { class: "sound", title: tl("Mute"), onclick: () => actions.toggleSound() }, stroke(STROKE.speakerOn, 16));
   // Plan usage pills (off by default): before the gear, Claude first, as on the Mac.
   const claudePill = buildPlanPill(false);
   const codexPill = buildPlanPill(true);
@@ -164,13 +168,18 @@ export function buildHeader(actions: ViewActions): ViewHost {
     actions.setView(v);
   }
 
+  // The chat's model chip goes here (island.ts, from the prompt view's headerItem).
+  const slot = h("div", { class: "header-slot" });
   const el = h(
     "div",
     { id: "header" },
-    h("div", { class: "tabs" }, tabHome, tabChat, tabDrop),
-    h("div", { class: "header-actions" }, planPills, h("div", { class: "gear-group" }, gearBtn), soundBtn),
+    h("div", { class: "top-cap" },
+      h("div", { class: "tabs" }, tabHome, tabChat, tabDrop),
+      slot,
+      h("div", { class: "header-actions" }, planPills, h("div", { class: "gear-group" }, gearBtn), soundBtn),
+    ),
   );
-  const headerActions = el.lastElementChild as HTMLElement;
+  const headerActions = el.querySelector(".header-actions") as HTMLElement;
 
   return {
     el,
@@ -181,8 +190,12 @@ export function buildHeader(actions: ViewActions): ViewHost {
       tabDrop.classList.toggle("on", v === "upload");
       gearBtn.classList.toggle("on", v === "settings");
       gearBtn.title = settingsTitle(State.settings.shortcuts);
-      clear(soundBtn);
-      soundBtn.append(svg(State.settings.soundEnabled ? ICONS.speakerOn : ICONS.speakerOff, 20));
+      const soundOn = !!State.settings.soundEnabled;
+      if (soundBtn.dataset.on !== String(soundOn)) {
+        soundBtn.dataset.on = String(soundOn);
+        soundBtn.replaceChildren(stroke(soundOn ? STROKE.speakerOn : STROKE.speakerOff, 16));
+      }
+      slot.hidden = v !== "prompt" || !slot.firstChild;
       syncPlanPills();
       el.style.opacity = v === "confused" ? "0" : "1";
     },
@@ -777,8 +790,9 @@ function buildSettings(actions: ViewActions): ViewHost {
       h("button", { class: "link-btn qs-link", text: tl("Change"), onclick: () => void Bridge.openSettingsWindow("assistant") }),
     ),
     h("div", { class: "qs-row" }, okSwitch, h("span", { class: "qs-label", text: tl("« Hey Groovy »") }), okChecks),
-    voiceNote,
-    h("div", { class: "qs-row qs-end" },
+    // Capsules (Dec 2026): the voice line and "All settings" share a caption row under the capsules.
+    h("div", { class: "qs-foot" },
+      voiceNote,
       h("button", { class: "link-btn qs-all", text: tl("All settings →"), onclick: () => actions.openSettingsWindow() }),
     ),
   );
@@ -822,7 +836,7 @@ function buildSettings(actions: ViewActions): ViewHost {
   // time just then, and Windows looked up a fallback font for them. Shape
   // them once while idle at start, and fill the lines then too.
   const warm = h("span", { class: "qs-warm", "aria-hidden": "true", text: "✓ ✗ · « » →" });
-  const el = h("div", { class: "view qs-view" }, card(null, h("div", { class: "stack", style: "padding:16px 16px 10px 84px" }, rows)), warm);
+  const el = h("div", { class: "view qs-view" }, card(null, h("div", { class: "stack qs-stack" }, rows)), h("div", { class: "face-slot qs-face", "aria-hidden": "true" }), warm);
   const idle = (fn: () => void) => (typeof requestIdleCallback === "function" ? requestIdleCallback(fn, { timeout: 3000 }) : setTimeout(fn, 1500));
   idle(() => void refresh());
 

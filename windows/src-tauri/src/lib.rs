@@ -326,6 +326,13 @@ fn set_island_rect(app: AppHandle, shared: State<Shared>, x: f64, y: f64, width:
     }
 }
 
+/// Backdrop None (capsules, Dec 2026): the open island's capsules, so
+/// Windows' blur sits only behind them. Empty: the whole island again.
+#[tauri::command]
+fn set_island_parts(app: AppHandle, width: f64, height: f64, parts: Vec<glass::Part>) {
+    glass::parts(&app, width, height, parts);
+}
+
 /// The island's growth clock (round 3 item 6): only these records, one per
 /// look (round 3E item 12), merged so none goes back, without redrawing
 /// every window (no settings-changed). The Control Centre hears it as
@@ -666,7 +673,12 @@ async fn chat_send(
         None => query,
     };
     let looked = screen::chat_look_pending();
-    let mut reply = chat::send(&app, &chat, &settings, query, context).await;
+    // Stop (the chat's Send button while it answers): the request is dropped,
+    // so a cloud call or a local model's stream ends at once.
+    let mut reply = tokio::select! {
+        r = chat::send(&app, &chat, &settings, query, context) => r,
+        _ = chat.stop.notified() => Err(STOPPED.to_string()),
+    };
     // Round 4C item 3: a picture of the screen goes with one message at most.
     screen::forget_chat_look();
     // Round 4C items 4 and 5: its marks are drawn; a long answer comes in steps.
@@ -676,6 +688,15 @@ async fn chat_send(
         }
     }
     reply
+}
+
+/// What a stopped turn answers: the page shows nothing for it (views/chat.ts).
+const STOPPED: &str = "stopped";
+
+/// The chat's Stop: the turn being answered ends now.
+#[tauri::command]
+fn chat_stop(chat: State<'_, Chat>) {
+    chat.stop.notify_waiters();
 }
 
 /// "Test my voice setup", step 3: "say hello" to the brain the calls use.
@@ -1625,6 +1646,7 @@ pub fn run() {
             hub_idle::hub_idle_reply,
             brains::brains,
             set_island_rect,
+            set_island_parts,
             fit_island,
             save_growth,
             glass::island_glass,
@@ -1653,6 +1675,7 @@ pub fn run() {
             approval_decline,
             log_line,
             chat_send,
+            chat_stop,
             chat_models,
             local_connect,
             local_set_key,

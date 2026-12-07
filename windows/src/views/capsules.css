@@ -1,0 +1,1035 @@
+/* "F · Floating capsules" (the owner's choice, Dec 2026): the open island's
+   chat, home and quick settings. Every element is its own squircle capsule
+   with its own glass (the island's glass style: the strength's tint at
+   --cap-a from core/glass.ts, a 1 px edge), and Settings → Island →
+   Backdrop says what sits behind them (body[data-backdrop]):
+   - none: nothing; with Windows' blur, the window region is the capsules'
+     union (island/capsules.ts, glass.rs), so the desktop is blurred behind
+     each capsule and clear between them;
+   - soft: a very faint shared glass (0.28);
+   - solid: the black panel of before.
+   Only tokens from src/tokens.css. Static at rest: nothing here loops but the
+   typing dots while he thinks; all motion off with reduced motion. */
+
+/* ── The capsule glass ─────────────────────────────────────────────────────── */
+
+body {
+  --cap-bg: rgba(var(--glass-rgb, 20, 22, 28), var(--cap-a, 0.62));
+  --cap-edge: inset 0 0 0 1px var(--edge), inset 0 1px 0 var(--edge-top);
+  --face: 36px;
+}
+/* Solid glass (no .glass): opaque capsules. */
+body:not(.glass) {
+  --cap-bg: var(--solid-cap);
+  --cap-edge: inset 0 0 0 1px rgba(255, 255, 255, 0.07), inset 0 1px 0 rgba(255, 255, 255, 0.1);
+}
+/* Backdrop Solid: the panel is the glass; the capsules are lighter steps on it. */
+body[data-backdrop="solid"] {
+  --cap-bg: var(--surface-2);
+  --cap-edge: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+}
+
+/* The panel behind the capsules, once the island has opened and settled
+   (#island.caps, capsules.ts). While it grows or folds it is the pill. */
+body[data-backdrop="none"] #island.caps {
+  background: transparent !important;
+  box-shadow: none !important;
+}
+body[data-backdrop="soft"] #island.caps {
+  background: rgba(var(--glass-rgb, 20, 22, 28), 0.28) !important;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.1) !important;
+}
+body[data-backdrop="none"] #island.caps #pill-edge,
+body[data-backdrop="soft"] #island.caps #pill-edge {
+  display: none;
+}
+
+/* Every capsule. Concentric: a control inside is --r-cap-in (= --r-cap − --cap-inset). */
+.top-cap,
+.cap,
+#views .chat-view .bubble,
+#views .chat-view .reply,
+#views .chat-view .chat-bar,
+#views .chat-view .call-bar,
+#views .chat-view .picker,
+#views .chat-view .chip,
+#views .chat-view .face-slot,
+#views .home-view .home-next,
+#views .home-view .home-cell,
+#views .home-view .home-dots,
+#views .qs-view .qs-row,
+#views .qs-view .qs-foot {
+  background: var(--cap-bg);
+  box-shadow: var(--cap-edge);
+  border: 0;
+  border-radius: var(--r-cap);
+  corner-shape: var(--corner);
+}
+
+/* No corner-shape (older WebView2): plain round corners, children clipped to them. */
+@supports not (corner-shape: superellipse(1.5)) {
+  .chat-view .reply,
+  .home-view .home-cell,
+  .home-view .home-next {
+    clip-path: inset(0 round var(--r-cap));
+  }
+}
+
+/* ── The top bar: one small centred capsule ───────────────────────────────── */
+
+#header {
+  margin: 0;
+  justify-content: center;
+}
+.top-cap {
+  display: flex;
+  align-items: center;
+  gap: var(--s-1);
+  height: 32px;
+  padding: 0 var(--s-1);
+  border-radius: 16px;
+}
+.top-cap .tabs,
+.top-cap .header-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--s-1);
+  padding: 0;
+  margin: 0;
+}
+.top-cap .header-actions.both-plans {
+  gap: var(--s-1);
+  padding: 0;
+}
+.top-cap .tab,
+.top-cap .header-actions > button,
+.top-cap .gear-group > button {
+  width: var(--hit);
+  height: var(--hit);
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 14px;
+  corner-shape: var(--corner);
+  background: transparent;
+  color: var(--fg-3);
+  transition: background var(--d-fast) var(--ease-out), color var(--d-fast) var(--ease-out);
+}
+.top-cap .tab:hover,
+.top-cap .header-actions > button:hover,
+.top-cap .gear-group > button:hover {
+  background: var(--surface-2);
+  color: var(--fg-1);
+}
+.top-cap .tab.on,
+.top-cap .gear.on {
+  background: var(--surface-3);
+  color: var(--fg-1);
+}
+.top-cap .header-actions {
+  padding-left: var(--s-1);
+  margin-left: var(--s-1);
+  border-left: 1px solid var(--edge);
+}
+.header-slot[hidden] {
+  display: none;
+}
+.header-slot {
+  display: flex;
+  margin: 0 var(--s-1);
+}
+
+/* The model chip, its dot in the look's accent. */
+.model-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-ctl);
+  max-width: 180px;
+  height: 24px;
+  padding: 0 var(--s-3);
+  border: 0;
+  border-radius: 12px;
+  background: var(--surface-2);
+  color: var(--fg-3);
+  cursor: default;
+  transition: background var(--d-fast) var(--ease-out);
+}
+.model-btn:hover:not(:disabled),
+.model-btn.open {
+  background: var(--surface-3);
+  color: var(--fg-1);
+}
+.model-btn:disabled {
+  opacity: 0.6;
+}
+.model-dot {
+  flex: 0 0 6px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 6px var(--accent-soft);
+}
+.model-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: var(--t-meta);
+  color: var(--fg-2);
+}
+
+/* ── Chat ─────────────────────────────────────────────────────────────────── */
+
+#views .chat-card {
+  background: none;
+  border: 0;
+  border-radius: 0;
+  overflow: visible;
+}
+#views .chat-card.wash::after {
+  content: none;
+}
+.chat-body {
+  position: relative;
+  z-index: 1;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: var(--cap-gap);
+  padding: var(--s-2) 0 0;
+}
+.chat-logwrap {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.chat-log {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  padding: var(--s-1) var(--s-1) var(--s-1) calc(var(--face) + var(--s-3));
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.18) transparent;
+}
+/* His small face, beside the latest reply (island.ts places him on it). */
+#views .chat-view .chat-row:not(.user) {
+  position: relative;
+}
+.chat-face {
+  position: absolute;
+  left: calc((var(--face) + var(--s-3)) * -1);
+  bottom: 0;
+  width: var(--face);
+  height: var(--face);
+  border-radius: 50% !important;
+  corner-shape: round !important;
+  /* Drawn by his canvas; in the region list only so the blur sits behind him. */
+  background: transparent !important;
+  box-shadow: none !important;
+  pointer-events: none;
+}
+/* No reply yet: at the log's bottom-left. */
+.chat-logwrap > .chat-face {
+  left: 0;
+}
+.chat-face[hidden] {
+  display: none;
+}
+
+.chat-row {
+  display: flex;
+  min-width: 0;
+}
+/* 4 px inside a turn, 12 px between turns. */
+.chat-row.user:not(:first-child) {
+  margin-top: var(--s-3);
+}
+.chat-row.user {
+  justify-content: flex-end;
+  padding-left: 15%;
+}
+#views .chat-view .bubble {
+  background: linear-gradient(var(--accent-tint), var(--accent-tint)), var(--cap-bg);
+  box-shadow: inset 0 0 0 1px rgba(var(--accent-rgb), 0.3), inset 0 1px 0 var(--edge-top);
+  padding: var(--s-3) var(--s-4);
+  font: var(--t-body);
+  color: var(--fg-1);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+#views .chat-view .reply {
+  max-width: 85%;
+  min-width: 0;
+  padding: var(--s-3) var(--s-4);
+  font: var(--t-body);
+  color: var(--fg-2);
+  white-space: pre-wrap;
+  user-select: text;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+}
+/* While he writes: a 2 px caret in the accent after the newest word. Static. */
+#views .chat-view .reply.streaming > :last-child::after {
+  content: "";
+  display: inline-block;
+  width: 2px;
+  height: 1.05em;
+  margin-left: 2px;
+  vertical-align: -0.15em;
+  border-radius: 1px;
+  background: var(--accent);
+}
+
+/* An error: a red-washed capsule, title, one line, the fix. */
+#views .chat-view .reply.error {
+  background: linear-gradient(var(--bad-wash), var(--bad-wash)), var(--cap-bg);
+  box-shadow: inset 0 0 0 1px rgba(244, 80, 94, 0.35), inset 0 1px 0 var(--edge-top);
+  white-space: normal;
+}
+/* A tool asks first: amber-washed, what will happen, Deny / Allow once. */
+#views .chat-view .reply.ask {
+  background: linear-gradient(var(--warn-wash), var(--warn-wash)), var(--cap-bg);
+  box-shadow: inset 0 0 0 1px rgba(245, 165, 36, 0.32), inset 0 1px 0 var(--edge-top);
+}
+.cap-title {
+  font: var(--t-title);
+  color: var(--fg-1);
+}
+.reply.error .cap-title {
+  color: #ffb3ba;
+}
+.cap-line {
+  font: var(--t-small);
+  font-weight: 400;
+  color: var(--fg-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ask-what {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-1);
+  padding-top: var(--s-2);
+  margin-top: var(--s-1);
+  border-top: 1px solid var(--edge);
+  white-space: normal;
+}
+.ask-detail {
+  align-self: flex-start;
+  max-width: 100%;
+  padding: var(--s-1) var(--s-ctl);
+  border-radius: var(--r-tiny);
+  background: var(--surface-sunk);
+  font: var(--t-mono);
+  color: var(--fg-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* Buttons inside a capsule: one accent, the rest quiet. */
+.cap-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-ctl);
+  margin-top: var(--s-1);
+  white-space: normal;
+}
+.cap-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-ctl);
+  height: 26px;
+  padding: 0 var(--s-4);
+  border: 0;
+  border-radius: var(--r-cap-in);
+  corner-shape: var(--corner);
+  font: var(--t-small);
+  font-weight: 600;
+  color: var(--fg-1);
+  background: var(--surface-2);
+  cursor: default;
+  transition: background var(--d-fast) var(--ease-out), transform var(--d-instant) var(--ease-out);
+}
+.cap-btn:hover {
+  background: var(--surface-3);
+}
+.cap-btn:active {
+  transform: scale(0.97);
+}
+.cap-btn.ghost {
+  background: transparent;
+  color: var(--fg-2);
+}
+.cap-btn.ghost:hover {
+  background: var(--surface-2);
+}
+.cap-btn.accent {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.cap-btn.accent:hover {
+  background: var(--accent);
+  filter: brightness(1.08);
+}
+.cap-btn .kbd {
+  font: var(--t-micro);
+  padding: 1px var(--s-2);
+  border-radius: var(--r-tiny);
+  box-shadow: inset 0 0 0 1px currentColor;
+  opacity: 0.7;
+}
+.cap-btn:focus-visible,
+.send-btn:focus-visible,
+.top-cap button:focus-visible,
+.suggest:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* Thinking: three dots in the accent, in a small capsule of their own. */
+.typing {
+  display: flex;
+  gap: var(--s-2);
+  padding: var(--s-3) var(--s-4);
+  border-radius: var(--r-cap);
+  corner-shape: var(--corner);
+  background: var(--cap-bg);
+  box-shadow: var(--cap-edge);
+}
+.typing i {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--accent);
+  animation: typing 0.9s ease-in-out infinite;
+}
+.typing i:nth-child(2) {
+  animation-delay: 0.14s;
+}
+.typing i:nth-child(3) {
+  animation-delay: 0.28s;
+}
+@keyframes typing {
+  0%, 100% { transform: scale(0.6); opacity: 0.6; }
+  50% { transform: scale(1.15); opacity: 1; }
+}
+
+/* The empty chat: a centred capsule with his face and one question, two things to try. */
+.chat-log.empty {
+  padding-left: var(--s-1);
+  justify-content: center;
+  align-items: center;
+}
+.chat-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--cap-gap);
+}
+.empty-cap {
+  display: flex;
+  align-items: center;
+  gap: var(--s-4);
+  padding: var(--s-3) var(--s-6) var(--s-3) var(--s-3);
+}
+.empty-cap .face-slot {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  corner-shape: round;
+  background: var(--surface-2);
+  box-shadow: none;
+}
+.empty-title {
+  font: var(--t-title);
+  font-size: 15px;
+  color: var(--fg-1);
+}
+.empty-suggest {
+  display: flex;
+  gap: var(--cap-gap);
+}
+.suggest {
+  height: 30px;
+  padding: 0 var(--s-4);
+  font: var(--t-small);
+  color: var(--fg-2);
+  cursor: default;
+  transition: background var(--d-fast) var(--ease-out), color var(--d-fast) var(--ease-out);
+}
+.suggest:hover {
+  color: var(--fg-1);
+  background: linear-gradient(var(--surface-2), var(--surface-2)), var(--cap-bg);
+}
+
+/* A dropped file's chip. */
+.chip-row:empty {
+  display: none;
+}
+.chip-row {
+  padding-left: calc(var(--face) + var(--s-3));
+}
+#views .chat-view .chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-ctl);
+  height: 24px;
+  padding: 0 var(--s-3);
+  border-radius: 12px;
+  font: var(--t-small);
+  font-weight: 400;
+  color: var(--fg-1);
+  outline: 1.5px solid rgba(255, 255, 255, 0.75);
+  outline-offset: -1.5px;
+  transform: scale(1.06);
+  transition: outline-color 0.3s ease-out 0.45s, transform 0.3s ease-out 0.45s;
+}
+#views .chat-view .chip.settled {
+  outline-color: rgba(255, 255, 255, 0);
+  transform: scale(1);
+}
+.chip-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, #ff6b5b, #f7b32b, #2dd4a7, #38bdf8, #a78bfa);
+}
+
+/* The input: its own full-width pill, a soft accent glow above it. */
+#views .chat-view .chat-bar {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--s-1);
+  flex: 0 0 44px;
+  height: 44px;
+  padding: 0 var(--s-ctl) 0 var(--s-5);
+  border-radius: 22px;
+  corner-shape: round;
+  background: linear-gradient(180deg, rgba(var(--accent-rgb), 0.1), rgba(var(--accent-rgb), 0) 60%), var(--cap-bg);
+}
+#views .chat-view .chat-bar::before {
+  content: "";
+  position: absolute;
+  left: 12%;
+  right: 12%;
+  bottom: 100%;
+  height: 26px;
+  background: radial-gradient(50% 100% at 50% 100%, var(--accent-soft), transparent);
+  opacity: 0.55;
+  pointer-events: none;
+}
+.chat-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: var(--fg-1);
+  font: var(--t-body);
+  outline: none;
+  cursor: text;
+}
+.chat-input::placeholder {
+  color: var(--fg-3);
+}
+/* Tools: quiet 16 px glyphs; Send is the one filled circle. */
+#views .chat-view .chat-bar .call-btn {
+  flex: 0 0 var(--hit);
+  width: var(--hit);
+  height: var(--hit);
+  border-radius: 50%;
+  background: transparent;
+  color: var(--fg-3);
+}
+#views .chat-view .chat-bar .call-btn:hover {
+  background: var(--surface-2);
+  color: var(--fg-1);
+}
+#views .chat-view .chat-bar .call-btn.on {
+  background: var(--ok);
+  color: var(--on-accent);
+}
+.send-btn {
+  width: 32px;
+  height: 32px;
+  flex: 0 0 32px;
+  margin-left: var(--s-1);
+  border: 0;
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--on-accent);
+  display: grid;
+  place-items: center;
+  cursor: default;
+  box-shadow: 0 0 12px var(--accent-soft);
+  transition: transform var(--d-instant) var(--ease-out), background var(--d-fast) var(--ease-out);
+}
+.send-btn:active {
+  transform: scale(0.94);
+}
+.send-btn.stop {
+  background: var(--fg-1);
+  box-shadow: none;
+}
+.send-btn.stop svg path {
+  fill: currentColor;
+}
+/* Listening / speaking: the pill's edge says so (no loop at rest: only while it listens). */
+#views .chat-view .chat-bar.listening {
+  box-shadow: inset 0 0 0 1px rgba(90, 255, 150, 0.55), 0 0 14px rgba(90, 255, 150, 0.3);
+  animation: none;
+}
+#views .chat-view .chat-bar.speaking {
+  box-shadow: inset 0 0 0 1px rgba(120, 190, 255, 0.6), 0 0 14px rgba(120, 190, 255, 0.3);
+}
+
+/* The call bar and the picker: capsules too. */
+#views .chat-view .call-bar {
+  margin: 0;
+  min-height: 36px;
+  border-radius: 18px;
+  font: var(--t-small);
+  font-weight: 400;
+  color: var(--fg-2);
+}
+#views .chat-view .picker {
+  border-radius: var(--r-cap);
+  margin-left: calc(var(--face) + var(--s-3));
+}
+
+/* ── Markdown inside a reply ──────────────────────────────────────────────── */
+
+.md-p {
+  font: var(--t-body);
+  color: var(--fg-2);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.md-h {
+  font: var(--t-title);
+  font-size: 13px;
+  color: var(--fg-1);
+  overflow-wrap: anywhere;
+}
+.md-h1 {
+  font: var(--t-title);
+  font-weight: 700;
+}
+.reply strong {
+  color: var(--fg-1);
+  font-weight: 600;
+}
+.md-code {
+  padding: 1px var(--s-2);
+  border-radius: var(--r-tiny);
+  background: var(--surface-2);
+  font: var(--t-mono);
+  color: var(--fg-1);
+}
+.md-link {
+  color: var(--accent);
+  text-decoration: underline;
+  cursor: pointer;
+}
+/* Code: a sunk block, a header row (language · Copy), sideways scroll, no wrap. */
+.md-pre {
+  display: flex;
+  flex-direction: column;
+  margin: var(--s-2) 0 var(--s-1);
+  border-radius: var(--r-row);
+  corner-shape: var(--corner);
+  background: var(--surface-sunk);
+  box-shadow: inset 0 0 0 1px var(--edge);
+  overflow: hidden;
+  white-space: normal;
+}
+.md-pre-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 26px;
+  padding: 0 var(--s-1) 0 var(--s-4);
+  border-bottom: 1px solid var(--edge);
+}
+.md-lang {
+  font: var(--t-micro);
+  letter-spacing: var(--t-micro-track);
+  text-transform: uppercase;
+  color: var(--fg-3);
+}
+.md-pre pre {
+  margin: 0;
+  padding: var(--s-3) var(--s-4);
+  font: var(--t-mono);
+  color: var(--fg-2);
+  white-space: pre;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.18) transparent;
+  user-select: text;
+}
+.md-copy {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-2);
+  height: 20px;
+  padding: 0 var(--s-3);
+  border: 0;
+  border-radius: var(--r-tiny);
+  background: transparent;
+  font: var(--t-meta);
+  color: var(--fg-3);
+  cursor: default;
+  transition: background var(--d-fast) var(--ease-out), color var(--d-fast) var(--ease-out);
+}
+.md-copy:hover {
+  background: var(--surface-2);
+  color: var(--fg-1);
+}
+.md-copy.done {
+  color: var(--ok);
+}
+.md-item {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--s-ctl);
+}
+.md-item + .md-item {
+  margin-top: calc(var(--s-2) * -1 + var(--s-1));
+}
+.md-bullet {
+  flex: 0 0 auto;
+  min-width: 12px;
+  font: var(--t-body);
+  color: var(--fg-3);
+}
+.md-quote {
+  display: flex;
+  align-items: stretch;
+  gap: var(--s-3);
+}
+.md-quote i {
+  flex: 0 0 2px;
+  border-radius: 1px;
+  background: var(--fg-4);
+}
+.md-quote .md-p {
+  color: var(--fg-3);
+}
+.md-rule {
+  width: 100%;
+  border: 0;
+  border-top: 1px solid var(--edge);
+}
+
+/* ── Home: the Up next card and every tile a capsule ──────────────────────── */
+
+#views .home-view {
+  gap: var(--cap-gap);
+  padding-top: var(--s-2);
+}
+#views .home-view .home-card {
+  border: 0;
+}
+#views .home-view .home-right {
+  background: none;
+  box-shadow: none;
+  padding: 0;
+  overflow: visible;
+}
+#views .home-view .home-grid {
+  gap: var(--cap-gap);
+}
+#views .home-view .home-cell {
+  padding: var(--s-3);
+  gap: var(--s-2);
+  color: var(--fg-1);
+  transition: background var(--d-fast) var(--ease-out), transform var(--d-instant) var(--ease-out);
+}
+#views .home-view .home-cell:hover {
+  background: linear-gradient(var(--surface-2), var(--surface-2)), var(--cap-bg);
+}
+#views .home-view .home-cell:active {
+  transform: scale(0.98);
+}
+#views .home-view .home-cell.music {
+  background: linear-gradient(rgba(52, 211, 153, 0.16), rgba(52, 211, 153, 0.16)), var(--cap-bg);
+}
+#views .home-view .home-cell.add {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--edge);
+  color: var(--fg-3);
+}
+#views .home-view .home-mark {
+  border-radius: 6px;
+  corner-shape: var(--corner);
+}
+#views .home-view .home-cell-text b {
+  font: var(--t-small);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--fg-1);
+}
+#views .home-view .home-cell-text span {
+  font: var(--t-meta);
+  font-weight: 400;
+  color: var(--fg-3);
+}
+#views .home-view .home-label {
+  font: var(--t-micro);
+  letter-spacing: var(--t-micro-track);
+  color: var(--accent);
+}
+#views .home-view .home-next[data-kind="agent"] .home-label,
+#views .home-view .home-next[data-kind="reminder"] .home-label {
+  color: var(--warn);
+}
+#views .home-view .home-title {
+  font: var(--t-title);
+  color: var(--fg-1);
+}
+#views .home-view .home-detail {
+  font: var(--t-small);
+  font-weight: 400;
+  color: var(--fg-2);
+}
+#views .home-view .home-actions {
+  gap: var(--s-ctl);
+  margin-top: var(--s-1);
+}
+#views .home-view .home-pill {
+  height: 26px;
+  padding: 0 var(--s-4);
+  border: 0;
+  border-radius: var(--r-cap-in);
+  corner-shape: var(--corner);
+  background: var(--surface-2);
+  font: var(--t-small);
+  font-weight: 600;
+  color: var(--fg-1);
+  transition: background var(--d-fast) var(--ease-out);
+}
+#views .home-view .home-pill:hover {
+  background: var(--surface-3);
+}
+#views .home-view .home-pill.record {
+  color: #ffc2c7;
+}
+/* The page dots: a slim capsule under the tiles, never over them. */
+#views .home-view .home-right {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+}
+#views .home-view .home-right > .home-grid {
+  flex: 1 1 auto;
+  min-height: 0;
+  height: auto;
+}
+#views .home-view .home-dots {
+  position: static;
+  transform: none;
+  align-self: center;
+  flex: 0 0 16px;
+  height: 16px;
+  padding: 0 var(--s-2);
+  border-radius: 8px;
+  display: flex;
+  align-items: center;
+  gap: 0;
+}
+#views .home-view .home-dots[hidden] {
+  display: none;
+}
+#views .home-view .home-dots button {
+  width: 20px;
+  height: 16px;
+}
+#views .home-view .home-dots button i {
+  width: 6px;
+  height: 6px;
+  background: var(--fg-4);
+}
+#views .home-view .home-dots button.on i {
+  background: var(--fg-1);
+}
+
+/* ── Quick settings: each row a capsule, label left, control right ────────── */
+
+.qs-warm {
+  position: absolute;
+  left: 0;
+  top: 0;
+  opacity: 0;
+  pointer-events: none;
+  font: var(--t-body);
+}
+#views .qs-view .card {
+  background: none;
+  border: 0;
+  overflow: visible;
+}
+#views .qs-view .card.wash::after {
+  content: none;
+}
+.qs-stack {
+  justify-content: flex-start;
+  padding: var(--s-2) 0 0 var(--gutter);
+}
+.qs {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-ctl);
+  font: var(--t-small);
+  font-weight: 400;
+  color: var(--fg-2);
+}
+.qs-row {
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  height: 32px;
+  padding: 0 var(--s-2) 0 var(--s-4);
+  white-space: nowrap;
+}
+.qs-row .switch {
+  order: 9;
+  margin-left: auto;
+}
+.qs-row input[type="range"] {
+  order: 8;
+  margin-left: auto;
+}
+.qs-row input[type="range"] + .switch,
+.qs-row .switch:not(:last-child) {
+  margin-left: 0;
+}
+.qs-label {
+  font: var(--t-small);
+  color: var(--fg-1);
+  flex: 0 0 auto;
+}
+.qs-status {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font: var(--t-meta);
+  font-weight: 400;
+}
+.qs-good { color: #86efac; }
+.qs-bad { color: #ffb3ba; }
+.qs-dim,
+.qs-sep { color: var(--fg-3); }
+.qs-seg {
+  margin-left: auto;
+  gap: var(--s-1);
+}
+.qs-seg button {
+  height: 24px;
+  padding: 0 var(--s-3);
+  font: var(--t-meta);
+  color: var(--fg-3);
+  border-radius: var(--r-cap-in);
+  corner-shape: var(--corner);
+}
+.qs-seg button.on {
+  background: var(--surface-3);
+  color: var(--fg-1);
+}
+.qs-link {
+  margin-left: auto;
+  height: 24px;
+  padding: 0 var(--s-3);
+  border-radius: var(--r-cap-in);
+  corner-shape: var(--corner);
+  font: var(--t-small);
+  color: var(--fg-2);
+}
+.qs-link:hover {
+  background: var(--surface-2);
+  color: var(--fg-1);
+}
+.qs-row .switch.on {
+  background: var(--accent);
+}
+.qs-foot {
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  height: 26px;
+  padding: 0 var(--s-2) 0 var(--s-4);
+  border-radius: 13px !important;
+}
+/* His spot in the gutter: drawn by his canvas, listed for the region only. */
+.qs-face {
+  position: absolute;
+  left: 18px;
+  top: 50%;
+  width: 56px;
+  height: 56px;
+  margin-top: -28px;
+  border-radius: 50%;
+  pointer-events: none;
+}
+.qs-note {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: var(--t-meta);
+  font-weight: 400;
+  color: var(--fg-3);
+}
+.qs-all {
+  height: 20px;
+  padding: 0 var(--s-3);
+  border-radius: 10px;
+  font: var(--t-small);
+  font-weight: 600;
+  color: var(--fg-1);
+}
+.qs-all:hover {
+  background: var(--surface-2);
+}
+
+/* ── Motion off with reduced motion ───────────────────────────────────────── */
+
+@media (prefers-reduced-motion: reduce) {
+  .typing i {
+    animation: none;
+  }
+  .chat-view .chip,
+  .cap-btn,
+  .send-btn,
+  .suggest,
+  .home-view .home-cell,
+  .top-cap button {
+    transition: none;
+  }
+}
+
+/* Right to left (Arabic): the chat mirrors. */
+html[data-dir="rtl"] .chat-log {
+  padding: var(--s-1) calc(var(--face) + var(--s-3)) var(--s-1) var(--s-1);
+}
+html[data-dir="rtl"] .chat-face {
+  left: auto;
+  right: calc((var(--face) + var(--s-3)) * -1);
+}
+html[data-dir="rtl"] .chat-row.user {
+  padding-left: 0;
+  padding-right: 15%;
+}

@@ -1,7 +1,9 @@
 // Entry point: boot the bridge, wire the island, start the greeting.
 
+import "./tokens.css";
 import "./style.css";
 import "./views/glass.css";
+import "./views/capsules.css";
 import { miniLifeState, miniLifeTest } from "./mochi/minibots";
 import { Bridge, IS_TAURI, onEvent, type MailInbox, type RunState } from "./core/bridge";
 import { dropSprites } from "./mochi/sprites";
@@ -27,7 +29,7 @@ import { applySpotify, registerSpotifyHandlers } from "./island/spotify";
 import { SPOTIFY_ID, Spotify } from "./core/spotify";
 import { Recap } from "./recap/recap";
 import { loadLanguage, onLanguageChange, resolveLanguage, setLanguage, systemLanguages } from "./i18n/i18n";
-import { glassStrength, glassVars, type GlassLook } from "./core/glass";
+import { capsuleAlpha, glassStrength, glassVars, type GlassLook } from "./core/glass";
 import { countCallbacks } from "./core/activity";
 import { frameStats, frameTour, frameVerdict, type TourStep } from "./core/frametest";
 
@@ -170,6 +172,8 @@ async function main() {
     const v = glassVars(glassLook, strength, glassBoost);
     document.body.style.setProperty("--glass-a", v.a);
     document.body.style.setProperty("--glass-rgb", v.rgb);
+    // Each capsule's own glass (Backdrop None / Soft, views/capsules.css).
+    document.body.style.setProperty("--cap-a", String(capsuleAlpha(glassLook, strength, glassBoost)));
     document.body.dataset.glass = strength;
   };
   const setGlass = (look: string) => {

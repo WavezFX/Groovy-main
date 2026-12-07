@@ -213,15 +213,16 @@ async function writeClipboard(text: string) {
 
 /** Puts the code on the clipboard; the check mark shows for a moment. */
 function copyButton(text: string): HTMLElement {
-  const btn = h("button", { class: "md-copy", title: t(STRINGS.copy), "aria-label": t(STRINGS.copy) }, svg(ICONS.copy, 11));
+  const label = () => h("span", { text: t(STRINGS.copy) });
+  const btn = h("button", { class: "md-copy", title: t(STRINGS.copy), "aria-label": t(STRINGS.copy) }, svg(ICONS.copy, 12), label());
   btn.addEventListener("click", async (e) => {
     e.stopPropagation();
     await writeClipboard(text);
-    btn.replaceChildren(svg(ICONS.check, 11, { stroke: 2.2 }));
+    btn.replaceChildren(svg(ICONS.check, 12, { stroke: 2.2 }), h("span", { text: t(STRINGS.copied) }));
     btn.classList.add("done");
     btn.title = t(STRINGS.copied);
     window.setTimeout(() => {
-      btn.replaceChildren(svg(ICONS.copy, 11));
+      btn.replaceChildren(svg(ICONS.copy, 12), label());
       btn.classList.remove("done");
       btn.title = t(STRINGS.copy);
     }, 1500);
@@ -242,7 +243,11 @@ function render(block: Block): HTMLElement {
       return el;
     }
     case "code":
-      return h("div", { class: "md-pre" }, h("pre", { text: block.code }), copyButton(block.code));
+      // A sunk block with a header row (language · Copy); long lines scroll
+      // sideways instead of wrapping (capsules, Dec 2026).
+      return h("div", { class: "md-pre" },
+        h("div", { class: "md-pre-head" }, h("span", { class: "md-lang", text: block.lang || "code" }), copyButton(block.code)),
+        h("pre", { text: block.code }));
     case "item": {
       const text = h("span", { class: "md-p" });
       inline(block.text, text);

@@ -35,7 +35,8 @@ beforeEach(() => {
   view.sync();
 });
 
-const $ = (cls) => view.el.querySelector(cls);
+// The model chip lives in the top bar's capsule (capsules, Dec 2026): the view hands it over as headerItem.
+const $ = (cls) => view.el.querySelector(cls) ?? (view.headerItem?.classList.contains(cls.slice(1)) ? view.headerItem : view.headerItem?.querySelector(cls)) ?? null;
 const chips = () => view.el.find(".picker-chip").map((c) => c.textContent);
 const models = () => view.el.find(".picker-model").map((m) => m.textContent);
 
@@ -121,4 +122,76 @@ test("a local answer streams into one reply, then the finished text replaces it"
   assert.equal(view.el.find(".reply")[0].textContent, "Hello there!");
   assert.deepEqual(State.chatHistory.map((m) => m.role), ["user", "assistant"]);
   assert.ok(!$(".model-btn").disabled);
+});
+
+// ── Capsules (the owner's "F · Floating capsules", Dec 2026) ─────────────────
+
+test("an error stays in the conversation as a red capsule with Fix in Settings", async () => {
+  answers.chat_send = () => Promise.reject("Anthropic said 401: the API key was refused.");
+  const input = $(".chat-input");
+  input.value = "summarise my mail";
+  $(".send-btn").fire("click");
+  await flush();
+  await flush();
+  view.sync();
+  assert.equal(State.view, "prompt", "the chat stays open");
+  assert.deepEqual(State.chatHistory.map((m) => [m.role, !!m.error]), [["user", false], ["assistant", true]]);
+  const err = $(".reply.error");
+  assert.ok(err, "a red capsule");
+  assert.equal($(".cap-title").textContent, "Groovy couldn't answer");
+  assert.match($(".cap-line").textContent, /401/);
+  const fix = view.el.find(".cap-btn")[0];
+  assert.match(fix.textContent, /Fix in Settings/);
+  fix.fire("click");
+  await flush();
+  assert.deepEqual(sent("open_settings_window").at(-1), { page: "assistant" });
+});
+
+test("Send becomes Stop while he answers; Stop ends the turn and shows nothing for it", async () => {
+  let fail;
+  answers.chat_send = () => new Promise((_, reject) => (fail = reject));
+  answers.chat_stop = () => fail("stopped");
+  $(".chat-input").value = "write me a poem";
+  $(".send-btn").fire("click");
+  await flush();
+  view.sync();
+  assert.ok($(".send-btn").classList.contains("stop"));
+  assert.equal($(".send-btn").title, "Stop");
+  $(".send-btn").fire("click");
+  await flush();
+  await flush();
+  view.sync();
+  assert.equal(sent("chat_stop").length, 1);
+  assert.equal(sent("chat_send").length, 1, "Stop never sends again");
+  assert.deepEqual(State.chatHistory.map((m) => m.role), ["user"], "no reply, no error for a stopped turn");
+  assert.ok(!$(".send-btn").classList.contains("stop"), "Send again");
+});
+
+test("a tool's question says what will happen: Deny N, Allow once Y, and Always allow", async () => {
+  State.chatHistory = [
+    { id: 1, role: "user", content: "tidy my screenshots" },
+    { id: 2, role: "assistant", content: "I can move them. OK?", action: { id: 7, tool: "move_files", label: "Move 14 files" } },
+  ];
+  view.sync();
+  const ask = $(".reply.ask");
+  assert.ok(ask, "an amber capsule");
+  assert.equal($(".ask-what").find(".cap-title")[0].textContent, "Move 14 files");
+  assert.equal($(".ask-detail").textContent, "move_files");
+  const buttons = view.el.find(".tool-btn").map((b) => b.textContent);
+  assert.deepEqual(buttons, ["DenyN", "Always allow", "Allow onceY"]);
+  answers.tools_decide = "Moved 14 files.";
+  view.el.find(".tool-btn")[2].fire("click");
+  await flush();
+  assert.deepEqual(sent("tools_decide").at(-1), { id: 7, decision: "once" });
+});
+
+test("the empty chat asks what he can do and offers two things to try", async () => {
+  view.sync();
+  assert.equal($(".empty-title").textContent, "What can I do for you?");
+  const tries = view.el.find(".suggest");
+  assert.equal(tries.length, 2);
+  answers.chat_send = { text: "You have 3 unread." };
+  tries[0].fire("click");
+  await flush();
+  assert.equal(sent("chat_send")[0].query, "Summarise my unread mail");
 });

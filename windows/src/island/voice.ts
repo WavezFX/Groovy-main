@@ -509,8 +509,10 @@ export class VoiceHost {
   /** The answer to a spoken question arrived: read it out, then listen again in a call. */
   private watchAnswer() {
     if (this.awaiting == null) return;
-    const answer = State.chatHistory.slice(this.awaiting).find((m) => m.role === "assistant");
-    const failed = !answer && State.view === "note" && State.stateOverride !== "thinking";
+    const found = State.chatHistory.slice(this.awaiting).find((m) => m.role === "assistant");
+    // A failed turn shows in the chat as a red capsule (views/chat.ts): never read out.
+    const answer = found && !found.error ? found : undefined;
+    const failed = !!found?.error || (!found && State.view === "note" && State.stateOverride !== "thinking");
     if (!answer && !failed) return;
     this.awaiting = null;
     if (failed) {
@@ -518,7 +520,7 @@ export class VoiceHost {
       this.speaker = null;
       if (State.voiceCall) {
         // The brain didn't answer: the chat shows the call bar with why.
-        const why = State.noteMessage ?? t("The AI didn't answer.");
+        const why = (found?.error ? found.content : State.noteMessage) ?? t("The AI didn't answer.");
         State.view = "prompt";
         this.failCall(why, "ai");
       } else this.controller.resume();

@@ -82,3 +82,35 @@ export const ICONS = {
   volume2: "M3.5 9.5h3L11 5.8v12.4l-4.5-3.7h-3zM14.5 9.6a3.4 3.4 0 0 1 0 4.8M17 7.2a6.8 6.8 0 0 1 0 9.6",
   volume3: "M3.5 9.5h3L11 5.8v12.4l-4.5-3.7h-3zM14.5 9.6a3.4 3.4 0 0 1 0 4.8M17 7.2a6.8 6.8 0 0 1 0 9.6M19.4 4.8a10.2 10.2 0 0 1 0 14.4",
 } as const;
+
+/**
+ * The capsules' one icon family (capsules, Dec 2026; docs/ui/audit/AUDIT.md
+ * "Icons"): stroke glyphs on the same 24 grid, drawn with stroke(name, size)
+ * at --i-s 12, --i-m 16 or --i-l 20 and a 1.75 stroke. Our own paths.
+ */
+export const STROKE = {
+  house: "M4 10.5 12 4l8 6.5V20h-5.5v-5.5h-5V20H4z",
+  chat: "M4.5 6.5a2 2 0 0 1 2-2h11a2 2 0 0 1 2 2v7.5a2 2 0 0 1-2 2H11l-4.5 3.5V16h0a2 2 0 0 1-2-2z",
+  plus: "M12 5v14M5 12h14",
+  gear: "M18.69 9.94L21.09 10.57L21.09 13.43L18.69 14.06L18.19 15.28L19.44 17.42L17.42 19.44L15.28 18.19L14.06 18.69L13.43 21.09L10.57 21.09L9.94 18.69L8.72 18.19L6.58 19.44L4.56 17.42L5.81 15.28L5.31 14.06L2.91 13.43L2.91 10.57L5.31 9.94L5.81 8.72L4.56 6.58L6.58 4.56L8.72 5.81L9.94 5.31L10.57 2.91L13.43 2.91L14.06 5.31L15.28 5.81L17.42 4.56L19.44 6.58L18.19 8.72ZM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z",
+  speakerOn: "M4 9.5h3.5L12 5.5v13l-4.5-4H4zM15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11",
+  speakerOff: "M4 9.5h3.5L12 5.5v13l-4.5-4H4zM16 9.5l5 5M21 9.5l-5 5",
+  mic: "M12 3.5a3 3 0 0 0-3 3v5a3 3 0 0 0 6 0v-5a3 3 0 0 0-3-3zM6 11a6 6 0 0 0 12 0M12 17v3.5",
+  micOff: "M9 6.5a3 3 0 0 1 6 0v5M6 11a6 6 0 0 0 9.5 4.9M12 17v3.5M4 4l16 16",
+  phone: "M6.5 4h3l1.5 4-2 1.3a10 10 0 0 0 5.7 5.7l1.3-2 4 1.5v3a2 2 0 0 1-2.2 2A16 16 0 0 1 4.5 6.2 2 2 0 0 1 6.5 4z",
+  eye: "M2.5 12s3.5-6.5 9.5-6.5 9.5 6.5 9.5 6.5-3.5 6.5-9.5 6.5S2.5 12 2.5 12zM12 9.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5z",
+  send: "M12 19V5.5M6 11l6-6 6 6",
+  stop: "M8 8h8v8H8z",
+  copy: "M8.5 8.5h11v11.5h-11zM5 15.5V4h11",
+  check: "M5 12.5 9.5 17 19 7.5",
+  x: "M6.5 6.5l11 11M17.5 6.5l-11 11",
+  upDown: "M8 9.5l4-4 4 4M8 14.5l4 4 4-4",
+  wrench: "M14.5 4.5a4.5 4.5 0 0 0-4.2 6.1L4.5 16.4l3.1 3.1 5.8-5.8a4.5 4.5 0 0 0 6.1-4.2l-2.7 2.7-2.6-.6-.6-2.6z",
+} as const;
+
+export type StrokeName = keyof typeof STROKE;
+
+/** A capsule icon: 12, 16 or 20 px (the --i-* tokens), 1.75 stroke at 16. */
+export function strokePath(name: StrokeName): string {
+  return STROKE[name];
+}

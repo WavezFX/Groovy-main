@@ -37,6 +37,7 @@ import { t } from "../i18n/i18n";
 import { UploadCanvas } from "../upload/canvas";
 import { USC, UploadSeq } from "../upload/sequence";
 import { closePlanCard } from "../views/usage";
+import { CAPSULE_VIEWS, CapsuleLayer, setLookAccent } from "./capsules";
 import { buildHeader, buildViews, type ViewActions, type ViewHost } from "../views/views";
 import { h } from "../views/dom";
 import { IslandStateMachine } from "./fsm";
@@ -51,7 +52,7 @@ import {
   cornerShapeSupported, easeOutSoftBack, insideSquircle, morphPlan, parseShape, pillRadii, pillRestSize, squirclePath, type Leg,
 } from "../core/pill";
 import { DEFAULT_ANCHOR, PILL_DOUBLE_CLICK_MS, anchorStyle, anchoredRect, isDrag, nudgeFor, parseAnchor, type PillAnchor } from "../core/pillmove";
-import { capMinis, maxIslandHeight, miniItems, parseDepth, parseMiniPrefs, viewHeight, type LiveActivity, type MiniItem } from "../core/islandprefs";
+import { capMinis, maxChatHeight, maxIslandHeight, miniItems, parseDepth, parseMiniPrefs, viewHeight, type LiveActivity, type MiniItem } from "../core/islandprefs";
 
 const BOT_OVERHANG = 40;
 const CLAUDE_DESKTOP_ID = "agent_claude-desktop";
@@ -88,6 +89,11 @@ export class Island {
   private islandEl!: HTMLElement;
   private clipEl!: HTMLElement;
   private contentEl!: HTMLElement;
+  /** The open island's floating capsules (capsules.ts): the backdrop and the region. */
+  private caps!: CapsuleLayer;
+  /** Where the open view's .face-slot is (island coordinates), measured when the view changes. */
+  private faceAt: { cx: number; cy: number; d: number } | null = null;
+  private faceDirty = true;
   private viewsEl!: HTMLElement;
   private botCanvas!: HTMLCanvasElement;
   private botGlow!: HTMLElement;
@@ -614,6 +620,9 @@ export class Island {
 
     this.header = buildHeader(actions);
     this.views = buildViews(actions, () => this.animateGeometry());
+    // The chat's model chip lives in the top bar's capsule.
+    const chip = this.views.get("prompt")?.headerItem;
+    if (chip) this.header.el.querySelector(".header-slot")?.append(chip);
     this.viewsEl = h("div", { id: "views" });
     for (const v of this.views.values()) this.viewsEl.append(v.el);
     this.contentEl = h("div", { id: "content" }, this.header.el, this.viewsEl);
@@ -648,6 +657,11 @@ export class Island {
       this.countdown,
       this.liveBar.el,
     );
+    this.caps = new CapsuleLayer(this.islandEl, this.contentEl);
+    // A streamed word or the picker moved the capsules: his face may have moved too.
+    this.contentEl.addEventListener("capsules-changed", () => (this.faceDirty = true));
+    // The conversation scrolled: his face moved with his latest reply.
+    this.contentEl.addEventListener("scroll", () => (this.faceDirty = true), { capture: true, passive: true });
 
     const dpr = Math.min(2, window.devicePixelRatio || 1);
     this.greetingCanvas.width = Math.round(EXPANDED_W * dpr);
@@ -1128,8 +1142,10 @@ export class Island {
     // on the screen it is on (its CSS pixels: DPI and the monitor applied).
     if (State.mode === "expanded") {
       const depth = parseDepth(State.settings.islandDepth);
-      const cap = maxIslandHeight(depth, screenHeight());
-      h = viewHeight(h, cap, depth, { chat: State.view === "prompt" ? State.chatHistory.length : undefined, grownTile });
+      const chat = State.view === "prompt";
+      // The chat may grow past the other views (capsules: 360 on Normal).
+      const cap = chat ? maxChatHeight(depth, screenHeight()) : maxIslandHeight(depth, screenHeight());
+      h = viewHeight(h, cap, depth, { chat: chat ? State.chatHistory.length : undefined, grownTile });
     }
     // A recorded call's strip holds "Stop & write notes": a little wider.
     if (this.stripActive()) return { w: this.liveShown === "recording" ? LIVE_STRIP_W + 64 : LIVE_STRIP_W, h: LIVE_STRIP_H, r: LIVE_STRIP_H / 2 };
@@ -1160,6 +1176,7 @@ export class Island {
     if (!this.pill || State.mode === "expanded") {
       this.contentEl.style.width = `${w}px`;
       this.contentEl.style.height = `${h}px`;
+      this.faceDirty = true;
     }
     if (this.pill) {
       this.morphPill(w, h, r, ry);
@@ -1649,6 +1666,7 @@ export class Island {
     State.mouse = { x, y };
     const rect = this.islandRect();
     State.mouseInIsland = { x: x - rect.x, y: y - rect.y };
+    this.caps.pointer(State.mouseInIsland.x, State.mouseInIsland.y);
 
     // Windows sends no cursor position with an OLE drag, so the drop sequence is
     // fed from the Win32 cursor poll instead — it runs throughout the drag.
@@ -1830,6 +1848,8 @@ export class Island {
     if (this.dirty) {
       this.dirty = false;
       this.syncDom();
+      this.faceDirty = true;
+      this.caps.refresh();
     }
 
     this.updateBotTargets();
@@ -1876,6 +1896,8 @@ export class Island {
     // spends most of its life in. Geometry still has to finish retracting.
     const settling =
       this.width.animating || this.height.animating || this.radius.animating || this.radiusY.animating;
+    // Capsules once a capsule view is open and still (capsules.ts).
+    this.caps.update(State.mode === "expanded" && CAPSULE_VIEWS.has(State.view) && !settling && !this.uploadActive, this.width.value, this.height.value);
     const moving = settling ||
       !this.botCx.settled || !this.botCy.settled || !this.botSize.settled ||
       greetingActive || this.engine.moving || UploadSeq.isActive || viewAnimating;
@@ -1910,12 +1932,34 @@ export class Island {
     }
   };
 
+  /** In a capsule view with a face slot (the chat), he sits in it, small (capsules, Dec 2026). */
+  private facePlace(): { cx: number; cy: number; diameter: number; opacity: number } | null {
+    if (State.mode !== "expanded" || (State.view !== "prompt" && State.view !== "settings")) return null;
+    if (this.faceDirty) {
+      this.faceDirty = false;
+      const slots = this.contentEl.querySelectorAll<HTMLElement>(".view.on .face-slot");
+      const c = this.contentEl.getBoundingClientRect();
+      this.faceAt = null;
+      const log = this.contentEl.querySelector<HTMLElement>(".view.on .chat-log")?.getBoundingClientRect();
+      for (const slot of slots) {
+        const r = slot.getBoundingClientRect();
+        if (r.width <= 0 || slot.hidden) continue;
+        let cy = r.top + r.height / 2;
+        // Scrolled out of the conversation: he waits at its edge.
+        if (log && log.height > r.height) cy = Math.max(log.top + r.height / 2, Math.min(log.bottom - r.height / 2, cy));
+        this.faceAt = { cx: r.left - c.left + r.width / 2, cy: cy - c.top, d: r.width * 0.86 };
+      }
+    }
+    const f = this.faceAt;
+    return f ? { cx: f.cx, cy: f.cy, diameter: f.d, opacity: 1 } : null;
+  }
+
   private updateBotTargets() {
     const p = this.stripActive()
       ? { cx: 24, cy: LIVE_STRIP_H / 2, diameter: 22, opacity: this.liveShown === "recording" ? 0 : 1 }
       : this.pill && State.mode === "compact"
         ? { ...PILL_BOT, opacity: 1 }
-        : botPosition(State.mode, State.view, this.height.value, State.uploadProgress);
+        : this.facePlace() ?? botPosition(State.mode, State.view, this.height.value, State.uploadProgress);
     // The pill opens wide first and tall after: he waits inside its outline
     // (the window region would cut off what pokes out) and drops in as it grows.
     const cy = this.pill && p.diameter > 0
@@ -2057,6 +2101,7 @@ export class Island {
   private syncDom() {
     const expanded = State.mode === "expanded";
     const greetingActive = expanded && State.view === "greeting";
+    setLookAccent(parseSkin(State.settings.groovyLook));
 
     const live = expanded && !greetingActive;
     this.contentEl.style.opacity = live ? "1" : "0";
@@ -2151,6 +2196,9 @@ export class Island {
     this.miniGrid.dataset.key = "";
     if (State.mode === "expanded") this.animateGeometry();
     State.notify();
+    // The backdrop behind the capsules and the look's accent, at once.
+    this.caps.setBackdrop(State.settings.islandBackdrop);
+    setLookAccent(parseSkin(State.settings.groovyLook));
   }
 
   /** What the island is busy with besides agents, each a mini of its own. */

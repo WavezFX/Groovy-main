@@ -96,6 +96,69 @@ static PILL: Mutex<Option<f64>> = Mutex::new(None);
 pub enum Region {
     Round((i32, i32, i32, i32, i32)),
     Polygon(Vec<(i32, i32)>),
+    /// Floating capsules (Backdrop: None): one squircle per capsule, joined.
+    Parts(Vec<Vec<(i32, i32)>>),
+}
+
+/// One capsule of the open island: x, y, width, height, corner radius, in
+/// CSS pixels from the island's top-left corner.
+pub type Part = (f64, f64, f64, f64, f64);
+
+/// The capsules the page last measured (Backdrop: None, capsules Dec 2026),
+/// with the island's width and height they were measured at. Only used while
+/// the island is still that size: a moving island is drawn whole, and the
+/// page sends its capsules again once it settles.
+static PARTS: Mutex<(f64, f64, Vec<Part>)> = Mutex::new((0.0, 0.0, Vec::new()));
+
+/// The most capsules the region takes (the page sends far fewer).
+pub const MAX_PARTS: usize = 48;
+
+/// The page's capsules for the island `w`×`h` (empty: the whole island).
+pub fn parts(app: &AppHandle, w: f64, h: f64, parts: Vec<Part>) {
+    let parts: Vec<Part> = parts.into_iter().filter(|p| [p.0, p.1, p.2, p.3, p.4].iter().all(|v| v.is_finite()) && p.2 >= 1.0 && p.3 >= 1.0).take(MAX_PARTS).collect();
+    {
+        let mut cur = PARTS.lock().unwrap();
+        if cur.0 == w && cur.1 == h && cur.2 == parts {
+            return;
+        }
+        *cur = (w, h, parts);
+    }
+    if let Some(win) = app.get_webview_window(WINDOW_LABEL) {
+        reshape(&win);
+    }
+}
+
+/// The capsules' region, in physical pixels: each capsule's squircle at the
+/// island's place (`x`, `y`), cut to the island. None when the capsules were
+/// measured at another size (`w`×`h` now) or there are none.
+pub fn parts_region(island: (f64, f64, f64, f64), measured: (f64, f64), parts: &[Part], scale: f64) -> Option<Vec<Vec<(i32, i32)>>> {
+    let (x, y, w, h) = island;
+    if parts.is_empty() || !scale.is_finite() || scale <= 0.0 || (measured.0 - w).abs() > 1.0 || (measured.1 - h).abs() > 1.0 {
+        return None;
+    }
+    let mut out = Vec::with_capacity(parts.len());
+    for &(px, py, pw, ph, r) in parts {
+        // Cut to the island: nothing outside it is ever drawn.
+        let (l, t) = (px.max(0.0), py.max(0.0));
+        let (rr, b) = ((px + pw).min(w), (py + ph).min(h));
+        if rr - l < 1.0 || b - t < 1.0 {
+            continue;
+        }
+        let r = r.clamp(0.0, ((rr - l) / 2.0).min((b - t) / 2.0));
+        let steps = ((r * scale).ceil() as usize).clamp(4, 32);
+        let pts = crate::squircle::points((x + l) * scale, (y + t) * scale, (rr - l) * scale, (b - t) * scale, r * scale, r * scale, steps);
+        let mut poly: Vec<(i32, i32)> = Vec::with_capacity(pts.len());
+        for (qx, qy) in pts {
+            let q = (qx.round() as i32, qy.round() as i32);
+            if poly.last() != Some(&q) {
+                poly.push(q);
+            }
+        }
+        if poly.len() >= 3 {
+            out.push(poly);
+        }
+    }
+    (!out.is_empty()).then_some(out)
 }
 
 /// The pill's region, in physical pixels: its squircle (squircle.rs, the
@@ -318,9 +381,19 @@ fn reshape(win: &tauri::WebviewWindow) {
         }
     }
     let pill = *PILL.lock().unwrap();
-    let r = match pill {
-        Some(ry) => pill_region(shape, ry, scale).map(Region::Polygon),
-        None => region(shape, scale).map(Region::Round),
+    // Backdrop None: Windows' blur only behind the capsules (one blur, cut to
+    // their union), the desktop clear between them. Only with the blur: with
+    // the page's own glass or Solid the gaps are already see-through.
+    let capsules = if look() == Look::Blur {
+        let p = PARTS.lock().unwrap();
+        parts_region((shape.0, shape.1, shape.2, shape.3), (p.0, p.1), &p.2, scale)
+    } else {
+        None
+    };
+    let r = match (capsules, pill) {
+        (Some(parts), _) => Some(Region::Parts(parts)),
+        (None, Some(ry)) => pill_region(shape, ry, scale).map(Region::Polygon),
+        (None, None) => region(shape, scale).map(Region::Round),
     };
     os::set_region(win, r);
     // Windows works out where the accent blur goes when it is set: set after
@@ -403,7 +476,7 @@ mod os {
     use tauri::WebviewWindow;
     use windows::core::{s, w, BOOL};
     use windows::Win32::Foundation::{HWND, POINT, RECT};
-    use windows::Win32::Graphics::Gdi::{CreatePolygonRgn, CreateRectRgn, CreateRoundRectRgn, DeleteObject, GetDC, GetPixel, GetSysColor, ReleaseDC, SetWindowRgn, COLOR_DESKTOP, HGDIOBJ, WINDING};
+    use windows::Win32::Graphics::Gdi::{CreatePolyPolygonRgn, CreatePolygonRgn, CreateRectRgn, CreateRoundRectRgn, DeleteObject, GetDC, GetPixel, GetSysColor, ReleaseDC, SetWindowRgn, COLOR_DESKTOP, HGDIOBJ, WINDING};
     use windows::Win32::UI::WindowsAndMessaging::{GetWindowRect, SystemParametersInfoW, SPI_GETDESKWALLPAPER, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS};
     use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
     use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
@@ -582,7 +655,13 @@ mod os {
                     let pts: Vec<POINT> = pts.into_iter().map(|(x, y)| POINT { x, y }).collect();
                     CreatePolygonRgn(&pts, WINDING)
                 }
-                Some(super::Region::Polygon(_)) | None => CreateRectRgn(0, 0, 0, 0),
+                // The capsules: overlapping squircles in one region (WINDING joins them).
+                Some(super::Region::Parts(polys)) if !polys.is_empty() => {
+                    let counts: Vec<i32> = polys.iter().map(|p| p.len() as i32).collect();
+                    let pts: Vec<POINT> = polys.into_iter().flatten().map(|(x, y)| POINT { x, y }).collect();
+                    CreatePolyPolygonRgn(pts.as_ptr(), &counts, WINDING)
+                }
+                Some(super::Region::Polygon(_)) | Some(super::Region::Parts(_)) | None => CreateRectRgn(0, 0, 0, 0),
             };
             if rgn.is_invalid() {
                 return;
@@ -694,6 +773,28 @@ mod tests {
         for banned in ["Effect::Acrylic", "Effect::Mica", "set_effects(", "DWMWA_SYSTEMBACKDROP_TYPE"] {
             assert!(!code.lines().any(|l| l.contains(banned) && !l.trim_start().starts_with("//")), "{banned}");
         }
+    }
+
+    #[test]
+    fn the_capsules_region_is_one_squircle_per_capsule_inside_the_island() {
+        let parts = [(170.0, 8.0, 300.0, 32.0, 16.0), (10.0, 300.0, 620.0, 44.0, 22.0), (600.0, 100.0, 80.0, 40.0, 12.0)];
+        let polys = parts_region((40.0, 6.0, 640.0, 360.0), (640.0, 360.0), &parts, 1.5).unwrap();
+        assert_eq!(polys.len(), 3);
+        for p in &polys {
+            assert!(p.len() >= 8);
+            for &(x, y) in p {
+                // Inside the island (at 1.5×: 60..1020 across, 9..549 down), the third capsule cut at its right edge.
+                assert!((60..=1020).contains(&x) && (9..=549).contains(&y), "{x},{y}");
+            }
+        }
+        // The top bar's capsule spans 170..470 at x 40: 315..765 physical.
+        let xs: Vec<i32> = polys[0].iter().map(|p| p.0).collect();
+        assert_eq!((*xs.iter().min().unwrap(), *xs.iter().max().unwrap()), (315, 765));
+        // Measured for another size (the island is moving): the whole island instead.
+        assert_eq!(parts_region((40.0, 6.0, 500.0, 200.0), (640.0, 360.0), &parts, 1.5), None);
+        assert_eq!(parts_region((40.0, 6.0, 640.0, 360.0), (640.0, 360.0), &[], 1.5), None);
+        // A capsule wholly outside the island is dropped.
+        assert_eq!(parts_region((0.0, 0.0, 640.0, 360.0), (640.0, 360.0), &[(700.0, 0.0, 40.0, 40.0, 8.0)], 1.0), None);
     }
 
     #[test]

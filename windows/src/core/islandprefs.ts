@@ -17,8 +17,32 @@ export function parseDepth(v: unknown): IslandDepth {
   return v === "compact" || v === "tall" ? v : "normal";
 }
 
-/** The usual open island's tallest view (the chat, a grown tile): "Normal". */
+/** The usual open island's tallest view (a grown tile): "Normal". */
 export const NORMAL_MAX_H = 300;
+/**
+ * The chat grows past the other views (capsules, Dec 2026: its log was a
+ * 120 px keyhole): this tall at most with each depth ("Tall" keeps growing
+ * with the conversation up to its own cap).
+ */
+export const CHAT_MAX_H: Record<IslandDepth, number> = { compact: 300, normal: 360, tall: 640 };
+
+// ── Backdrop (capsules, Dec 2026) ────────────────────────────────────────────
+
+/**
+ * What sits behind the open island's capsules (Settings → Island → Backdrop):
+ * "none", the floating capsules alone (everyone's default); "soft", a very
+ * faint shared glass; "solid", the black panel of before.
+ */
+export type IslandBackdrop = "none" | "soft" | "solid";
+export const BACKDROPS: readonly IslandBackdrop[] = ["none", "soft", "solid"];
+export const BACKDROP_LABELS: Record<IslandBackdrop, string> = { none: N_("None"), soft: N_("Soft"), solid: N_("Solid") };
+/** The faint glass behind the capsules with "Soft". */
+export const SOFT_BACKDROP_A = 0.28;
+
+/** Anything unknown (an older file has none) is "none", the new default. */
+export function parseBackdrop(v: unknown): IslandBackdrop {
+  return v === "soft" || v === "solid" ? v : "none";
+}
 /** "Compact": the tiles' own height and a little, so nothing is cut. */
 export const COMPACT_MAX_H = 264;
 /** "Tall" never goes past this share of the screen (Rust's window ceiling is 60 %). */
@@ -51,9 +75,22 @@ export function maxIslandHeight(depth: IslandDepth, screenH: number): number {
  */
 export function viewHeight(natural: number, cap: number, depth: IslandDepth, grow: { chat?: number; grownTile?: boolean } = {}): number {
   let h = natural;
-  if (depth === "tall" && grow.chat !== undefined) h = 240 + grow.chat * 40;
+  // The chat grows with the conversation up to `cap` (the caller's maxChatHeight).
+  if (grow.chat !== undefined) h = chatHeight(grow.chat);
   if (depth === "tall" && grow.grownTile) h = cap;
   return Math.max(0, Math.min(h, cap));
+}
+
+/** The tallest the open chat may be with `depth` on a screen `screenH` CSS pixels high. */
+export function maxChatHeight(depth: IslandDepth, screenH: number): number {
+  if (depth === "tall") return maxIslandHeight("tall", screenH);
+  const screen = Number.isFinite(screenH) && screenH > 0 ? screenH : 1080;
+  return Math.min(CHAT_MAX_H[depth], Math.max(COMPACT_MAX_H, Math.floor(screen * 0.6)));
+}
+
+/** The open chat's height for `messages` turns: an empty chat 240, then 40 a message. */
+export function chatHeight(messages: number): number {
+  return 240 + Math.max(0, messages) * 40;
 }
 
 // ── Little Groovys ───────────────────────────────────────────────────────────

@@ -57,3 +57,24 @@ export function glassAlpha(look: GlassLook, strength: GlassStrength, boost = 0):
 export function glassVars(look: GlassLook, strength: GlassStrength, boost = 0): { rgb: string; a: string } {
   return { rgb: GLASS_RGB[strength].join(", "), a: String(glassAlpha(look, strength, boost)) };
 }
+
+// ── Capsules (the owner's "F · Floating capsules", Dec 2026) ─────────────────
+// With Backdrop None or Soft every element of the open island is its own
+// capsule with its own glass: the strength's tint, a little denser than the
+// island's (the text sits right on it), raised further over a bright backdrop
+// (the same boost). Chosen so that --fg-3 (src/tokens.css), the faintest text,
+// keeps 4.5:1 over any grey backdrop, black to white (tests/capsules.test.mjs).
+export const CAPSULE_TINT: Record<GlassStrength, { base: number; boost: number }> = {
+  clear: { base: 0.58, boost: 0.36 },
+  balanced: { base: 0.62, boost: 0.32 },
+  frosted: { base: 0.76, boost: 0.2 },
+};
+
+/** A capsule's tint alpha; the page's own glass (no blur) is never clearer than the island's. */
+export function capsuleAlpha(look: GlassLook, strength: GlassStrength, boost = 0): number {
+  if (look === "solid") return 1;
+  const b = Number.isFinite(boost) ? Math.min(1, Math.max(0, boost)) : 0;
+  const c = CAPSULE_TINT[strength];
+  const a = c.base + b * c.boost;
+  return Math.min(0.97, Math.round(Math.max(a, look === "css" ? TINT.css[strength] : 0) * 100) / 100);
+}

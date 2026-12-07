@@ -6,6 +6,10 @@
 //   CHROME=/path/to/chrome PLAYWRIGHT_MODULE=/path/to/playwright-core \
 //     node ../docs/ui/audit/capture.mjs http://127.0.0.1:4320 ../docs/ui/audit/groovy [only-prefix]
 // Pictures: <nn>-<view>-<glass>.png (2×) and <nn>-<view>-<glass>@1x.png.
+// Capsules (Dec 2026): GLASSES=balanced,solid BACKDROPS=none,soft,solid SCALES=1
+// pick the glass styles, Settings → Island → Backdrop and the scales; with
+// BACKDROPS set, the names end in -<glass>-<backdrop>. `only` may list several
+// prefixes separated by commas. GIF=<file> also records the chat opening (frames).
 
 import { mkdirSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -85,14 +89,18 @@ const TILES = {
   ],
 };
 
-async function open(glass, scale) {
+const GLASSES = (process.env.GLASSES || "balanced,solid").split(",");
+const BACKDROPS = process.env.BACKDROPS ? process.env.BACKDROPS.split(",") : [null];
+const SCALES = (process.env.SCALES || "2,1").split(",").map(Number);
+
+async function open(glass, scale, backdrop = null) {
   const page = await browser.newPage({ viewport: { width: W, height: H }, deviceScaleFactor: scale, colorScheme: "dark" });
   page.on("pageerror", (e) => errors.push(`${glass}: ${e.message}`));
   await page.addInitScript(installMock);
   await page.goto(`${base}/index.html`, { waitUntil: "load" });
   await page.waitForFunction(() => !!window.groovy?.island, null, { timeout: 20000 });
   await page.addStyleTag({ content: DESK });
-  await page.evaluate(([glass, tiles]) => {
+  await page.evaluate(([glass, tiles, arg]) => {
     const { island, State, Spotify } = window.groovy;
     State.settings.hatchDone = true;
     State.settings.islandShape = "pill";
@@ -104,11 +112,12 @@ async function open(glass, scale) {
     State.settings.instagram = { on: true, openIn: "auto", typeForMe: false };
     State.settings.activeIntegrations = [...new Set([...(State.settings.activeIntegrations ?? []), "integration_spotify"])];
     Spotify.state = { ...Spotify.state, running: true, installed: true, playing: true, position: 74, positionAt: Date.now(), track: { id: "spotify:track:t", title: "Midnight City", artist: "M83", album: "Hurry Up, We're Dreaming", duration: 243, artUrl: null } };
+    if (arg.backdrop) State.settings.islandBackdrop = arg.backdrop;
     if (glass === "solid") document.body.classList.remove("glass");
     else { document.body.classList.add("glass"); document.body.dataset.glass = glass; }
     island.applySettings();
     island.setPinned(true);
-  }, [glass, TILES]);
+  }, [glass, TILES, { backdrop }]);
   await page.waitForTimeout(800);
   return page;
 }
@@ -167,17 +176,21 @@ const chat = (history, extra = {}) => async (page) => {
     await page.waitForTimeout(600);
     // What chat.ts draws on a "chat-delta" while a local model answers.
     await page.evaluate((text) => {
-      const log = document.querySelector(".chat-card .chat-log, .chat-card [class*=log]");
+      const log = document.querySelector(".chat-card .chat-log") ?? document.querySelector(".chat-card [class*=log]");
       const row = document.createElement("div");
       row.className = "chat-row";
       const live = document.createElement("div");
-      live.className = "reply";
+      live.className = "reply streaming";
+      // His face goes beside the newest reply, as chat.ts places it.
+      const face = document.querySelector(".chat-face");
       const p = document.createElement("p");
       p.textContent = text;
       live.append(p);
       row.append(live);
       log?.querySelector(".typing")?.parentElement?.remove();
       log?.append(row);
+      if (face) row.prepend(face);
+      live.closest(".view")?.dispatchEvent(new CustomEvent("capsules-changed", { bubbles: true }));
     }, extra.stream);
   }
 };
@@ -337,9 +350,17 @@ const VIEWS = [
   ["06-chat-error", async (page) => {
     await page.evaluate(() => {
       const { island, State } = window.groovy;
+      // Capsules (Dec 2026): an error stays in the conversation (views/chat.ts); before, it was the note view.
+      const inline = !!document.querySelector(".chat-logwrap");
       State.chatHistory = [{ id: 1, role: "user", content: "Summarise my unread mail" }];
-      State.noteMessage = "Anthropic said 401: the API key was refused. Check it in Settings → Brains.";
-      island.alert("note");
+      const why = "Anthropic said 401: the API key was refused. Check it in Settings → Brains.";
+      if (inline) {
+        State.chatHistory.push({ id: 2, role: "assistant", content: why, error: true });
+        island.alert("prompt");
+      } else {
+        State.noteMessage = why;
+        island.alert("note");
+      }
     });
   }],
   ["07-chat-approval", chat([
@@ -349,16 +370,32 @@ const VIEWS = [
   ...MORE_VIEWS(),
 ];
 
-const pick = VIEWS.filter(([n]) => !only || n.startsWith(only));
-for (const glass of ["balanced", "solid"]) {
-  for (const scale of [2, 1]) {
-    for (const [name, run] of pick) {
-      const page = await open(glass, scale);
-      await run(page);
-      await shoot(page, `${name}-${glass}${scale === 1 ? "@1x" : ""}.png`);
-      await page.close();
+const prefixes = only ? only.split(",") : [""];
+const pick = VIEWS.filter(([n]) => prefixes.some((p) => n.startsWith(p)));
+for (const glass of GLASSES) {
+  for (const backdrop of BACKDROPS) {
+    for (const scale of SCALES) {
+      for (const [name, run] of pick) {
+        const page = await open(glass, scale, backdrop);
+        await run(page);
+        await shoot(page, `${name}-${glass}${backdrop ? `-${backdrop}` : ""}${scale === 1 && SCALES.length > 1 ? "@1x" : ""}.png`);
+        await page.close();
+      }
     }
   }
+}
+if (process.env.GIF) {
+  // The chat opening, frame by frame (folded pill → open chat), for a GIF made with ffmpeg.
+  const page = await open(GLASSES[0], 1, BACKDROPS[0]);
+  await page.evaluate((h) => { const { island, State } = window.groovy; island.setPinned(false); island.collapse(); State.chatHistory = h; }, SHORT);
+  await page.waitForTimeout(900);
+  mkdirSync(process.env.GIF, { recursive: true });
+  await page.evaluate(() => window.groovy.island.alert("prompt"));
+  for (let i = 0; i < 40; i++) {
+    await page.screenshot({ path: join(process.env.GIF, `f${String(i).padStart(3, "0")}.png`), clip: { x: 60, y: 0, width: 700, height: 400 } });
+    await page.waitForTimeout(25);
+  }
+  await page.close();
 }
 await browser.close();
 if (errors.length) console.error([...new Set(errors)].join("\n"));
