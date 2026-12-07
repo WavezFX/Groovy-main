@@ -243,6 +243,9 @@ try {
     [System.Windows.Forms.Cursor]::Position = $from
     Start-Sleep -Milliseconds 300
     [MinisWin]::mouse_event(0x0002, 0, 0, 0, [System.UIntPtr]::Zero)
+    # Held a moment before moving, as a hand does (moving in the same instant
+    # as the press measured the drag from one step along: 17 px short).
+    Start-Sleep -Milliseconds 150
     for ($i = 1; $i -le 40; $i++) {
       $x = [int]($from.X + ($to.X - $from.X) * $i / 40); $y = [int]($from.Y + ($to.Y - $from.Y) * $i / 40)
       [System.Windows.Forms.Cursor]::Position = New-Object System.Drawing.Point $x, $y
