@@ -93,8 +93,8 @@ const GLASSES = (process.env.GLASSES || "balanced,solid").split(",");
 const BACKDROPS = process.env.BACKDROPS ? process.env.BACKDROPS.split(",") : [null];
 const SCALES = (process.env.SCALES || "2,1").split(",").map(Number);
 
-async function open(glass, scale, backdrop = null) {
-  const page = await browser.newPage({ viewport: { width: W, height: H }, deviceScaleFactor: scale, colorScheme: "dark" });
+async function open(glass, scale, backdrop = null, video = null) {
+  const page = await browser.newPage({ viewport: { width: W, height: H }, deviceScaleFactor: scale, colorScheme: "dark", ...(video ? { recordVideo: { dir: video, size: { width: W, height: H } } } : {}) });
   page.on("pageerror", (e) => errors.push(`${glass}: ${e.message}`));
   await page.addInitScript(installMock);
   await page.goto(`${base}/index.html`, { waitUntil: "load" });
@@ -385,16 +385,14 @@ for (const glass of GLASSES) {
   }
 }
 if (process.env.GIF) {
-  // The chat opening, frame by frame (folded pill → open chat), for a GIF made with ffmpeg.
-  const page = await open(GLASSES[0], 1, BACKDROPS[0]);
-  await page.evaluate((h) => { const { island, State } = window.groovy; island.setPinned(false); island.collapse(); State.chatHistory = h; }, SHORT);
-  await page.waitForTimeout(900);
+  // The chat opening (folded pill → open chat), recorded as a video; the GIF:
+  //   ffmpeg -ss 2.3 -i <video>.webm -vf "crop=700:400:60:0,fps=25,scale=560:-1,split[a][b];[a]palettegen=max_colors=128[p];[b][p]paletteuse" chat-opening.gif
   mkdirSync(process.env.GIF, { recursive: true });
+  const page = await open(GLASSES[0], 1, BACKDROPS[0], process.env.GIF);
+  await page.evaluate((h) => { const { island, State } = window.groovy; island.setPinned(false); island.collapse(); State.chatHistory = h; }, SHORT);
+  await page.waitForTimeout(1200);
   await page.evaluate(() => window.groovy.island.alert("prompt"));
-  for (let i = 0; i < 40; i++) {
-    await page.screenshot({ path: join(process.env.GIF, `f${String(i).padStart(3, "0")}.png`), clip: { x: 60, y: 0, width: 700, height: 400 } });
-    await page.waitForTimeout(25);
-  }
+  await page.waitForTimeout(1600);
   await page.close();
 }
 await browser.close();

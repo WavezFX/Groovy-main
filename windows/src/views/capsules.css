@@ -218,6 +218,13 @@ body[data-backdrop="soft"] #island.caps #pill-edge {
   scrollbar-width: thin;
   scrollbar-color: rgba(255, 255, 255, 0.18) transparent;
 }
+/* A short conversation sits on the input, as in a messenger; a long one scrolls. */
+#views .chat-view .chat-log > :first-child {
+  margin-top: auto;
+}
+#views .chat-view .chat-log.empty > :first-child {
+  margin-top: 0;
+}
 /* His small face, beside the latest reply (island.ts places him on it). */
 #views .chat-view .chat-row:not(.user) {
   position: relative;
