@@ -816,7 +816,7 @@ body[data-backdrop="soft"] #island.caps #pill-edge {
   margin-top: var(--s-1);
 }
 #views .home-view .home-pill {
-  height: 26px;
+  height: var(--hit);
   padding: 0 var(--s-4);
   border: 0;
   border-radius: var(--r-cap-in);
@@ -859,9 +859,11 @@ body[data-backdrop="soft"] #island.caps #pill-edge {
 #views .home-view .home-dots[hidden] {
   display: none;
 }
+/* 28 px targets (island-screens' rule) inside the slim capsule. */
 #views .home-view .home-dots button {
-  width: 20px;
-  height: 16px;
+  width: var(--hit);
+  height: var(--hit);
+  margin: -6px -2px;
 }
 #views .home-view .home-dots button i {
   width: 6px;
