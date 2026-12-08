@@ -381,14 +381,13 @@ fn reshape(win: &tauri::WebviewWindow) {
         }
     }
     let pill = *PILL.lock().unwrap();
-    // Backdrop None: Windows' blur only behind the capsules (one blur, cut to
-    // their union), the desktop clear between them. Only with the blur: with
-    // the page's own glass or Solid the gaps are already see-through.
-    let capsules = if look() == Look::Blur {
+    // Backdrop None: the window is only the capsules (one region, their
+    // union), so Windows' blur sits behind them alone and the desktop between
+    // them is no part of the window, whatever the glass (the page's own glass
+    // and Solid draw nothing there either).
+    let capsules = {
         let p = PARTS.lock().unwrap();
         parts_region((shape.0, shape.1, shape.2, shape.3), (p.0, p.1), &p.2, scale)
-    } else {
-        None
     };
     let r = match (capsules, pill) {
         (Some(parts), _) => Some(Region::Parts(parts)),
