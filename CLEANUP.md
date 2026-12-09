@@ -1,0 +1,26 @@
+# Repository clean-up (9 Dec 2026, branch groovy-ai-cleanup)
+
+### Docs
+- `FIXES_ROUND1.md`: every item ticked in WORK_QUEUE.md (in git history)
+- `FIXES_ROUND2.md`: every item ticked in WORK_QUEUE.md (in git history)
+- `FIXES_ROUND3.md`: every item ticked in WORK_QUEUE.md (in git history)
+- `FIXES_ROUND3B.md`: every item ticked in WORK_QUEUE.md (in git history)
+- `FIXES_ROUND3C.md`: every item ticked in WORK_QUEUE.md (in git history)
+- `FIXES_ROUND3E.md`: every item ticked in WORK_QUEUE.md (in git history)
+- `FIXES_ROUND3F.md`: every item ticked in WORK_QUEUE.md (in git history)
+- `FIXES_ROUND3G.md`: every item ticked in WORK_QUEUE.md (in git history)
+- `FIXES_ROUND3H.md`: every item ticked in WORK_QUEUE.md (in git history)
+- `FIXES_ROUND3I.md`: every item ticked in WORK_QUEUE.md (in git history)
+- `FIXES_ROUND3K.md`: every item ticked in WORK_QUEUE.md (in git history)
+- `FIXES_ROUND3L.md`: every item ticked in WORK_QUEUE.md (in git history)
+- `FIXES_ROUND3M.md`: every item ticked in WORK_QUEUE.md (in git history)
+- `FIXES_ROUND4.md`: every item ticked in WORK_QUEUE.md (in git history)
+- `FIXES_ROUND4C.md`: every item ticked in WORK_QUEUE.md (in git history)
+- `FIXES_ROUND5.md`: every item ticked in WORK_QUEUE.md (in git history)
+- `FIXES_ROUND6.md`: every item ticked in WORK_QUEUE.md (in git history)
+- `FIXES_ROUND7.md`: every item ticked in WORK_QUEUE.md (in git history)
+- `FIXES_ROUND8.md`: every item ticked in WORK_QUEUE.md (in git history)
+- `docs/prompts/NEXT_OPUS.md`, `docs/prompts/NEXT_SONNET_4.md`: session prompts for finished rounds
+- `docs/plans/DISCORD.md`, `docs/plans/MESSAGING.md`: plans for rounds 6 and 7, both done
+- `docs/design/island-round3/built/*.png` (7 files, 2.6 MB): 16 Oct renders, nothing current links them
+- STATUS.md: finished sections condensed into a History table with commit refs (703 to 420 lines); WORK_QUEUE.md: done rounds one line each with commits (252 to 98 lines)

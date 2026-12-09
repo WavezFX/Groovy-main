@@ -38,7 +38,7 @@ One row per non-code file in the repository (`git ls-files`, excluding source co
 | Build configuration | `windows/{package.json,package-lock.json,tsconfig.json,knip.json,.gitignore}`, `.gitattributes`, `.gitleaks.toml` | Groovy's own | npm / hand-written |
 | Dev previews | `windows/dev/{recap,upload}-preview.html` | Groovy's own dev pages | hand-written |
 | Design boards | `docs/design/{settings-v2,wardrobe-v2,island-round3}/*.dc.html` | The owner's design boards (SSD) | the design tool |
-| Design renders | `docs/design/body-v2/*.png`, `docs/design/island-round3/built/*.png` | Rendered by Groovy's own engine for the owner's decisions (4 Nov 2026, 16 Oct 2026) | the round's sheet scripts (`scripts/body-sheet.mjs`, `scripts/sheet.mjs`) |
+| Design renders | `docs/design/body-v2/*.png` | Rendered by Groovy's own engine for the owner's decisions (4 Nov 2026; the 16 Oct `island-round3/built/` renders were removed 9 Dec 2026, in git history) | `scripts/body-sheet.mjs` |
 | Motion contact sheet | `docs/plan/motion-sheet/motion-{night,ember,frost}.jpg` | Rendered by Groovy's engine, 20 Nov 2026 | `node windows/scripts/motion-sheet.mjs <dev url> <dir>` |
 | Licence files | `LICENSE`, `NOTICE`, `LICENSE-ASSETS.md`, `LICENSE-COUCOU-MIT`, `LICENSE-PHONELINK-MIT` | Groovy's Apache-2.0 licence and asset terms; the two MIT credits are folded into `THIRD_PARTY_NOTICES.md` in item 2 | — |
 
