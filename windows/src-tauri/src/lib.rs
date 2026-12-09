@@ -114,6 +114,8 @@ pub struct BootInfo {
     /// CI's smoke test (GROOVY_SMOKE_VIEW): hold the island open on "home"
     /// (F) or "player" (E) so its corners can be checked on screen.
     smoke_view: Option<&'static str>,
+    /// CI only (GROOVY_CAPS_TRIAL): one capsule cost switched off, to measure it.
+    caps_trial: Option<String>,
 }
 
 /// The view the smoke test asked for, if it is one it may ask for.
@@ -139,6 +141,17 @@ fn smoke_view_from_env() -> Option<&'static str> {
 
 #[cfg(not(feature = "ci"))]
 fn smoke_view_from_env() -> Option<&'static str> {
+    None
+}
+
+/// CI's capsule-cost trial (GROOVY_CAPS_TRIAL: solid, plain or flat); only a `ci` build reads it.
+#[cfg(feature = "ci")]
+fn caps_trial_from_env() -> Option<String> {
+    std::env::var("GROOVY_CAPS_TRIAL").ok().filter(|v| matches!(v.as_str(), "solid" | "plain" | "flat"))
+}
+
+#[cfg(not(feature = "ci"))]
+fn caps_trial_from_env() -> Option<String> {
     None
 }
 
@@ -181,6 +194,7 @@ fn boot(app: AppHandle, shared: State<Shared>) -> BootInfo {
         hook_path: settings::hook_exe_path().to_string_lossy().to_string(),
         cursor_poll: platform::CURSOR_POLL,
         smoke_view: smoke_view_from_env(),
+        caps_trial: caps_trial_from_env(),
     }
 }
 

@@ -277,6 +277,7 @@ async function main() {
   else if (boot?.smokeView === "quiet-minis") void quietTest(island, true);
   else if (boot?.smokeView === "peak") peakHold(island);
   else if (boot?.smokeView) holdForSmokeTest(island, boot.smokeView);
+  if (boot?.capsTrial) capsTrial(island, boot.capsTrial);
 
   // In a plain browser there is no wake strip behind the cursor: make the whole
   // page wake the island so the visuals can be checked with `npm run dev`.
@@ -379,6 +380,24 @@ async function quietTest(island: Island, minis = false) {
  * music strip, This PC, Reminders) and the wardrobe, while Rust runs the
  * rest of the scenario.
  */
+/**
+ * CI's capsule-cost trial (a `ci` build, GROOVY_CAPS_TRIAL): "solid" puts the
+ * panel back behind the capsules (no transparent island, no capsule region);
+ * "plain" draws them with round corners and no edge shadows; "flat" both.
+ */
+function capsTrial(island: Island, trial: "solid" | "plain" | "flat") {
+  if (trial === "solid" || trial === "flat") {
+    State.settings = { ...State.settings, islandBackdrop: "solid" };
+    island.applySettings();
+  }
+  if (trial === "plain" || trial === "flat") {
+    const style = document.createElement("style");
+    style.textContent = "#island * { corner-shape: round !important; box-shadow: none !important; }";
+    document.head.append(style);
+  }
+  void Bridge.log(`caps trial: ${trial}`);
+}
+
 function peakHold(island: Island) {
   const track = { id: "spotify:track:peak", title: "Peak test", artist: "Groovy", album: "", duration: 200, artUrl: null };
   // Round 3D item 8: the grown tiles are the island's heaviest views.

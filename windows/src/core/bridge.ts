@@ -302,6 +302,8 @@ export interface BootInfo {
   cursorPoll: boolean;
   /** CI's smoke test: hold the island open on Home (F) or the player (E). */
   smokeView?: "home" | "player" | "frames" | "quiet" | "quiet-minis" | "peak" | null;
+  /** CI only: one capsule cost switched off to measure it (GROOVY_CAPS_TRIAL). */
+  capsTrial?: "solid" | "plain" | "flat" | null;
 }
 
 /** Ollama on this computer (ollama.rs). */
