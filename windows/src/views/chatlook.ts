@@ -14,26 +14,18 @@ const STRINGS = {
   remove: N_("Don't send the picture"),
 };
 
-let pending = false;
 /** The look row of the chat on screen, and a circled picture waiting for it. */
 let currentRow: HTMLElement | null = null;
 let currentChange: () => void = () => {};
 let waitingThumb: string | null = null;
 
-/** Whether a picture waits for the next message (Rust sends it and forgets it). */
-export function lookPending(): boolean {
-  return pending;
-}
-
 /** The message went: Rust used the picture; the thumbnail goes. */
 export function lookSent(row: HTMLElement) {
-  pending = false;
   clear(row);
 }
 
 /** The thumbnail with its remove button. */
 function showThumb(row: HTMLElement, dataUrl: string, onChange: () => void) {
-  pending = true;
   clear(row);
   const img = h("img", { class: "look-thumb", alt: t(STRINGS.look) }) as HTMLImageElement;
   img.src = dataUrl;
@@ -41,7 +33,6 @@ function showThumb(row: HTMLElement, dataUrl: string, onChange: () => void) {
   const remove = h("button", { class: "look-remove", title: tl(STRINGS.remove), text: "×" });
   remove.style.cssText = "border:0;background:rgba(0,0,0,.5);color:#fff;border-radius:999px;width:18px;height:18px;cursor:pointer;";
   remove.addEventListener("click", () => {
-    pending = false;
     clear(row);
     void invoke("screen_look_forget").catch(() => {});
     onChange();
@@ -63,7 +54,6 @@ export async function circled(): Promise<boolean> {
     if (currentRow?.isConnected) showThumb(currentRow, shot.dataUrl, currentChange);
     else {
       waitingThumb = shot.dataUrl;
-      pending = true;
     }
     return true;
   } catch (err) {

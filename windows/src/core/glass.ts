@@ -34,8 +34,6 @@ export const GLASS_RGB: Record<GlassStrength, readonly [number, number, number]>
   balanced: [20, 22, 28],
   frosted: [46, 52, 64],
 };
-/** Frosted's white haze over the tint, top and bottom of the island (style.css, kept equal by a test). */
-export const FROST_HAZE: readonly [number, number] = [0.16, 0.07];
 /**
  * The most a bright backdrop adds to the tint: enough that white text keeps
  * 4.5:1 over a white page. Clear starts lower, so it may rise further.
