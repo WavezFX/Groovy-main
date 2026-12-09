@@ -413,6 +413,9 @@ function peakHold(island: Island) {
       Spotify.state = { ...Spotify.state, running: true, installed: true, playing: true, track, position: 10, positionAt: Date.now() };
       views[i++ % views.length]();
       State.notify();
+      // Report only (capsules, Dec 2026): the page's own share, per view, for the peak test's log.
+      const mem = (performance as unknown as { memory?: { usedJSHeapSize: number } }).memory;
+      void Bridge.log(`peak page: ${State.view}${State.homeExpanded ? `/${State.homeExpanded}` : ""} call=${State.voiceCall} chat=${State.chatHistory.length} nodes=${document.getElementsByTagName("*").length} heap=${mem ? (mem.usedJSHeapSize / 1048576).toFixed(1) : "?"} MB caps=${document.getElementById("island")?.classList.contains("caps")}`);
     }, 3000);
   }, 4000);
 }

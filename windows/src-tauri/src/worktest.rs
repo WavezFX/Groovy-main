@@ -131,6 +131,9 @@ fn start_peak(app: &AppHandle, dir: PathBuf) {
             let ok = result.is_ok();
             let detail = result.unwrap_or_else(|e| e);
             crate::log::line(format!("peak test: {name}: {} ({} ms) {detail}", if ok { "ok" } else { "FAILED" }, started.elapsed().as_millis()));
+            // Report only (capsules, Dec 2026): what every process holds after each step.
+            let (mb, parts) = total_now();
+            crate::log::line(format!("peak test: memory after {name}: {mb:.1} MB ({})", split(&parts)));
             steps.push(json!({ "name": name, "ok": ok, "ms": started.elapsed().as_millis() as u64, "detail": detail }));
         };
         let t = Instant::now();
