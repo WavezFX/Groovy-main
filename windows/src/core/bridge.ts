@@ -53,7 +53,7 @@ export const IS_TAURI =
  */
 const USER_ACTIONS = new Set([
   "save_settings", "open_url", "reveal_sounds_folder", "reveal_logs_folder", "free_memory_now", "reload_sounds", "open_in_vscode", "open_session",
-  "open_claude_desktop", "open_file_in_vscode", "quit_app", "open_settings_window", "approval_decision",
+  "open_claude_desktop", "open_file_in_vscode", "open_settings_window", "approval_decision",
   "approval_answer", "approval_decline", "models_cancel_download", "models_stop", "models_reveal_folder",
   "open_studio_window", "studio_stop", "music_control", "music_seek", "music_volume", "music_set_mode",
   "chat_reset", "local_set_key", "refresh_integration", "github_refresh", "set_paused", "recap_set_enabled",
@@ -284,13 +284,6 @@ export interface MusicState {
 export type ToolPermission = "allow" | "ask" | "deny";
 export interface ToolInfo { id: string; label: string; description: string; permission: ToolPermission; default: ToolPermission; alwaysAsks: boolean }
 export interface ToolLogEntry { tool: string; args: string; outcome: string; at: number }
-
-// ── Coding Studio (studio.rs) ─────────────────────────────────────────────────
-export interface StudioWorkspace { id: number; path: string; name: string; exists: boolean; git: boolean }
-export interface StudioEntry { name: string; path: string; dir: boolean; size: number }
-export interface StudioFile { text: string; binary: boolean; size: number }
-export interface StudioVersion { id: number; reason: string; at: number; existed: boolean; size: number }
-export interface StudioHit { path: string; line: number; text: string }
 
 export interface BootInfo {
   settings: Settings;
@@ -555,7 +548,6 @@ export const Bridge = {
   /** The diff card's ↗: an existing file, in VS Code; never launched by its type. */
   openFileInVSCode: (path: string) => call<boolean>("open_file_in_vscode", { path }),
 
-  quit: () => call<void>("quit_app"),
 
   /** Opens the Control Centre, on `page` when given ("island", "reminders"…). */
   openSettingsWindow: (page?: string) => call<void>("open_settings_window", { page: page ?? null }),
@@ -707,27 +699,6 @@ export const Bridge = {
 
   // ── Coding Studio (studio.rs) ─────────────────────────────────────────────
   openStudioWindow: () => call<void>("open_studio_window"),
-  studioWorkspaces: () => callOrThrow<StudioWorkspace[]>("studio_workspaces"),
-  studioAddWorkspace: () => callOrThrow<StudioWorkspace | null>("studio_add_workspace"),
-  studioNewProject: (name: string) => callOrThrow<StudioWorkspace | null>("studio_new_project", { name }),
-  studioRemoveWorkspace: (id: number) => callOrThrow<void>("studio_remove_workspace", { id }),
-  studioList: (ws: number, path: string) => callOrThrow<StudioEntry[]>("studio_list", { ws, path }),
-  studioRead: (ws: number, path: string) => callOrThrow<StudioFile>("studio_read", { ws, path }),
-  studioWrite: (ws: number, path: string, text: string, reason?: string) => callOrThrow<void>("studio_write", { ws, path, text, reason: reason ?? null }),
-  studioDelete: (ws: number, path: string) => callOrThrow<void>("studio_delete", { ws, path }),
-  studioHistory: (ws: number, path: string) => callOrThrow<StudioVersion[]>("studio_history", { ws, path }),
-  studioRevert: (ws: number, id: number) => callOrThrow<string>("studio_revert", { ws, id }),
-  studioSearch: (ws: number, query: string) => callOrThrow<StudioHit[]>("studio_search", { ws, query }),
-  /** Only ever called from a Run button that shows the command: that click is the approval. */
-  // Groovy asks in its own dialog before it runs (round 3G item 1): the page can't approve.
-  studioRun: (ws: number, command: string) => callOrThrow<number>("studio_run", { ws, command, timeoutMinutes: null }),
-  studioStop: (run: number) => call<boolean>("studio_stop", { run }),
-  studioGit: (ws: number, what: "status" | "diff" | "log" | "remote") => callOrThrow<string>("studio_git", { ws, what }),
-  studioGitAction: (ws: number, action: "init" | "stage" | "commit" | "push", message?: string) =>
-    callOrThrow<string>("studio_git_action", { ws, action, message: message ?? null }),
-  studioAiTarget: () => call<{ provider: string; local: boolean }>("studio_ai_target"),
-  studioAsk: (ws: number, question: string, files: string[], output: string | null, consent: boolean) =>
-    callOrThrow<string>("studio_ask", { ws, question, files, output, consent }),
 
   // ── Music (music.rs) ──────────────────────────────────────────────────────
   /** Opens the folder picker; null when cancelled. */
@@ -740,7 +711,6 @@ export const Bridge = {
   musicArt: (id: number) => call<string | null>("music_art", { id }),
   musicPlaylists: () => callOrThrow<MusicPlaylist[]>("music_playlists"),
   musicPlaylistCreate: (name: string) => callOrThrow<number>("music_playlist_create", { name }),
-  musicPlaylistRename: (id: number, name: string) => callOrThrow<void>("music_playlist_rename", { id, name }),
   musicPlaylistDelete: (id: number) => callOrThrow<void>("music_playlist_delete", { id }),
   musicPlaylistTracks: (id: number) => callOrThrow<MusicTrack[]>("music_playlist_tracks", { id }),
   musicPlaylistAdd: (id: number, tracks: number[]) => callOrThrow<void>("music_playlist_add", { id, tracks }),
