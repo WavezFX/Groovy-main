@@ -381,22 +381,6 @@ jobs:
         shell: pwsh
         run: ./scripts/work-test.ps1 -Exe release/test/groovy.exe -Audio src-tauri/tests/audio
 
-      # Capsules (Dec 2026): what each capsule cost adds to the cloud call, one
-      # switched off at a time (GROOVY_CAPS_TRIAL, read only by the ci build).
-      # Report only: every trial is caught; the real gate is the next step.
-      - name: Capsule costs in the cloud call (report only)
-        shell: pwsh
-        run: |
-          $log = Join-Path (Join-Path $env:LOCALAPPDATA "Groovy") "groovy.log"
-          foreach ($trial in @("", "solid", "plain", "flat")) {
-            $env:GROOVY_CAPS_TRIAL = $trial
-            try { ./scripts/peak-test.ps1 -Exe release/test/groovy.exe -Audio src-tauri/tests/audio *> $null } catch { }
-            $line = if (Test-Path $log) { Select-String -Path $log -Pattern "peak test: cloud call" | Select-Object -Last 1 } else { $null }
-            Write-Host ("caps trial {0}: {1}" -f $(if ($trial) { $trial } else { "capsules as shipped" }), $(if ($line) { $line.Line } else { "no cloud call line" }))
-          }
-          Remove-Item Env:GROOVY_CAPS_TRIAL -ErrorAction SilentlyContinue
-          Get-Process -Name groovy -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
-
       # Round 3D item 7: never over 400 MB, even at peak (sampled every 250 ms).
       - name: Peak memory under 300 MB (island on music, Settings on Brains, dictation, a live call, Hey Groovy, mail)
         shell: pwsh

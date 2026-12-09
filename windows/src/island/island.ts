@@ -1900,7 +1900,10 @@ export class Island {
     const settling =
       this.width.animating || this.height.animating || this.radius.animating || this.radiusY.animating;
     // Capsules once a capsule view is open and still (capsules.ts).
-    this.caps.update(State.mode === "expanded" && CAPSULE_VIEWS.has(State.view) && !settling && !this.uploadActive, this.width.value, this.height.value);
+    // Not during a voice call: the panel stays and the window keeps its plain
+    // shape, so the call's webview is as small as before (cloud call gate).
+    const calling = State.voiceCall || State.callState !== "idle";
+    this.caps.update(State.mode === "expanded" && CAPSULE_VIEWS.has(State.view) && !settling && !this.uploadActive && !calling, this.width.value, this.height.value);
     const moving = settling ||
       !this.botCx.settled || !this.botCy.settled || !this.botSize.settled ||
       greetingActive || this.engine.moving || UploadSeq.isActive || viewAnimating;
