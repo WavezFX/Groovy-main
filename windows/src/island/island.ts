@@ -1143,8 +1143,11 @@ export class Island {
     if (State.mode === "expanded") {
       const depth = parseDepth(State.settings.islandDepth);
       const chat = State.view === "prompt";
-      // The chat may grow past the other views (capsules: 360 on Normal).
-      const cap = chat ? maxChatHeight(depth, screenHeight()) : maxIslandHeight(depth, screenHeight());
+      // The chat may grow past the other views (capsules: 360 on Normal),
+      // except during a voice call: the call bar needs no room, and a call
+      // keeps the webview at its smallest (the cloud call's 135 MB gate).
+      const inCall = State.voiceCall || State.callState !== "idle";
+      const cap = chat && !inCall ? maxChatHeight(depth, screenHeight()) : maxIslandHeight(depth, screenHeight());
       h = viewHeight(h, cap, depth, { chat: chat ? State.chatHistory.length : undefined, grownTile });
     }
     // A recorded call's strip holds "Stop & write notes": a little wider.
@@ -2102,6 +2105,9 @@ export class Island {
     const expanded = State.mode === "expanded";
     const greetingActive = expanded && State.view === "greeting";
     setLookAccent(parseSkin(State.settings.groovyLook));
+    // A call: no soft glows (blurred shadows are raster memory), capsules plain.
+    const inCall = State.voiceCall || State.callState !== "idle";
+    if (document.body.classList.contains("in-call") !== inCall) document.body.classList.toggle("in-call", inCall);
 
     const live = expanded && !greetingActive;
     this.contentEl.style.opacity = live ? "1" : "0";

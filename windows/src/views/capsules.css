@@ -1014,6 +1014,16 @@ body[data-backdrop="soft"] #island.caps #pill-edge {
   background: var(--surface-2);
 }
 
+/* ── During a voice call: no glows (the webview is at its smallest) ──────── */
+
+body.in-call #views .chat-view .chat-bar::before {
+  content: none;
+}
+body.in-call .send-btn,
+body.in-call .model-dot {
+  box-shadow: none;
+}
+
 /* ── Motion off with reduced motion ───────────────────────────────────────── */
 
 @media (prefers-reduced-motion: reduce) {
