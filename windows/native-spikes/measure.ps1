@@ -25,7 +25,7 @@ public static class Inj {
   [StructLayout(LayoutKind.Sequential)] public struct RECT { public int L, T, R, B; }
   [DllImport("user32.dll")] static extern uint SendInput(uint n, INPUT[] i, int size);
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
-  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowW(string c, string t);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowW(IntPtr c, string t);
   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
   static void Send(INPUT i) { SendInput(1, new[] { i }, Marshal.SizeOf(typeof(INPUT))); }
@@ -73,11 +73,13 @@ function Shot([string]$name) {
 $size = [math]::Round((Get-Item $Exe).Length / 1MB, 2)
 $stats = Join-Path (Resolve-Path $Shots) "$Label-stats.txt"
 $env:SPIKE_STATS = $stats
-$proc = Start-Process -FilePath $Exe -PassThru
+$errFile = Join-Path (Resolve-Path $Shots) "$Label-stderr.txt"
+$proc = Start-Process -FilePath $Exe -PassThru -RedirectStandardError $errFile
 Start-Sleep -Seconds 30
 $proc.Refresh()
 if ($proc.HasExited) {
   Write-Host "$Label exited within 30 s (code $($proc.ExitCode))"
+  Get-Content $errFile -ErrorAction SilentlyContinue | Select-Object -First 20 | ForEach-Object { Write-Host "  stderr: $_" }
   "| $Label | $size | exited at start (code $($proc.ExitCode)) | | | | | | | |" | Out-File -Append -Encoding utf8 $Out
   return
 }
@@ -86,7 +88,7 @@ $c0 = Get-Cpu $proc.Id; $t0 = Get-Date
 Start-Sleep -Seconds 20
 $idleCpu = [math]::Round(100.0 * ((Get-Cpu $proc.Id) - $c0) / (((Get-Date) - $t0).TotalSeconds * [Environment]::ProcessorCount), 2)
 
-$script:hwnd = [Inj]::FindWindowW($null, "Groovy spike")
+$script:hwnd = [Inj]::FindWindowW([IntPtr]::Zero, "Groovy spike")
 $r = New-Object Inj+RECT
 [Inj]::GetWindowRect($script:hwnd, [ref]$r) | Out-Null
 $wpx = $r.R - $r.L; $hpx = $r.B - $r.T
