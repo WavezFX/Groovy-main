@@ -685,9 +685,6 @@ input[type="search"] {
   .music-controls { grid-column: 1 / -1; flex-direction: row; justify-content: center; }
 }
 .audit { max-height: 260px; overflow-y: auto; }
-.audit-row { display: grid; grid-template-columns: 120px 110px 120px minmax(0, 1fr); gap: 8px; font-size: 12px; align-items: baseline; }
-.audit-row .path { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-@media (max-width: 760px) { .audit-row { grid-template-columns: 1fr 1fr; } }
 
 /* Light local (round 2 item 3) */
 .card.light-local {

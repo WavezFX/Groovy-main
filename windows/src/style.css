@@ -34,9 +34,6 @@
   --green: #22c55e;
   --green-2: #34d399;
   --amber: #f5a524;
-  --cyan: #22d3ee;
-  --indigo: #6366f1;
-  --pink: #f472b6;
 }
 
 * {
@@ -3284,12 +3281,6 @@ html[data-dir="rtl"] #views :is(.bubble, .reply .md-p, .reply .md-h, .reply .md-
 }
 .home-cell-text span.good {
   color: #9dffbc;
-}
-.home-music-ctl {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 2px;
 }
 .home-ctl {
   width: 18px;

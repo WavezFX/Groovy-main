@@ -25,3 +25,4 @@
 - `docs/design/island-round3/built/*.png` (7 files, 2.6 MB): 16 Oct renders, nothing current links them
 - STATUS.md: finished sections condensed into a History table with commit refs (703 to 420 lines); WORK_QUEUE.md: done rounds one line each with commits (252 to 98 lines)
 - TS (knip with the four HTML entries): 4 dead exports removed (`FROST_HAZE`, `easeOutCubic`, `accountPill` and its two strings, `lookPending` and its write-only flag); knip found no unused file or dependency
+- CSS: 8 rules whose classes nothing builds (`.audit-row` x3, `.home-music-ctl`, `.hub-i-face`, `.hub-i-swatch` x2, `.hub-i-gap`, `.hub-w-rule*` x3), the unused `hub-unfold` keyframes and `--cyan/--indigo/--pink` colours
