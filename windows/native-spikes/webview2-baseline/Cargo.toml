@@ -1,0 +1,12 @@
+[package]
+name = "webview2-baseline"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# The same capsule chat in a WebView2 (wry + tao, the versions the app uses),
+# so the native spikes have a like-for-like baseline on the same runner.
+[dependencies]
+wry = "0.57"
+tao = "0.37"

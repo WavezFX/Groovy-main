@@ -1,0 +1,19 @@
+# Native UI spikes for docs/plan/RUST_UI_MIGRATION.md. Their own workspace, so
+# the app's build (windows/Cargo.toml) never sees them. Built and measured only
+# by .github/workflows/native-spikes.yml (report only).
+[workspace]
+members = ["win32-d2d", "iced-spike", "egui-spike", "webview2-baseline"]
+resolver = "2"
+
+[workspace.package]
+version = "0.0.0"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
