@@ -260,25 +260,16 @@ fn cloud_call_on(app: &AppHandle, dir: &Path) -> Result<(f64, String), String> {
     Ok((peak, format!("{before:.0} MB before ({}), {peak:.0} MB at most ({}), no local model or helper", split(&before_parts), split(&peak_parts))))
 }
 
-/// Report only (capsules, Dec 2026): every process by its role, WebView2's
-/// own (browser, gpu, utility, renderer named for its pages, index.html being
-/// the island), so a step's growth shows which process it is in.
-pub fn log_roles(app: &AppHandle, when: &str) {
-    #[cfg(windows)]
-    let roles = crate::resources::webview::process_roles(app);
-    #[cfg(not(windows))]
-    let roles: std::collections::HashMap<u32, String> = {
-        let _ = app;
-        Default::default()
-    };
+/// Report only (capsules, Dec 2026): every process on its own with its id
+/// ("wv1234 75.2" for a WebView2 process), so a step's growth shows which
+/// process it is in; peak-test.ps1 names each id by its role (browser, gpu,
+/// utility, renderer #n in the order they started: #1 is the island's).
+pub fn log_roles(_app: &AppHandle, when: &str) {
     let parts = crate::resources::ceiling::parts_by_pid();
     let total: f64 = parts.iter().map(|(_, p)| p.mb).sum();
     let mut items: Vec<(String, f64)> = parts
         .into_iter()
-        .map(|(pid, p)| {
-            let label = if p.kind == "webview2" { roles.get(&pid).cloned().unwrap_or_else(|| "webview2 ?".into()) } else { p.kind };
-            (label, p.mb)
-        })
+        .map(|(pid, p)| (if p.kind == "webview2" { format!("wv{pid}") } else { p.kind }, p.mb))
         .collect();
     items.sort_by(|a, b| b.1.total_cmp(&a.1));
     let list = items.iter().map(|(l, mb)| format!("{l} {mb:.1}")).collect::<Vec<_>>().join(", ");

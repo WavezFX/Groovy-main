@@ -385,7 +385,10 @@ async function quietTest(island: Island, minis = false) {
  * panel back behind the capsules (no transparent island, no capsule region);
  * "plain" draws them with round corners and no edge shadows; "flat" both.
  */
-function capsTrial(island: Island, trial: "solid" | "plain" | "flat") {
+function capsTrial(island: Island, trial: "solid" | "plain" | "flat" | "off" | "noregion") {
+  // "off": no capsule mode at all (no .caps, no region, no face slot); "noregion":
+  // capsule mode with its transparent panel, but the window keeps its whole shape.
+  if (trial === "off" || trial === "noregion") island.capsTrial(trial);
   if (trial === "solid" || trial === "flat") {
     State.settings = { ...State.settings, islandBackdrop: "solid" };
     island.applySettings();
@@ -414,8 +417,8 @@ function peakHold(island: Island) {
       views[i++ % views.length]();
       State.notify();
       // Report only (capsules, Dec 2026): the page's own share, per view, for the peak test's log.
-      const mem = (performance as unknown as { memory?: { usedJSHeapSize: number } }).memory;
-      void Bridge.log(`peak page: ${State.view}${State.homeExpanded ? `/${State.homeExpanded}` : ""} call=${State.voiceCall} chat=${State.chatHistory.length} nodes=${document.getElementsByTagName("*").length} heap=${mem ? (mem.usedJSHeapSize / 1048576).toFixed(1) : "?"} MB caps=${document.getElementById("island")?.classList.contains("caps")}`);
+      const mem = (performance as unknown as { memory?: { usedJSHeapSize: number; totalJSHeapSize: number } }).memory;
+      void Bridge.log(`peak page: ${State.view}${State.homeExpanded ? `/${State.homeExpanded}` : ""} call=${State.voiceCall} chat=${State.chatHistory.length} nodes=${document.getElementsByTagName("*").length} heap=${mem ? `${(mem.usedJSHeapSize / 1048576).toFixed(1)}/${(mem.totalJSHeapSize / 1048576).toFixed(1)}` : "?"} MB caps=${document.getElementById("island")?.classList.contains("caps")}`);
     }, 3000);
   }, 4000);
 }

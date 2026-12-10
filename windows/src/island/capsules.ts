@@ -96,6 +96,8 @@ export class CapsuleLayer {
   private logBox: { x: number; y: number; w: number; h: number } | null = null;
   private size = { w: 0, h: 0 };
   private queued = false;
+  /** CI's capsule-cost trial only (main.ts capsTrial). */
+  trial: "off" | "noregion" | null = null;
 
   private readonly islandEl: HTMLElement;
 
@@ -123,6 +125,7 @@ export class CapsuleLayer {
    */
   update(open: boolean, w: number, h: number) {
     this.size = { w, h };
+    if (this.trial === "off") open = false;
     if (open === this.on) return;
     this.on = open;
     window.clearTimeout(this.pending);
@@ -196,6 +199,7 @@ export class CapsuleLayer {
   }
 
   private send(parts: Part[]) {
+    if (this.trial === "noregion") parts = [];
     const key = parts.length ? `${this.size.w}x${this.size.h}:${parts.join(";")}` : "";
     if (key === this.sent) return;
     this.sent = key;
