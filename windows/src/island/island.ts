@@ -38,6 +38,7 @@ import { UploadCanvas } from "../upload/canvas";
 import { USC, UploadSeq } from "../upload/sequence";
 import { closePlanCard } from "../views/usage";
 import { CAPSULE_VIEWS, CapsuleLayer, setLookAccent } from "./capsules";
+import { installTips, type Tips } from "../views/tip";
 import { buildHeader, buildViews, type ViewActions, type ViewHost } from "../views/views";
 import { h } from "../views/dom";
 import { IslandStateMachine } from "./fsm";
@@ -91,6 +92,8 @@ export class Island {
   private contentEl!: HTMLElement;
   /** The open island's floating capsules (capsules.ts): the backdrop and the region. */
   private caps!: CapsuleLayer;
+  /** The island's one tooltip capsule (views/tip.ts). */
+  private tips!: Tips;
   /** Where the open view's .face-slot is (island coordinates), measured when the view changes. */
   private faceAt: { cx: number; cy: number; d: number } | null = null;
   private faceDirty = true;
@@ -657,9 +660,12 @@ export class Island {
       this.countdown,
       this.liveBar.el,
     );
-    this.caps = new CapsuleLayer(this.islandEl, this.contentEl);
+    // Measured against where the island is going, so a morph sets the region once (capsules.ts).
+    this.caps = new CapsuleLayer(this.islandEl, this.contentEl, () => this.goalRect());
     // A streamed word or the picker moved the capsules: his face may have moved too.
     this.contentEl.addEventListener("capsules-changed", () => (this.faceDirty = true));
+    // Groovy's own tooltip for everything in the island (views/tip.ts), in the region while it shows.
+    this.tips = installTips(this.islandEl, () => this.caps.refresh());
     // The conversation scrolled: his face moved with his latest reply.
     this.contentEl.addEventListener("scroll", () => (this.faceDirty = true), { capture: true, passive: true });
 
@@ -1171,6 +1177,7 @@ export class Island {
 
   private animateGeometry() {
     const { w, h, r, ry } = this.targetSize();
+    this.goal = { w, h, r, ry };
     // The content is laid out once, at the size the island is heading for,
     // and the island's edge reveals or hides it as it moves: nothing inside
     // is laid out again on every frame (round 3B item 8b).
@@ -1219,7 +1226,10 @@ export class Island {
     go(this.radiusY, ry, plan.r);
     // Opening: the content waits for the shape; closing: it goes at once.
     const opening = State.mode === "expanded" && h > this.height.value + 0.5;
-    this.contentEl.style.transitionDelay = opening ? `${plan.contentDelay}ms` : "0ms";
+    // Capsules (Backdrop None) don't wait for a panel that isn't drawn: they
+    // come in at once, one after another (capsules.ts), while the shape moves.
+    const capsules = opening && document.body.dataset.backdrop === "none" && CAPSULE_VIEWS.has(State.view);
+    this.contentEl.style.transitionDelay = opening && !capsules ? `${plan.contentDelay}ms` : "0ms";
     this.contentEl.style.transitionDuration = opening ? "200ms" : "120ms";
     this.ensureRunning();
   }
@@ -1311,8 +1321,17 @@ export class Island {
     this.greetingCanvas.style.left = `${(w - EXPANDED_W) / 2}px`;
     this.uploadCanvas.el.style.left = `${(w - EXPANDED_W) / 2}px`;
 
-    const at = this.islandRect();
-    const rect = { x: at.x, y: at.y, w, h: hh, r, ry };
+    // Capsules (Backdrop None): the window's shape is where the island is
+    // going, sent once as a morph starts, not on every frame (the region and
+    // Windows' blur were reset ~60 times a second while it opened); the
+    // capsules' own region is measured against the same rect (capsules.ts).
+    const caps = this.caps?.active === true;
+    const at = caps ? this.goalRect() : this.islandRect();
+    const rect = caps ? { x: at.x, y: at.y, w: at.w, h: at.h, r: this.goal.r, ry: this.goal.ry } : { x: at.x, y: at.y, w, h: hh, r, ry };
+    if (caps !== this.pushedCaps) {
+      this.pushedCaps = caps;
+      this.pushedRect = { x: -1, y: -1, w: -1, h: -1, r: -1, ry: -1 };
+    }
     const p = this.pushedRect;
     if (Math.abs(p.x - rect.x) > 0.5 || Math.abs(p.y - rect.y) > 0.5 || Math.abs(p.w - rect.w) > 0.5 || Math.abs(p.h - rect.h) > 0.5 || Math.abs(p.r - rect.r) > 0.5 || Math.abs(p.ry - rect.ry) > 0.5) {
       this.pushedRect = rect;
@@ -1324,6 +1343,9 @@ export class Island {
 
   /** The region asked for while the last one is still on its way. */
   private queuedRect: { x: number; y: number; w: number; h: number; r: number; ry: number } | null = null;
+  /** Where the island is heading (animateGeometry), and whether the last rect sent was it (capsules). */
+  private goal = { w: 0, h: 0, r: 0, ry: 0 };
+  private pushedCaps = false;
   private regionInFlight = false;
 
   /**
@@ -1355,6 +1377,16 @@ export class Island {
     const viewportH = window.innerHeight > 0 ? window.innerHeight : hh + PILL_GAP;
     const { x, y } = anchoredRect(this.anchor, viewportW, viewportH, w, hh);
     return { x, y, w, h: hh };
+  }
+
+  /** Where the island is heading (window coordinates): its size once the morph ends. */
+  private goalRect(): { x: number; y: number; w: number; h: number } {
+    const { w, h } = this.goal.w > 0 ? this.goal : { w: this.width.value, h: this.height.value };
+    const viewportW = window.innerWidth > 0 ? window.innerWidth : PANEL_W;
+    if (!this.pill) return { x: (viewportW - w) / 2, y: 0, w, h };
+    const viewportH = window.innerHeight > 0 ? window.innerHeight : h + PILL_GAP;
+    const { x, y } = anchoredRect(this.anchor, viewportW, viewportH, w, h);
+    return { x, y, w, h };
   }
 
   /** Rust chose how the island grows from the pill: drawn from that side. */
@@ -1903,7 +1935,9 @@ export class Island {
     // Not during a voice call: the panel stays and the window keeps its plain
     // shape, so the call's webview is as small as before (cloud call gate).
     const calling = State.voiceCall || State.callState !== "idle";
-    this.caps.update(State.mode === "expanded" && CAPSULE_VIEWS.has(State.view) && !settling && !this.uploadActive && !calling, this.width.value, this.height.value);
+    // On from the first frame of the opening, measured against where it is going.
+    const goal = this.goal.w > 0 ? this.goal : { w: this.width.value, h: this.height.value };
+    this.caps.update(State.mode === "expanded" && CAPSULE_VIEWS.has(State.view) && !this.uploadActive && !calling, settling, goal.w, goal.h);
     const moving = settling ||
       !this.botCx.settled || !this.botCy.settled || !this.botSize.settled ||
       greetingActive || this.engine.moving || UploadSeq.isActive || viewAnimating;
@@ -2143,6 +2177,7 @@ export class Island {
     }
 
     this.header.sync();
+    if (!expanded || this.lastSyncedView !== State.view) this.tips.hide();
     for (const [name, view] of this.views) {
       const on = name === State.view;
       view.el.classList.toggle("on", on);

@@ -155,10 +155,13 @@ test("motion: content fades 90 / 140 ms, nothing loops at rest, all of it off wi
   assert.match(TOKENS, /--ease-spring: cubic-bezier\(0\.34, 1\.3, 0\.64, 1\)/);
   const reduced = TOKENS.slice(TOKENS.indexOf("@media (prefers-reduced-motion: reduce)"));
   for (const d of ["d-instant", "d-fast", "d-base", "d-geo", "d-slow"]) assert.match(reduced, new RegExp(`--${d}: 0ms`));
-  // The only loop: the typing dots, while he thinks (not at rest), and not with reduced motion.
+  // The only loops: the typing dots, while he thinks, and the drop frame's
+  // dashes while a file is over it (neither at rest), not with reduced motion.
+  // The capsules' entry (cap-in) runs once.
   const css = noComments(CAPS);
-  const loops = [...css.matchAll(/animation: ([^;]+);/g)].map((m) => m[1]).filter((a) => a !== "none");
-  assert.deepEqual(loops, ["typing 0.9s ease-in-out infinite"]);
+  const loops = [...css.matchAll(/animation: ([^;]+);/g)].map((m) => m[1]).filter((a) => /infinite/.test(a));
+  assert.deepEqual(loops, ["typing 0.9s ease-in-out infinite", "dash-march 1.1s linear infinite"]);
+  assert.match(css, /#views \.drop-card\.over \.drop-frame rect \{\n  stroke: [^;]+;\n  animation: dash-march 1\.1s linear infinite;/);
   assert.match(css.slice(css.indexOf("@media (prefers-reduced-motion: reduce)")), /\.typing i \{\n    animation: none;/);
   // No backdrop-filter on the island's capsules: Windows' one blur does it (glass.rs).
   assert.ok(!/backdrop-filter/.test(css));

@@ -34,6 +34,11 @@ test("only transform, opacity and clip-path move, and the CSS timings are the mo
     for (const m of block.matchAll(/transition:\s*([^;]+);/g)) {
       for (const part of m[1].split(/,(?![^(]*\))/)) {
         const prop = part.trim().split(/\s+/)[0];
+        // visibility: a 0 s switch once a view has faded (nothing moves, nothing repaints per frame).
+        if (prop === "visibility") {
+          assert.match(part, /visibility 0s/);
+          continue;
+        }
         assert.ok(["opacity", "transform", "clip-path", "background-color", "left"].includes(prop), prop);
       }
     }

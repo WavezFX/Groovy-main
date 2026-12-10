@@ -58,7 +58,12 @@ body[data-backdrop="soft"] #island.caps #pill-edge {
 #views .home-view .home-cell,
 #views .home-view .home-dots,
 #views .qs-view .qs-row,
-#views .qs-view .qs-foot {
+#views .qs-view .qs-foot,
+#views .home-view .grow-panel,
+#views .view:not(.qs-view):not(.chat-view) > .card,
+#views .view .detail-card,
+#views .view .notify-card,
+.cap-tip {
   background: var(--cap-bg);
   box-shadow: var(--cap-edge);
   border: 0;
@@ -1015,6 +1020,183 @@ body[data-backdrop="soft"] #island.caps #pill-edge {
   background: var(--surface-2);
 }
 
+/* ── The owner's photos (Dec 2026): capsules from the first frame ────────────
+   The island is transparent from the frame it starts to open (capsules.ts
+   turns .caps on at once), nothing clips the capsules to the growing panel,
+   and the views change by opacity and transform alone (no clip-path, which
+   repaints every frame). */
+body[data-backdrop="none"] #island.caps #island-clip {
+  overflow: visible;
+}
+#island.caps .view,
+#island.caps .view.on {
+  clip-path: none;
+}
+/* Each capsule comes in on its own, 20 ms after the one before it. */
+#island.caps .view.cap-enter :is(.cap, .home-next, .home-cell, .home-dots, .grow-panel, .qs-row, .qs-foot, .drop-card, .detail-card, .bubble, .reply, .chat-bar, .notify-card),
+#island.caps .view.cap-enter:not(.qs-view):not(.chat-view) > .card {
+  animation: cap-in var(--d-fast) var(--ease-out) calc(var(--cap-i, 0) * 20ms) both;
+}
+@keyframes cap-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.985);
+  }
+}
+
+/* A tile's card (Claude Code) and the cards of the other views: one capsule each. */
+#views .view:not(.qs-view):not(.chat-view) > .card {
+  border-radius: var(--r-cap);
+}
+#views .view > .card.wash::after {
+  border-radius: inherit;
+}
+
+/* ── Grown tiles: glass capsules washed with the app's colour ─────────────── */
+#views .home-view .grow-panel {
+  --app: 255, 255, 255;
+  --app-a: 0;
+  background: linear-gradient(rgba(var(--app), var(--app-a)), rgba(var(--app), var(--app-a))), var(--cap-bg);
+  box-shadow: var(--cap-edge), inset 0 0 0 1px rgba(var(--app), calc(var(--app-a) * 2.4));
+  color: var(--fg-1);
+}
+#views .home-view .grow-music,
+#views .home-view .grow-strip {
+  --app: 30, 215, 96;
+  --app-a: 0.1;
+}
+#views .home-view .grow-discord {
+  --app: 88, 101, 242;
+  --app-a: 0.12;
+}
+#views .home-view .grow-mail {
+  --app: 56, 189, 248;
+  --app-a: 0.08;
+}
+/* The accent details: the app's colour on its own controls, not under the text. */
+#views .home-view .grow-panel .grow-back,
+#views .home-view .grow-panel .grow-round:not(.main):not(.flag),
+#views .home-view .grow-panel .grow-btn {
+  background: var(--surface-2);
+  box-shadow: inset 0 0 0 1px var(--edge);
+  color: var(--fg-1);
+}
+#views .home-view .grow-discord .grow-dbig {
+  background: rgba(88, 101, 242, 0.22);
+  box-shadow: inset 0 0 0 1px rgba(88, 101, 242, 0.5);
+  color: var(--fg-1);
+}
+#views .home-view .grow-discord .grow-dbig.on {
+  background: rgba(237, 66, 69, 0.85);
+  box-shadow: none;
+}
+#views .home-view .grow-music .grow-round.flag.on {
+  color: #1ed760;
+}
+
+/* ── The page dots: their own small capsule under the tiles ───────────────── */
+#views .home-view .home-right {
+  gap: var(--s-2);
+}
+#views .home-view .home-dots {
+  flex: 0 0 20px;
+  height: 20px;
+  margin-top: var(--s-1);
+  border-radius: 10px;
+}
+#views .home-view .home-dots button {
+  margin: -4px -4px;
+}
+/* The tiles' track never paints past its own box: a page not shown, or a
+   tile sliding aside, can't be seen between the capsules. */
+#views .home-view .home-grid {
+  contain: paint;
+}
+
+/* ── The model picker: a floating capsule over the conversation ───────────
+   It opens under the top bar, to the right of his column, so he stays
+   beside his latest reply; the conversation stays where it was under it. */
+#views .chat-view .chat-body.picking .chat-log {
+  display: flex;
+}
+#views .chat-view .chat-body.picking .chip-row:not(:empty) {
+  display: flex;
+}
+#views .chat-view .picker {
+  position: absolute;
+  z-index: 5;
+  top: var(--s-2);
+  left: 0;
+  right: 0;
+  max-height: calc(100% - 64px);
+  background: rgba(var(--glass-rgb, 20, 22, 28), max(0.9, var(--cap-a, 0.62)));
+  box-shadow: var(--cap-edge), 0 10px 28px rgba(0, 0, 0, 0.4);
+}
+body.in-call #views .chat-view .picker {
+  box-shadow: var(--cap-edge);
+}
+#views .chat-view .chat-body.picking .picker {
+  animation: cap-in var(--d-fast) var(--ease-out) both;
+}
+
+/* ── The drop panel: a light capsule with a dashed accent outline ────────── */
+#island #views .view > .card.drop-card {
+  background: rgba(var(--glass-rgb, 20, 22, 28), calc(var(--cap-a, 0.62) * 0.55));
+  box-shadow: none;
+  border-radius: 20px;
+  corner-shape: round;
+}
+body:not(.glass) #island #views .view > .card.drop-card {
+  background: rgba(20, 22, 28, 0.5);
+}
+#views .drop-card .drop-frame rect {
+  stroke: rgba(var(--accent-rgb), 0.6);
+  /* Still at rest: the dashes march only while a file is over it. */
+  animation: none;
+}
+#island #views .view > .card.drop-card.over {
+  background: radial-gradient(200px 200px at 50% 100%, rgba(34, 197, 94, 0.13), transparent 70%),
+    rgba(var(--glass-rgb, 20, 22, 28), calc(var(--cap-a, 0.62) * 0.55));
+}
+#views .drop-card.over .drop-frame rect {
+  stroke: rgba(34, 197, 94, 0.75);
+  animation: dash-march 1.1s linear infinite;
+}
+#views .drop-card .drop-tags span {
+  background: var(--surface-2);
+  box-shadow: inset 0 0 0 1px var(--edge);
+}
+
+/* ── Groovy's own tooltip (views/tip.ts): one small capsule ───────────────── */
+.cap-tip {
+  position: absolute;
+  z-index: 50;
+  left: 0;
+  top: 0;
+  max-width: 240px;
+  padding: 4px var(--s-3);
+  border-radius: 11px;
+  background: rgba(var(--glass-rgb, 20, 22, 28), max(0.9, var(--cap-a, 0.62)));
+  font: var(--t-meta);
+  font-weight: 600;
+  color: var(--fg-1);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+  opacity: 0;
+  transform: translateY(-2px);
+  transition: opacity var(--d-instant) var(--ease-out), transform var(--d-instant) var(--ease-out);
+}
+.cap-tip.on {
+  opacity: 1;
+  transform: none;
+  transition-duration: var(--d-fast);
+}
+.cap-tip[hidden] {
+  display: none;
+}
+
 /* ── During a voice call: no glows (the webview is at its smallest) ──────── */
 
 body.in-call #views .chat-view .chat-bar::before {
@@ -1036,8 +1218,14 @@ body.in-call .model-dot {
   .send-btn,
   .suggest,
   .home-view .home-cell,
-  .top-cap button {
+  .top-cap button,
+  .cap-tip {
     transition: none;
+  }
+  #island.caps .view.cap-enter *,
+  #island.caps .view.cap-enter > .card,
+  #views .chat-view .chat-body.picking .picker {
+    animation: none !important;
   }
 }
 

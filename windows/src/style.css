@@ -380,10 +380,14 @@ body:not(.glass) #island.pill {
   transform-origin: 50% 0;
   clip-path: inset(0 0 100% 0 round 14px);
   pointer-events: none;
+  /* Gone once it has faded: nothing of a view not shown can paint through the
+     gaps between the capsules (the owner's photos, Dec 2026), nor be hovered. */
+  visibility: hidden;
   transition:
     opacity var(--motion-small) var(--ease-out),
     transform var(--motion-unfold) var(--ease-out),
-    clip-path var(--motion-unfold) var(--ease-out);
+    clip-path var(--motion-unfold) var(--ease-out),
+    visibility 0s linear var(--motion-unfold);
 }
 
 .view.on {
@@ -391,10 +395,12 @@ body:not(.glass) #island.pill {
   transform: none;
   clip-path: inset(0 0 0 0 round 0);
   pointer-events: auto;
+  visibility: visible;
   transition:
     opacity var(--motion-unfold) var(--ease-out) 60ms,
     transform var(--motion-unfold) var(--ease-out) 60ms,
-    clip-path var(--motion-unfold) var(--ease-out) 60ms;
+    clip-path var(--motion-unfold) var(--ease-out) 60ms,
+    visibility 0s;
 }
 
 /* A view that is not on is only transparent, not gone: an infinite animation

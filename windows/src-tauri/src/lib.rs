@@ -342,6 +342,10 @@ fn set_island_rect(app: AppHandle, shared: State<Shared>, x: f64, y: f64, width:
 
 /// Backdrop None (capsules, Dec 2026): the open island's capsules, so
 /// Windows' blur sits only behind them. Empty: the whole island again.
+/// The island window's background (and WebView2's DefaultBackgroundColor):
+/// fully transparent, so its first frame is clear.
+const ISLAND_BACKGROUND: tauri::window::Color = tauri::window::Color(0, 0, 0, 0);
+
 #[tauri::command]
 fn set_island_parts(app: AppHandle, width: f64, height: f64, parts: Vec<glass::Part>) {
     glass::parts(&app, width, height, parts);
@@ -2020,7 +2024,12 @@ pub fn run() {
             let native = native_island::requested() && native_island::start(&handle);
             if !native {
                 if let Some(conf) = app.config().app.windows.iter().find(|w| w.label == island::WINDOW_LABEL).cloned() {
-                    WebviewWindowBuilder::from_config(&handle, &conf)?.build()?;
+                    // Transparent from its first frame: the window's own
+                    // background and WebView2's default background (the colour
+                    // it paints before and behind the page) are both clear, so
+                    // nothing dark shows before the page draws the capsules
+                    // (the owner's photos, Dec 2026). See island_window_is_clear_from_the_first_frame.
+                    WebviewWindowBuilder::from_config(&handle, &conf)?.background_color(ISLAND_BACKGROUND).build()?;
                 }
             }
             if let Some(win) = island::window(&handle) {
@@ -2141,6 +2150,22 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::diff_file;
+
+    #[test]
+    fn island_window_is_clear_from_the_first_frame() {
+        // The owner's photos (Dec 2026): a dark panel showed before the
+        // capsules. The window and WebView2's default background are clear,
+        // the window is transparent and has no shadow in tauri.conf.json.
+        let c = super::ISLAND_BACKGROUND;
+        assert_eq!((c.0, c.1, c.2, c.3), (0, 0, 0, 0));
+        let conf: serde_json::Value = serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        let island = conf["app"]["windows"].as_array().unwrap().iter().find(|w| w["label"] == "island").unwrap();
+        assert_eq!(island["transparent"], true);
+        assert_eq!(island["shadow"], false);
+        assert!(island.get("backgroundColor").is_none());
+        let src = include_str!("lib.rs");
+        assert!(src.contains(".background_color(ISLAND_BACKGROUND).build()"));
+    }
 
     #[test]
     fn settings_grows_and_fades_from_the_island() {
