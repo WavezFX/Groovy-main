@@ -1938,16 +1938,9 @@ export class Island {
     }
   };
 
-  /** CI's capsule-cost trial (main.ts capsTrial, a `ci` build only). */
-  capsTrial(trial: "off" | "noregion") {
-    this.caps.trial = trial;
-    if (trial === "off") this.capsOff = true;
-  }
-  private capsOff = false;
-
   /** In a capsule view with a face slot (the chat), he sits in it, small (capsules, Dec 2026). */
   private facePlace(): { cx: number; cy: number; diameter: number; opacity: number } | null {
-    if (this.capsOff || State.mode !== "expanded" || (State.view !== "prompt" && State.view !== "settings")) return null;
+    if (State.mode !== "expanded" || (State.view !== "prompt" && State.view !== "settings")) return null;
     if (this.faceDirty) {
       this.faceDirty = false;
       const slots = this.contentEl.querySelectorAll<HTMLElement>(".view.on .face-slot");

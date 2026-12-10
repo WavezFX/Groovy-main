@@ -50,6 +50,12 @@ pub fn in_call() -> bool {
 /// Normal on WebView2 157) run at the Low memory target until it ends.
 pub fn call_changed(app: &AppHandle, on: bool) {
     if IN_CALL.swap(on, Ordering::Relaxed) != on {
+        // The call starts with the island's garbage gone (collect_then_trim).
+        if on {
+            if let Some(win) = crate::island::window(app) {
+                collect_then_trim(&win);
+            }
+        }
         island_refresh(app);
         // The page draws less while the call is on (island.ts setCallLight).
         let _ = tauri::Emitter::emit_to(app, crate::island::WINDOW_LABEL, "call-light", on);
@@ -58,6 +64,39 @@ pub fn call_changed(app: &AppHandle, on: bool) {
         }
     }
 }
+
+/// A call starting: the page lets go of its garbage first (a full
+/// collection, HeapProfiler.collectGarbage), then Groovy's WebView2 processes
+/// hand their working sets back to Windows (ceiling::trim_webviews), so the call
+/// starts from what the page really holds.
+///
+/// Why (capsules, Dec 2026; CI's cloud call): the island's page kept what it
+/// threw away while starting (its JS heap 17 MB, 4 MB of it live) until V8
+/// got round to a full collection, often in the middle of the call. That
+/// collection walks the whole heap and brings back into the working set every
+/// page Windows had taken from the renderer: the island's renderer went
+/// 40 → 75 MB the moment its heap went 17 → 4 MB, in every run, whatever the
+/// capsules drew (the same with capsule mode off).
+#[cfg(windows)]
+pub fn collect_then_trim(win: &WebviewWindow) {
+    use webview2_com::CallDevToolsProtocolMethodCompletedHandler;
+    let _ = win.with_webview(move |webview| unsafe {
+        let Ok(core) = webview.controller().CoreWebView2() else { return };
+        let done = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(|result, _| {
+            if let Err(err) = result {
+                crate::log::line(format!("island: garbage not collected at the call's start: {err}"));
+            }
+            super::ceiling::trim_webviews();
+            Ok(())
+        }));
+        if let Err(err) = core.CallDevToolsProtocolMethod(wv2_core::w!("HeapProfiler.collectGarbage"), wv2_core::w!("{}"), &done) {
+            crate::log::line(format!("island: garbage not collected at the call's start: {err}"));
+        }
+    });
+}
+
+#[cfg(not(windows))]
+pub fn collect_then_trim(_win: &WebviewWindow) {}
 
 #[cfg(windows)]
 pub fn set_low(win: &WebviewWindow, low: bool) {

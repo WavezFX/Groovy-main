@@ -196,6 +196,12 @@ pub fn trim_tree() {
     os::trim_tree();
 }
 
+/// The same for Groovy's WebView2 processes only (a call starting, webview.rs).
+#[cfg(windows)]
+pub fn trim_webviews() {
+    os::trim_webviews();
+}
+
 pub fn give_back() {
     os::give_back();
 }
@@ -373,9 +379,17 @@ mod os {
     }
 
     pub fn trim_tree() {
+        trim_where(|_| true);
+    }
+
+    pub fn trim_webviews() {
+        trim_where(|exe| exe.eq_ignore_ascii_case("msedgewebview2.exe"));
+    }
+
+    fn trim_where(pick: impl Fn(&str) -> bool) {
         use windows::Win32::System::ProcessStatus::EmptyWorkingSet;
         use windows::Win32::System::Threading::{PROCESS_QUERY_INFORMATION, PROCESS_SET_QUOTA};
-        for (pid, _) in tree() {
+        for (pid, _) in tree().into_iter().filter(|(_, exe)| pick(exe)) {
             unsafe {
                 if let Ok(h) = OpenProcess(PROCESS_SET_QUOTA | PROCESS_QUERY_INFORMATION, false, pid) {
                     let _ = EmptyWorkingSet(h);

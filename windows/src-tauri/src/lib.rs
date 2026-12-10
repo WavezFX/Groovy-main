@@ -144,10 +144,10 @@ fn smoke_view_from_env() -> Option<&'static str> {
     None
 }
 
-/// CI's capsule-cost trial (GROOVY_CAPS_TRIAL: solid, plain, flat, off or noregion); only a `ci` build reads it.
+/// CI's capsule-cost trial (GROOVY_CAPS_TRIAL: solid, plain or flat); only a `ci` build reads it.
 #[cfg(feature = "ci")]
 fn caps_trial_from_env() -> Option<String> {
-    std::env::var("GROOVY_CAPS_TRIAL").ok().filter(|v| matches!(v.as_str(), "solid" | "plain" | "flat" | "off" | "noregion"))
+    std::env::var("GROOVY_CAPS_TRIAL").ok().filter(|v| matches!(v.as_str(), "solid" | "plain" | "flat"))
 }
 
 #[cfg(not(feature = "ci"))]

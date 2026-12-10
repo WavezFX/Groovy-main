@@ -385,10 +385,7 @@ async function quietTest(island: Island, minis = false) {
  * panel back behind the capsules (no transparent island, no capsule region);
  * "plain" draws them with round corners and no edge shadows; "flat" both.
  */
-function capsTrial(island: Island, trial: "solid" | "plain" | "flat" | "off" | "noregion") {
-  // "off": no capsule mode at all (no .caps, no region, no face slot); "noregion":
-  // capsule mode with its transparent panel, but the window keeps its whole shape.
-  if (trial === "off" || trial === "noregion") island.capsTrial(trial);
+function capsTrial(island: Island, trial: "solid" | "plain" | "flat") {
   if (trial === "solid" || trial === "flat") {
     State.settings = { ...State.settings, islandBackdrop: "solid" };
     island.applySettings();
