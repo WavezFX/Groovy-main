@@ -1028,6 +1028,10 @@ body[data-backdrop="soft"] #island.caps #pill-edge {
 body[data-backdrop="none"] #island.caps #island-clip {
   overflow: visible;
 }
+/* Older WebView2 (no corner-shape) clips the pill to its squircle: not the capsules. */
+body[data-backdrop="none"] #island.caps {
+  clip-path: none !important;
+}
 #island.caps .view,
 #island.caps .view.on {
   clip-path: none;

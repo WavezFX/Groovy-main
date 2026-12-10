@@ -1311,8 +1311,12 @@ export class Island {
   }
 
   private applyGeometry() {
-    const w = this.width.value;
-    const hh = this.height.value;
+    // Capsules: the island's own box is drawn by nothing, so it takes the
+    // size it is heading for at once, and nothing in it is laid out again
+    // on each frame of the morph (the springs still run: Groovy and the window).
+    const capsBox = this.caps?.active === true && this.goal.w > 0;
+    const w = capsBox ? this.goal.w : this.width.value;
+    const hh = capsBox ? this.goal.h : this.height.value;
     // The pill's corners as drawn at this size (CSS's scaling rule, core/pill.ts).
     const pr = pillRadii(w, hh, this.radius.value, this.radiusY.value);
     const r = this.pill ? pr.rx : this.radius.value;

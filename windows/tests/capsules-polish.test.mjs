@@ -44,7 +44,9 @@ test("open: capsules are on from the first frame a capsule view opens, even whil
 });
 
 test("open: the first frame paints no panel: transparent, nothing clipping the capsules, no clip-path wipe", () => {
-  const none = rule(CAPS, 'body[data-backdrop="none"] #island.caps');
+  const first = CAPS.indexOf('body[data-backdrop="none"] #island.caps {');
+  const none = CAPS.slice(first, CAPS.indexOf("}", first));
+  assert.match(rule(CAPS, 'body[data-backdrop="none"] #island.caps'), /clip-path: none !important;/);
   assert.match(none, /background: transparent !important/);
   assert.match(none, /box-shadow: none !important/);
   assert.match(rule(CAPS, 'body[data-backdrop="none"] #island.caps #island-clip'), /overflow: visible/);
