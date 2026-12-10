@@ -73,6 +73,12 @@ pub fn parts() -> Vec<Part> {
     os::parts()
 }
 
+/// The same with each process's id (the peak test's per-role log).
+#[cfg_attr(not(feature = "worktest"), allow(dead_code))]
+pub fn parts_by_pid() -> Vec<(u32, Part)> {
+    os::parts_by_pid()
+}
+
 /// The parts added up by kind, largest first.
 pub fn by_kind(parts: &[Part]) -> Vec<Part> {
     let mut out: Vec<Part> = Vec::new();
@@ -380,6 +386,10 @@ mod os {
     }
 
     pub fn parts() -> Vec<Part> {
+        parts_by_pid().into_iter().map(|(_, p)| p).collect()
+    }
+
+    pub fn parts_by_pid() -> Vec<(u32, Part)> {
         let me = std::process::id();
         tree()
             .into_iter()
@@ -389,7 +399,7 @@ mod os {
                     Some(l) => l.to_string(),
                     None => kind_of(&exe, pid == me)?,
                 };
-                Some(Part { kind, mb: private_working_set(pid)? })
+                Some((pid, Part { kind, mb: private_working_set(pid)? }))
             })
             .collect()
     }
@@ -431,6 +441,10 @@ mod os {
         let pid = sysinfo::Pid::from_u32(std::process::id());
         sys.refresh_processes(sysinfo::ProcessesToUpdate::Some(&[pid]), true);
         sys.process(pid).map(|p| vec![Part { kind: "groovy".into(), mb: p.memory() as f64 / (1024.0 * 1024.0) }]).unwrap_or_default()
+    }
+
+    pub fn parts_by_pid() -> Vec<(u32, Part)> {
+        parts().into_iter().map(|p| (std::process::id(), p)).collect()
     }
 
     pub fn give_back() {}
