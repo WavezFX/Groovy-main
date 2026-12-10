@@ -1053,7 +1053,15 @@ fn github_refresh(section: String) {
 
 /// Lets the island write to the same log as the Rust side.
 #[tauri::command]
-fn log_line(message: String) {
+fn log_line(app: AppHandle, message: String) {
+    // Report only: each turn of the peak test's view cycle, every process by its role.
+    #[cfg(feature = "worktest")]
+    if message.starts_with("peak page:") {
+        let when = message.clone();
+        std::thread::spawn(move || worktest::log_roles(&app, &when));
+    }
+    #[cfg(not(feature = "worktest"))]
+    let _ = app;
     log::line(format!("ui  {message}"));
 }
 

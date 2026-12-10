@@ -107,7 +107,7 @@ foreach ($k in $results.Keys) {
   if (-not $ok) { $failed++ }
   Write-Host ("  [{0}] {1}" -f $(if ($ok) { "PASS" } else { "FAIL" }), $k)
 }
-if (Test-Path $log) { Get-Content $log | Select-String "memory:|peak test|Kokoro|light voice|Whisper" | ForEach-Object { Write-Host "  log: $_" } }
+if (Test-Path $log) { Get-Content $log | Select-String "memory:|peak test|peak page|peak roles|Kokoro|light voice|Whisper" | ForEach-Object { Write-Host "  log: $_" } }
 if ($env:GITHUB_STEP_SUMMARY) {
   "### Peak: $(if ($done) { "$($done.peakMb) MB (Groovy's meter)" } else { 'not measured' }), $seen MB (Windows' counters); ceiling $CeilingMB MB" | Out-File -Append $env:GITHUB_STEP_SUMMARY
 }

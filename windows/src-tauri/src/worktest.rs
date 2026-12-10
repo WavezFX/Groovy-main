@@ -131,6 +131,10 @@ fn start_peak(app: &AppHandle, dir: PathBuf) {
             let ok = result.is_ok();
             let detail = result.unwrap_or_else(|e| e);
             crate::log::line(format!("peak test: {name}: {} ({} ms) {detail}", if ok { "ok" } else { "FAILED" }, started.elapsed().as_millis()));
+            // Report only (capsules, Dec 2026): what every process holds after each step.
+            let (mb, parts) = total_now();
+            crate::log::line(format!("peak test: memory after {name}: {mb:.1} MB ({})", split(&parts)));
+            log_roles(&app, &format!("after {name}"));
             steps.push(json!({ "name": name, "ok": ok, "ms": started.elapsed().as_millis() as u64, "detail": detail }));
         };
         let t = Instant::now();
@@ -222,21 +226,24 @@ fn cloud_call(app: &AppHandle, dir: &Path) -> Result<(f64, String), String> {
         w.sort();
         w.join(", ")
     };
-    let result = cloud_call_on(dir).map(|(mb, d)| (mb, format!("{d}; windows: {windows}")));
+    log_roles(app, "cloud call: started (Low target set)");
+    let result = cloud_call_on(app, dir).map(|(mb, d)| (mb, format!("{d}; windows: {windows}")));
     crate::resources::webview::call_changed(app, false);
+    log_roles(app, "cloud call: ended");
     result
 }
 
-fn cloud_call_on(dir: &Path) -> Result<(f64, String), String> {
+fn cloud_call_on(app: &AppHandle, dir: &Path) -> Result<(f64, String), String> {
     speech::unload_idle_now();
     speech::tts::free();
     speech::helper::stop(speech::helper::Kind::Tts);
     crate::resources::ceiling::give_back();
     std::thread::sleep(Duration::from_secs(2));
+    log_roles(app, "cloud call: before the first turn");
     let (before, before_parts) = total_now();
     let (mut peak, mut helpers) = (before, false);
     let mut peak_parts = before_parts.clone();
-    for _turn in 1..=2 {
+    for turn in 1..=2 {
         let request = speech::cloud::wav(&wav(dir, "hey-groovy-time.wav")?);
         watch_parts(Duration::from_millis(300), &mut peak, &mut peak_parts, &mut helpers);
         drop(request);
@@ -245,11 +252,37 @@ fn cloud_call_on(dir: &Path) -> Result<(f64, String), String> {
         let played = std::thread::spawn(move || speech::tts::play_for_test(clause));
         watch_parts(Duration::from_secs(3), &mut peak, &mut peak_parts, &mut helpers);
         let _ = played.join();
+        log_roles(app, &format!("cloud call: after turn {turn}"));
     }
     if helpers || speech::is_loaded() || crate::voice::is_loaded() {
         return Err(format!("a local model or helper was loaded during the cloud call ({peak:.0} MB at most)"));
     }
     Ok((peak, format!("{before:.0} MB before ({}), {peak:.0} MB at most ({}), no local model or helper", split(&before_parts), split(&peak_parts))))
+}
+
+/// Report only (capsules, Dec 2026): every process by its role, WebView2's
+/// own (browser, gpu, utility, renderer named for its pages, index.html being
+/// the island), so a step's growth shows which process it is in.
+pub fn log_roles(app: &AppHandle, when: &str) {
+    #[cfg(windows)]
+    let roles = crate::resources::webview::process_roles(app);
+    #[cfg(not(windows))]
+    let roles: std::collections::HashMap<u32, String> = {
+        let _ = app;
+        Default::default()
+    };
+    let parts = crate::resources::ceiling::parts_by_pid();
+    let total: f64 = parts.iter().map(|(_, p)| p.mb).sum();
+    let mut items: Vec<(String, f64)> = parts
+        .into_iter()
+        .map(|(pid, p)| {
+            let label = if p.kind == "webview2" { roles.get(&pid).cloned().unwrap_or_else(|| "webview2 ?".into()) } else { p.kind };
+            (label, p.mb)
+        })
+        .collect();
+    items.sort_by(|a, b| b.1.total_cmp(&a.1));
+    let list = items.iter().map(|(l, mb)| format!("{l} {mb:.1}")).collect::<Vec<_>>().join(", ");
+    crate::log::line(format!("peak roles: {when}: {total:.1} MB ({list})"));
 }
 
 /// Each process on its own, largest first ("webview2 86.0+27.7+…"), so a
