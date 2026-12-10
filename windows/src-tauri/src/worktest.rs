@@ -149,6 +149,7 @@ fn start_peak(app: &AppHandle, dir: PathBuf) {
         let inboxes = tauri::async_runtime::block_on(crate::mail::refresh_all(Some(&app)));
         step("mail refresh", t, Ok(format!("{} inbox(es)", inboxes.len())));
         for round in 1..=2 {
+            log_roles(&app, &format!("before dictation {round}"));
             let t = Instant::now();
             let call_app = app.clone();
             let call_dir = dir.clone();

@@ -130,6 +130,11 @@ pub fn make_room(loading: &str, extra_mb: f64) {
     let now: f64 = parts.iter().map(|p| p.mb).sum();
     // Each process's share, so the peak test's log shows what a model really costs.
     crate::log::line(format!("memory before {loading}: {}", parts.iter().map(|p| format!("{} {:.0}", p.kind, p.mb)).collect::<Vec<_>>().join(", ")));
+    // Whatever happens next, the webviews' garbage goes before the model's
+    // allocation (webview.rs collect_island_and_wait).
+    if let Some(app) = APP.get() {
+        super::webview::collect_island_and_wait(app, &format!("{loading} loading"));
+    }
     if now <= 0.0 || fits(now, extra_mb) {
         return;
     }
@@ -242,7 +247,18 @@ fn close_panel(app: &AppHandle, label: &str) {
     } else if let Some(win) = app.get_webview_window(label) {
         let _ = win.close();
     }
+    // The closed page's garbage sits in the renderer it shares with the
+    // island until a collection: one now, once the page is gone.
+    let app = app.clone();
+    let what = format!("{label} closed");
+    let _ = std::thread::Builder::new().name("groovy-panel-collect".into()).spawn(move || {
+        std::thread::sleep(PANEL_GONE);
+        super::webview::collect_island_and_wait(&app, &what);
+    });
 }
+
+/// How long a closed panel's page takes to go from its renderer.
+const PANEL_GONE: Duration = Duration::from_millis(300);
 
 /// At most one extra WebView besides the island: opening `label` closes the
 /// other panel windows (the desktop Groovy goes back into the island).
