@@ -1136,6 +1136,16 @@ body[data-backdrop="none"] #island.caps {
   background: rgba(var(--glass-rgb, 20, 22, 28), max(0.9, var(--cap-a, 0.62)));
   box-shadow: var(--cap-edge), 0 10px 28px rgba(0, 0, 0, 0.4);
 }
+/* No conversation yet: nothing to keep in view under it, so the picker takes
+   its place in the column and his empty-chat card (his face) moves down under it. */
+#views .chat-view .chat-body.picking:has(.chat-log.empty) .picker {
+  position: relative;
+  top: 0;
+  flex: 0 0 auto;
+}
+#views .chat-view .chat-body.picking:has(.chat-log.empty) .chat-log .chat-empty .empty-suggest {
+  display: none;
+}
 body.in-call #views .chat-view .picker {
   box-shadow: var(--cap-edge);
 }
