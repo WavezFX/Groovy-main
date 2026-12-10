@@ -208,3 +208,18 @@ test("drop panel: a light capsule with a dashed accent outline", () => {
   assert.match(card, /calc\(var\(--cap-a, 0\.62\) \* 0\.55\)/);
   assert.match(rule(CAPS, "#views .drop-card .drop-frame rect"), /stroke: rgba\(var\(--accent-rgb\), 0\.6\);/);
 });
+
+test("fold: the capsules fade where they are and the folded island is there after them, no panel shrinking", () => {
+  assert.equal((await_import_fade()), 200);
+  // While they fade, the window keeps its shape and size.
+  assert.match(ISLAND, /if \(this\.caps\?\.holding\) return;/);
+  assert.match(ISLAND, /if \(!settling && !this\.caps\.holding\) this\.fitWindow/);
+  // The geometry jumps (nothing on screen moves: the panel is transparent), then the capsules release.
+  assert.match(ISLAND, /if \(this\.caps\?\.active && State\.mode !== "expanded"\) \{\n\s+this\.width\.jump\(w\);/);
+  assert.match(LAYER, /if \(folding && this\.backdrop === "none"\) \{/);
+  assert.match(ISLAND, /this\.caps\.onReleased = \(\) => \{/);
+});
+
+function await_import_fade() {
+  return Number(/export const FADE_OUT_MS = (\d+);/.exec(LAYER)?.[1]);
+}

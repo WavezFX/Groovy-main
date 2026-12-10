@@ -335,6 +335,26 @@ const card = await page.evaluate(() => {
 });
 errors.push(...card.map((b) => `card: ${b}`));
 
+// ── 8. Folding: the capsules fade where they are, no panel at the open size ──
+await page.evaluate(() => window.groovy.island.alert("home"));
+await page.waitForTimeout(1200);
+await page.evaluate(() => {
+  window.groovy.island.setPinned(false);
+  window.groovy.island.collapse();
+});
+for (const ms of [16, 60, 120]) {
+  await page.waitForTimeout(ms === 16 ? 16 : 44);
+  const a = await page.evaluate(() => {
+    const el = document.getElementById("island");
+    const r = el.getBoundingClientRect();
+    return { bg: getComputedStyle(el).backgroundColor, caps: el.classList.contains("caps"), w: r.width, h: r.height };
+  });
+  const painted = a.bg !== "transparent" && !/, 0\)$/.test(a.bg);
+  if (painted && a.w > 300) errors.push(`fold +${ms} ms: a ${Math.round(a.w)} × ${Math.round(a.h)} panel is painted (${a.bg})`);
+}
+await page.waitForTimeout(600);
+await shot(join(out, "08-folded.png"));
+
 await browser.close();
 if (errors.length) {
   for (const e of errors) console.error(e);

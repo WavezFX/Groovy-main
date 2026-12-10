@@ -662,6 +662,12 @@ export class Island {
     );
     // Measured against where the island is going, so a morph sets the region once (capsules.ts).
     this.caps = new CapsuleLayer(this.islandEl, this.contentEl, () => this.goalRect());
+    // The capsules have faded out of a fold: the folded shape and its region now.
+    this.caps.onReleased = () => {
+      this.pushedRect = { x: -1, y: -1, w: -1, h: -1, r: -1, ry: -1 };
+      this.applyGeometry();
+      this.ensureRunning();
+    };
     // A streamed word or the picker moved the capsules: his face may have moved too.
     this.contentEl.addEventListener("capsules-changed", () => (this.faceDirty = true));
     // Groovy's own tooltip for everything in the island (views/tip.ts), in the region while it shows.
@@ -1178,6 +1184,19 @@ export class Island {
   private animateGeometry() {
     const { w, h, r, ry } = this.targetSize();
     this.goal = { w, h, r, ry };
+    // Folding out of the capsules: no panel shrinks on screen (it would be a
+    // dark shape at the open size); the capsules fade where they are and the
+    // folded island is simply there after them (capsules.ts holds the window).
+    if (this.caps?.active && State.mode !== "expanded") {
+      this.width.jump(w);
+      this.height.jump(h);
+      this.radius.jump(r);
+      this.radiusY.jump(ry);
+      this.contentEl.style.transitionDelay = "0ms";
+      this.contentEl.style.transitionDuration = "120ms";
+      this.ensureRunning();
+      return;
+    }
     // The content is laid out once, at the size the island is heading for,
     // and the island's edge reveals or hides it as it moves: nothing inside
     // is laid out again on every frame (round 3B item 8b).
@@ -1325,6 +1344,8 @@ export class Island {
     // going, sent once as a morph starts, not on every frame (the region and
     // Windows' blur were reset ~60 times a second while it opened); the
     // capsules' own region is measured against the same rect (capsules.ts).
+    // Folding out of the capsules: the window keeps its shape until they have faded.
+    if (this.caps?.holding) return;
     const caps = this.caps?.active === true;
     const at = caps ? this.goalRect() : this.islandRect();
     const rect = caps ? { x: at.x, y: at.y, w: at.w, h: at.h, r: this.goal.r, ry: this.goal.ry } : { x: at.x, y: at.y, w, h: hh, r, ry };
@@ -1937,7 +1958,7 @@ export class Island {
     const calling = State.voiceCall || State.callState !== "idle";
     // On from the first frame of the opening, measured against where it is going.
     const goal = this.goal.w > 0 ? this.goal : { w: this.width.value, h: this.height.value };
-    this.caps.update(State.mode === "expanded" && CAPSULE_VIEWS.has(State.view) && !this.uploadActive && !calling, settling, goal.w, goal.h);
+    this.caps.update(State.mode === "expanded" && CAPSULE_VIEWS.has(State.view) && !this.uploadActive && !calling, settling, goal.w, goal.h, State.mode !== "expanded");
     const moving = settling ||
       !this.botCx.settled || !this.botCy.settled || !this.botSize.settled ||
       greetingActive || this.engine.moving || UploadSeq.isActive || viewAnimating;
@@ -1952,7 +1973,8 @@ export class Island {
       : State.mode === "expanded" ? "full"
       : State.effectiveState !== "idle" ? "slow" : "stop";
 
-    if (!settling) this.fitWindow(this.width.value, this.height.value);
+    // Not while the capsules fade out of a fold: the window keeps them whole.
+    if (!settling && !this.caps.holding) this.fitWindow(this.width.value, this.height.value);
     if (pace === "full" && this.callLight && !settling) {
       window.setTimeout(() => requestAnimationFrame(this.frame), CALL_FRAME_MS);
     } else if (pace === "full") {

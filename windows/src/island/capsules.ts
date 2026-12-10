@@ -159,6 +159,7 @@ export class CapsuleLayer {
   private queued = false;
   /** Animations a measure is waiting on, so it measures once more when they end. */
   private waiting = false;
+  private holdTimer = 0;
   private waitUntil = 0;
   private waitTimer = 0;
   /** The view the capsules last came in for (their entry is staggered once per view). */
@@ -200,7 +201,14 @@ export class CapsuleLayer {
    * about a second first); the region is measured now, against where the
    * island is going, and once more when the shape settles.
    */
-  update(open: boolean, settling: boolean, w: number, h: number) {
+  update(open: boolean, settling: boolean, w: number, h: number, folding = false) {
+    if (this.holdTimer) {
+      if (!open) return;
+      // Opened again while the capsules were fading out: they stay.
+      window.clearTimeout(this.holdTimer);
+      this.holdTimer = 0;
+      this.on = false;
+    }
     this.size = { w, h };
     const plan = capsPlan({ on: this.on, settling: this.settling }, { open, settling });
     const was = this.on;
@@ -212,13 +220,35 @@ export class CapsuleLayer {
       // Now, in this frame: the first frame painted is already the capsules.
       this.measure();
     } else if (!plan.on && was) {
-      // Folding or leaving: the panel fades back in, the region whole again.
-      this.islandEl.classList.remove("caps");
-      this.entered = null;
-      this.send([]);
+      if (folding && this.backdrop === "none") {
+        // Folding: the capsules fade out where they are (window and region
+        // kept, nothing behind them), then the folded island is there. No
+        // panel at the open size on the way (it was a dark flash as it closed).
+        this.holdTimer = window.setTimeout(() => {
+          this.holdTimer = 0;
+          this.release();
+          this.onReleased?.();
+        }, FADE_OUT_MS);
+        return;
+      }
+      this.release();
     } else if (plan.measure) {
       this.refresh();
     }
+  }
+
+  /** The capsules are fading out as the island folds: its shape and region wait. */
+  get holding(): boolean {
+    return this.holdTimer !== 0;
+  }
+
+  /** Told when a fold's fade-out is over and the island can take its folded shape. */
+  onReleased: (() => void) | null = null;
+
+  private release() {
+    this.islandEl.classList.remove("caps");
+    this.entered = null;
+    this.send([]);
   }
 
   /** The pointer (island coordinates) from the cursor poll: over the log, the log is whole. */
@@ -340,6 +370,8 @@ export class CapsuleLayer {
   }
 }
 
+/** The content's fade out as the island folds (island.ts: 120 ms on the pill, 200 ms on Classic). */
+export const FADE_OUT_MS = 200;
 /** The longest wait for things to stop moving before the region is measured again. */
 const AFTER_MAX_MS = 1500;
 /** A scroll that has stopped this long goes back to the capsules alone. */
