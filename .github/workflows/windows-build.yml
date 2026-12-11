@@ -330,6 +330,34 @@ jobs:
           retention-days: 3
           if-no-files-found: ignore
 
+      # The capsules after the owner's photos (Dec 2026, docs/ui/capsules/): the
+      # opening frame by frame, home, the Spotify and Discord cards, the chat's
+      # model picker, the drop panel, a tile's card and the fold, in Edge.
+      - name: Capsule screenshots (opening frames, cards, picker, drop panel)
+        shell: pwsh
+        run: |
+          npm run gen:i18n
+          npm i --no-save playwright-core@1.48.2
+          $vite = Start-Process -PassThru -NoNewWindow -FilePath cmd.exe -ArgumentList "/c", "npx", "vite", "--port", "1420", "--strictPort", "--host", "127.0.0.1"
+          $up = $false
+          for ($i = 0; $i -lt 60 -and -not $up; $i++) {
+            try { Invoke-WebRequest -UseBasicParsing http://127.0.0.1:1420/index.html | Out-Null; $up = $true } catch { Start-Sleep 1 }
+          }
+          if (-not $up) { taskkill /PID $vite.Id /T /F | Out-Null; throw "The page server didn't start" }
+          node --import ./tests/setup.mjs scripts/capsule-screens.mjs http://127.0.0.1:1420 capsule-screens
+          $code = $LASTEXITCODE
+          taskkill /PID $vite.Id /T /F | Out-Null
+          exit $code
+
+      - name: Upload the capsule screenshots
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: capsule-screens
+          path: windows/capsule-screens/
+          retention-days: 3
+          if-no-files-found: ignore
+
       - name: Settings grows out of the island and fades in (no flash), and folds back
         shell: pwsh
         run: ./scripts/settings-anim-test.ps1 -Exe release/groovy.exe -Out settings-anim.json
@@ -443,10 +471,6 @@ jobs:
           $code = $LASTEXITCODE
           # Round 3E item 1: the island's tiles, both pages, long names, hit areas.
           node --import ./tests/setup.mjs scripts/island-screens.mjs http://127.0.0.1:1420 settings-screens/island
-          if ($LASTEXITCODE -ne 0) { $code = $LASTEXITCODE }
-          # The capsules after the owner's photos (Dec 2026): the opening frame by frame,
-          # home, the Spotify and Discord cards, the chat's model picker, the drop panel.
-          node --import ./tests/setup.mjs scripts/capsule-screens.mjs http://127.0.0.1:1420 settings-screens/capsules
           if ($LASTEXITCODE -ne 0) { $code = $LASTEXITCODE }
           # Round 3E item 9: Frost's water fills his body at yaw -1, 0 and +1, every stage.
           node --import ./tests/setup.mjs scripts/water-check.mjs http://127.0.0.1:1420 settings-screens/water
