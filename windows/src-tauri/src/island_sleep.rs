@@ -93,6 +93,9 @@ pub enum Held {
     Wake,
     /// Every one kept, none wakes it: a notice the native island shows itself.
     Hold,
+    /// Kept, none wakes it, the newest 512 of them: an agent's work while the
+    /// native pill shows its mini (the web island rebuilds the task from them).
+    Ring,
 }
 
 pub fn held(event: &str) -> Held {
@@ -123,7 +126,20 @@ pub const NATIVE_OPENERS: &[&str] = &[
 ];
 
 /// `held` for the native island: a wake that isn't an opener is only kept.
-pub fn held_native(event: &str) -> Held {
+/// An agent's hook opens it only when it asks for the user (a permission
+/// request, a question); its other events show on the pill's task mini and
+/// wait (Ring); the plan-usage status line is dropped (the next one comes).
+pub fn held_native(event: &str, payload: &str) -> Held {
+    if event == "hook" {
+        let name = serde_json::from_str::<Value>(payload).ok().and_then(|v| v.get("hook_event_name").and_then(Value::as_str).map(str::to_string)).unwrap_or_default();
+        return if crate::native_island::tasks::asks_for_user(&name) {
+            Held::Wake
+        } else if name == "StatusLine" {
+            Held::Drop
+        } else {
+            Held::Ring
+        };
+    }
     match held(event) {
         // Shown on the pill (native_island::notice), delivered when it opens.
         Held::Wake if event == "island-notice" => Held::Hold,
@@ -133,8 +149,8 @@ pub fn held_native(event: &str) -> Held {
 }
 
 /// `held`, or `held_native` while the native island stands in.
-fn how(event: &str) -> Held {
-    if crate::native_island::active() { held_native(event) } else { held(event) }
+fn how(event: &str, payload: &str) -> Held {
+    if crate::native_island::active() { held_native(event, payload) } else { held(event) }
 }
 
 /// The events kept for a sleeping page, in the order to deliver them.
@@ -157,6 +173,15 @@ impl Queue {
                 if self.items.len() < 512 {
                     self.items.push((event.to_string(), payload.to_string()));
                 }
+                false
+            }
+            Held::Ring => {
+                if self.items.iter().filter(|(name, _)| name == event).count() >= 512 {
+                    if let Some(i) = self.items.iter().position(|(name, _)| name == event) {
+                        self.items.remove(i);
+                    }
+                }
+                self.items.push((event.to_string(), payload.to_string()));
                 false
             }
             Held::Keep => {
@@ -282,7 +307,7 @@ pub fn init(app: &AppHandle) {
             if PHASE.load(Ordering::Relaxed) == AWAKE {
                 return;
             }
-            let wake = QUEUE.lock().unwrap().push_as(name, event.payload(), how(name));
+            let wake = QUEUE.lock().unwrap().push_as(name, event.payload(), how(name, event.payload()));
             if wake {
                 wake_up(&handle, name);
             }
@@ -343,6 +368,13 @@ pub fn start_asleep() {
     PHASE.store(ASLEEP, Ordering::SeqCst);
 }
 
+/// Something for the web island to do once it has woken (the native pill was
+/// opened: "toggleIsland"), kept like any event that came while it slept.
+#[cfg(windows)]
+pub fn keep_for_wake(event: &str, payload: &str) {
+    QUEUE.lock().unwrap().push_as(event, payload, Held::Hold);
+}
+
 /// The native island's web island has drawn its page: deliver what was kept.
 #[cfg(windows)]
 pub fn woke_native(app: &AppHandle, since: Instant) {
@@ -361,7 +393,7 @@ pub fn woke_without_page(_app: &AppHandle) {
 #[cfg_attr(not(windows), allow(dead_code))]
 fn fell_asleep(app: &AppHandle) {
     // Something may have arrived while he was falling asleep.
-    let pending = QUEUE.lock().unwrap().items.iter().any(|(name, _)| how(name) == Held::Wake);
+    let pending = QUEUE.lock().unwrap().items.iter().any(|(name, payload)| how(name, payload) == Held::Wake);
     PHASE.store(ASLEEP, Ordering::SeqCst);
     crate::log::line("island: asleep (webview suspended, working sets handed back)".to_string());
     if pending {
@@ -996,16 +1028,28 @@ mod tests {
 
     #[test]
     fn the_native_island_opens_the_web_island_only_for_what_asks_for_the_user() {
-        for e in super::NATIVE_OPENERS {
+        for e in super::NATIVE_OPENERS.iter().filter(|e| **e != "hook") {
             assert!(super::ISLAND_EVENTS.contains(e), "{e} is an island event");
-            assert_eq!(super::held_native(e), super::Held::Wake, "{e}");
+            assert_eq!(super::held_native(e, "{}"), super::Held::Wake, "{e}");
         }
         for e in ["settings-changed", "spotify", "github-alerts", "recap-check", "screen-changed"] {
-            assert_eq!(super::held_native(e), super::Held::Keep, "{e} waits for the next opening");
+            assert_eq!(super::held_native(e, "{}"), super::Held::Keep, "{e} waits for the next opening");
         }
-        assert_eq!(super::held_native("cursor"), super::Held::Drop);
+        assert_eq!(super::held_native("cursor", "{}"), super::Held::Drop);
         // A notice is shown on the pill and every one is kept for the opening.
-        assert_eq!(super::held_native("island-notice"), super::Held::Hold);
+        assert_eq!(super::held_native("island-notice", "{}"), super::Held::Hold);
+        // An agent opens it only to ask; its work waits (the newest 512), the status line goes.
+        assert_eq!(super::held_native("hook", r#"{"hook_event_name":"PermissionRequest"}"#), super::Held::Wake);
+        assert_eq!(super::held_native("hook", r#"{"hook_event_name":"Notification"}"#), super::Held::Wake);
+        assert_eq!(super::held_native("hook", r#"{"hook_event_name":"PreToolUse"}"#), super::Held::Ring);
+        assert_eq!(super::held_native("hook", r#"{"hook_event_name":"StatusLine"}"#), super::Held::Drop);
+        let mut q = super::Queue::default();
+        for i in 0..600 {
+            assert!(!q.push_as("hook", &i.to_string(), super::Held::Ring));
+        }
+        let kept = q.take();
+        assert_eq!(kept.len(), 512);
+        assert_eq!(kept.last().unwrap().1, "599", "the newest stay, the last one (a Stop) is never lost");
         let mut q = super::Queue::default();
         assert!(!q.push_as("island-notice", "1", super::Held::Hold));
         assert!(!q.push_as("island-notice", "2", super::Held::Hold));

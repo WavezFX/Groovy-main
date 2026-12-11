@@ -243,6 +243,11 @@ pub struct Settings {
     pub island_position: Option<IslandPosition>,
     /// Which little Groovys sit in the closed island's corner.
     pub island_minis: IslandMinis,
+    /// Settings → Island → "Native island (preview)" (Rust UI stage 1,
+    /// docs/plan/RUST_UI_MIGRATION.md): the folded pill drawn natively, the
+    /// web island built only when it is opened. Off by default; read at start
+    /// (the `--native-island` flag turns it on for one run).
+    pub native_island: bool,
 }
 
 /// The little Groovys in the closed island's corner: one per running task
@@ -379,6 +384,7 @@ impl Default for Settings {
             island_backdrop: "none".into(),
             island_position: None,
             island_minis: IslandMinis::default(),
+            native_island: false,
         }
     }
 }
@@ -919,7 +925,8 @@ mod tests {
   "pillDefault": false,
   "islandBackdrop": "soft",
   "islandPosition": { "display": "at:1920,0|DELL U2720Q|2560x1440", "x": 0.95, "y": 0.9 },
-  "islandMinis": { "tasks": false, "looks": true, "alive": false }
+  "islandMinis": { "tasks": false, "looks": true, "alive": false },
+  "nativeIsland": true
 }"##;
 
     fn custom() -> Value {
@@ -1722,6 +1729,7 @@ mod tests {
                 "islandBackdrop",
                 "islandPosition",
                 "islandMinis",
+                "nativeIsland",
             ]
         );
         let _ = std::fs::remove_dir_all(&dir);

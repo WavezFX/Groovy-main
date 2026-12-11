@@ -332,6 +332,8 @@ export interface Settings {
   islandBackdrop?: string;
   /** Which little Groovys sit in the closed island's corner (core/islandprefs.ts). */
   islandMinis?: { tasks: boolean; looks: boolean; alive?: boolean };
+  /** Settings → Island → "Native island (preview)": the folded pill drawn by Rust (read at start). */
+  nativeIsland?: boolean;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -408,6 +410,7 @@ export const DEFAULT_SETTINGS: Settings = {
   islandShape: "pill",
   islandBackdrop: "none",
   islandMinis: { tasks: true, looks: false, alive: true },
+  nativeIsland: false,
 };
 
 type Listener = () => void;

@@ -208,6 +208,16 @@ pub fn battery_saver() -> bool {
     os::battery_saver_on()
 }
 
+/// Windows' blur behind a raw window of Groovy's own (the native pill): on
+/// when Windows' transparency effects are on, battery saver is off and the
+/// island isn't Solid. False when it is off or Windows didn't take it.
+#[cfg(windows)]
+pub fn native_blur(hwnd: isize, style: &str) -> bool {
+    let on = wanted(style, os::transparency_on(), os::battery_saver_on());
+    let took = os::set_accent_hwnd(windows::Win32::Foundation::HWND(hwnd as *mut _), on);
+    on && took
+}
+
 /// Turns the blur on or off as the settings and Windows say, and tells the
 /// island page (which then draws a light tint, or its own glass, instead of black).
 pub fn apply(app: &AppHandle) {
@@ -554,6 +564,11 @@ mod os {
     /// The accent blur on or off. False when Windows didn't take it (then the page draws its own glass).
     pub fn set_accent(win: &WebviewWindow, on: bool) -> bool {
         let Some(hwnd) = hwnd(win) else { return false };
+        set_accent_hwnd(hwnd, on)
+    }
+
+    /// `set_accent` for any window of Groovy's own (the native pill, win.rs).
+    pub fn set_accent_hwnd(hwnd: HWND, on: bool) -> bool {
         unsafe {
             let Ok(user32) = GetModuleHandleW(w!("user32.dll")) else { return false };
             let Some(proc) = GetProcAddress(user32, s!("SetWindowCompositionAttribute")) else { return false };

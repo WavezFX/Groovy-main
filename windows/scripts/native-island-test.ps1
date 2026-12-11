@@ -1,0 +1,175 @@
+# Rust UI stage 1 (docs/plan/RUST_UI_MIGRATION.md): the native folded pill,
+# Settings -> Island -> "Native island (preview)" on, with its little Groovys
+# (the three look minis, alive). Report only (the workflow step has
+# continue-on-error); the user's settings.json is put back.
+#
+#   1-pill.png, 1-pill-b.png, 1-pill-c.png  the native pill and its minis, a second apart
+#   2-open.png    clicked: the web island built and opened from the pill
+#   3-back.png    folded and asleep again: the web island gone, the pill back
+#
+# Prints one table: total private working set (all of Groovy's processes, as
+# docs/GROOVY_SPEC.md section 8 counts) at 30 s and at 120 s (no growth at
+# rest), CPU % of the machine over 30 s, processes, then open and after the
+# handoff back; and the "native island:" log lines.
+#
+#   pwsh scripts/native-island-test.ps1 -Exe release\test\groovy.exe -OutDir native-island-shots
+
+param(
+  [Parameter(Mandatory = $true)][string]$Exe,
+  [string]$OutDir = "native-island-shots",
+  [int]$SleepWithin = 90
+)
+
+$ErrorActionPreference = "Stop"
+$Exe = (Resolve-Path $Exe).Path
+New-Item -ItemType Directory -Force $OutDir | Out-Null
+Add-Type -AssemblyName System.Drawing
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type @"
+using System.Runtime.InteropServices;
+public static class NativeWin {
+  [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+  [DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint dx, uint dy, uint data, System.UIntPtr extra);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern System.IntPtr FindWindowW(string cls, string title);
+  [DllImport("user32.dll")] public static extern bool IsWindowVisible(System.IntPtr h);
+  [DllImport("user32.dll")] public static extern bool GetWindowRect(System.IntPtr h, out RECT r);
+  [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
+}
+"@
+[NativeWin]::SetProcessDPIAware() | Out-Null
+
+$local = Join-Path $env:LOCALAPPDATA "Groovy"
+$roaming = Join-Path $env:APPDATA "Groovy"
+$log = Join-Path $local "groovy.log"
+$settings = Join-Path $roaming "settings.json"
+$backup = "$settings.native-test"
+
+function Stop-Groovy { Get-Process -Name groovy -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep -Seconds 1 }
+function Count-Log([string]$text) { if (-not (Test-Path $log)) { return 0 }; return @(Select-String -Path $log -SimpleMatch $text -ErrorAction SilentlyContinue).Count }
+function Wait-Log([string]$text, [int]$count, [int]$seconds) {
+  $deadline = (Get-Date).AddSeconds($seconds)
+  while ((Get-Date) -lt $deadline) { if ((Count-Log $text) -ge $count) { return $true }; Start-Sleep -Milliseconds 500 }
+  return $false
+}
+function Get-Ids([int]$root) {
+  $all = Get-CimInstance Win32_Process -ErrorAction SilentlyContinue
+  $ids = @($root); $frontier = @($root)
+  while ($frontier.Count -gt 0) {
+    $next = @($all | Where-Object { $frontier -contains $_.ParentProcessId -and $ids -notcontains $_.ProcessId } | ForEach-Object { [int]$_.ProcessId })
+    $ids += $next; $frontier = $next
+  }
+  return $ids
+}
+function Get-Mb([int]$root) {
+  $ids = Get-Ids $root
+  $perf = Get-CimInstance Win32_PerfFormattedData_PerfProc_Process -ErrorAction SilentlyContinue | Where-Object { $ids -contains [int]$_.IDProcess }
+  return [math]::Round((($perf | Measure-Object -Property WorkingSetPrivate -Sum).Sum) / 1MB, 1), $ids.Count
+}
+function Get-CpuSeconds([int]$root) {
+  $s = 0.0
+  foreach ($id in (Get-Ids $root)) { $p = Get-Process -Id $id -ErrorAction SilentlyContinue; if ($p) { $s += $p.TotalProcessorTime.TotalSeconds } }
+  return $s
+}
+function Get-Pill {
+  $h = [NativeWin]::FindWindowW("GroovyNativeIsland", $null)
+  $r = New-Object NativeWin+RECT
+  $visible = ($h -ne [System.IntPtr]::Zero) -and [NativeWin]::IsWindowVisible($h)
+  if ($h -ne [System.IntPtr]::Zero) { [NativeWin]::GetWindowRect($h, [ref]$r) | Out-Null }
+  return @{ visible = $visible; rect = $r }
+}
+function Shot([string]$name, $r) {
+  $x = [math]::Max(0, $r.Left - 40); $y = [math]::Max(0, $r.Top); $w = [math]::Max(200, ($r.Right - $r.Left) + 80); $h = [math]::Max(80, ($r.Bottom - $r.Top) + 40)
+  $bmp = New-Object System.Drawing.Bitmap $w, $h
+  $g = [System.Drawing.Graphics]::FromImage($bmp)
+  $g.CopyFromScreen($x, $y, 0, 0, $bmp.Size)
+  $g.Dispose()
+  $bmp.Save((Join-Path $OutDir $name))
+  # The minis' colours in the shot: green (Night), orange (Ember), blue (Frost).
+  $c = @{ green = 0; orange = 0; blue = 0 }
+  for ($py = 0; $py -lt $h; $py++) {
+    for ($px = 0; $px -lt $w; $px++) {
+      $p = $bmp.GetPixel($px, $py)
+      if ($p.G -gt 150 -and $p.R -lt 140 -and $p.B -lt 170) { $c.green++ }
+      elseif ($p.R -gt 180 -and $p.G -gt 60 -and $p.G -lt 170 -and $p.B -lt 110) { $c.orange++ }
+      elseif ($p.B -gt 170 -and $p.R -lt 120) { $c.blue++ }
+    }
+  }
+  $bmp.Dispose()
+  Write-Host ("  {0}: green {1}, orange {2}, blue {3} px" -f $name, $c.green, $c.orange, $c.blue)
+}
+function Click-At([int]$x, [int]$y) {
+  [System.Windows.Forms.Cursor]::Position = New-Object System.Drawing.Point $x, $y
+  Start-Sleep -Milliseconds 300
+  [NativeWin]::mouse_event(0x0002, 0, 0, 0, [System.UIntPtr]::Zero)
+  [NativeWin]::mouse_event(0x0004, 0, 0, 0, [System.UIntPtr]::Zero)
+}
+
+Stop-Groovy
+$had = Test-Path $settings
+if ($had) { Copy-Item $settings $backup -Force }
+$rows = @()
+try {
+  New-Item -ItemType Directory -Force $roaming | Out-Null
+  $s = if ($had) { Get-Content $settings -Raw | ConvertFrom-Json -AsHashtable } else { @{} }
+  $s["nativeIsland"] = $true
+  $s["islandMinis"] = @{ tasks = $true; looks = $true; alive = $true }
+  $s["hatchDone"] = $true
+  $s["openOnHover"] = $false
+  $s["islandShape"] = "pill"
+  $s["pillDefault"] = $true
+  $s["autoCloseInterval"] = 0
+  $s.Remove("islandPosition")
+  $s | ConvertTo-Json -Depth 40 | Set-Content -Path $settings -Encoding utf8
+  Remove-Item $log -Force -ErrorAction SilentlyContinue
+
+  $screen = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+  [System.Windows.Forms.Cursor]::Position = New-Object System.Drawing.Point ($screen.Width - 40), ($screen.Height - 80)
+  $env:GROOVY_SLEEP_TEST = "1"
+  $proc = Start-Process -FilePath $Exe -PassThru
+  Remove-Item Env:GROOVY_SLEEP_TEST
+  if (-not (Wait-Log "native island: on" 1 40)) { Write-Host "the native island never started (see the log below)" }
+
+  Start-Sleep -Seconds 28
+  $pill = Get-Pill
+  Write-Host ("native pill window: visible {0}, {1},{2} to {3},{4}" -f $pill.visible, $pill.rect.Left, $pill.rect.Top, $pill.rect.Right, $pill.rect.Bottom)
+  $mb30, $n30 = Get-Mb $proc.Id
+  Shot "1-pill.png" $pill.rect
+  Start-Sleep -Seconds 1; Shot "1-pill-b.png" $pill.rect
+  Start-Sleep -Seconds 1; Shot "1-pill-c.png" $pill.rect
+  $c0 = Get-CpuSeconds $proc.Id; $t0 = Get-Date
+  Start-Sleep -Seconds 30
+  $cpu = [math]::Round(100.0 * ((Get-CpuSeconds $proc.Id) - $c0) / (((Get-Date) - $t0).TotalSeconds * [Environment]::ProcessorCount), 3)
+  Start-Sleep -Seconds 58
+  $mb120, $n120 = Get-Mb $proc.Id
+  $rows += "| native pill, 3 look minis alive | $mb30 ($n30 proc) | $mb120 ($n120 proc) | $cpu |"
+
+  # Click Groovy's face: the web island is built and opens; the pill steps aside once it drew.
+  $r = $pill.rect
+  $k = ($r.Bottom - $r.Top) / 46.0
+  $faceX = [int]($r.Left + ($r.Right - $r.Left) / 2 - 56 * $k + 21 * $k)
+  Click-At $faceX ([int]($r.Top + 23 * $k))
+  $opened = Wait-Log "native island: web island open" 1 30
+  Start-Sleep -Seconds 4
+  $mbOpen, $nOpen = Get-Mb $proc.Id
+  Write-Host "web island opened: $opened; native pill visible: $((Get-Pill).visible)"
+  $island = @{ Left = $screen.Width / 2 - 360; Top = 0; Right = $screen.Width / 2 + 360; Bottom = 420 }
+  Shot "2-open.png" $island
+  # Away from it: it folds, sleeps, the web island is destroyed and the pill is back.
+  [System.Windows.Forms.Cursor]::Position = New-Object System.Drawing.Point ($screen.Width - 40), ($screen.Height - 80)
+  Click-At ($screen.Width - 60) ($screen.Height - 120)
+  $back = Wait-Log "native island: web island closed" 1 $SleepWithin
+  Start-Sleep -Seconds 10
+  $mbBack, $nBack = Get-Mb $proc.Id
+  Write-Host "back to the pill: $back; native pill visible: $((Get-Pill).visible)"
+  Shot "3-back.png" (Get-Pill).rect
+  $rows += "| web island opened from the pill | $mbOpen ($nOpen proc) | | |"
+  $rows += "| pill again, 10 s after the handoff back | $mbBack ($nBack proc) | | |"
+}
+finally {
+  Stop-Groovy
+  if ($had) { Move-Item $backup $settings -Force } else { Remove-Item $settings -Force -ErrorAction SilentlyContinue }
+}
+"| Native island (stage 1) | MB at 30 s | MB at 120 s | CPU % (30 s) |"
+"|---|---|---|---|"
+$rows | ForEach-Object { $_ }
+if (Test-Path $log) { Select-String -Path $log -Pattern "native island|island: (waking|awake|asleep)" | Select-Object -First 30 | ForEach-Object { "log: " + $_.Line } }

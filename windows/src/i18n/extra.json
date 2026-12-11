@@ -24326,6 +24326,28 @@
    "pt-BR": "Suave",
    "ru": "Мягкая",
    "id": "Lembut"
+  },
+  "Native island (preview)": {
+   "zh-Hans": "原生岛（预览）",
+   "hi": "नेटिव आइलैंड (पूर्वावलोकन)",
+   "es": "Isla nativa (vista previa)",
+   "ar": "الجزيرة الأصلية (معاينة)",
+   "fr": "Île native (aperçu)",
+   "bn": "নেটিভ আইল্যান্ড (প্রিভিউ)",
+   "pt-BR": "Ilha nativa (prévia)",
+   "ru": "Нативный остров (предпросмотр)",
+   "id": "Pulau native (pratinjau)"
+  },
+  "The folded island is drawn by Groovy himself, without a web view, so he uses far less memory at rest. The full island opens as before. Takes effect the next time Groovy starts.": {
+   "zh-Hans": "折叠的岛由 Groovy 自己绘制，不使用网页视图，因此空闲时占用的内存少得多。完整的岛照常打开。下次启动 Groovy 时生效。",
+   "hi": "मुड़ा हुआ आइलैंड Groovy खुद बनाता है, बिना वेब व्यू के, इसलिए आराम के समय वह बहुत कम मेमोरी लेता है। पूरा आइलैंड पहले की तरह खुलता है। Groovy के अगली बार शुरू होने पर लागू होगा।",
+   "es": "Groovy dibuja él mismo la isla plegada, sin vista web, así que en reposo usa mucha menos memoria. La isla completa se abre como antes. Se aplica la próxima vez que se inicie Groovy.",
+   "ar": "يرسم Groovy الجزيرة المطوية بنفسه، دون عرض ويب، فيستهلك ذاكرة أقل بكثير أثناء الراحة. تُفتح الجزيرة الكاملة كما من قبل. يسري ذلك عند تشغيل Groovy في المرة القادمة.",
+   "fr": "Groovy dessine lui-même l’île repliée, sans vue web : il utilise bien moins de mémoire au repos. L’île complète s’ouvre comme avant. Prend effet au prochain démarrage de Groovy.",
+   "bn": "ভাঁজ করা আইল্যান্ড Groovy নিজেই আঁকে, ওয়েব ভিউ ছাড়া, তাই বিশ্রামে সে অনেক কম মেমরি নেয়। পুরো আইল্যান্ড আগের মতোই খোলে। পরের বার Groovy চালু হলে কার্যকর হবে।",
+   "pt-BR": "O próprio Groovy desenha a ilha recolhida, sem visualização web, então ele usa muito menos memória em repouso. A ilha completa abre como antes. Vale a partir da próxima vez que o Groovy iniciar.",
+   "ru": "Свёрнутый остров Groovy рисует сам, без веб-представления, поэтому в покое он расходует гораздо меньше памяти. Полный остров открывается как раньше. Вступит в силу при следующем запуске Groovy.",
+   "id": "Pulau yang terlipat digambar oleh Groovy sendiri, tanpa tampilan web, sehingga ia memakai jauh lebih sedikit memori saat diam. Pulau penuh terbuka seperti biasa. Berlaku saat Groovy dijalankan lagi."
   }
  }
 }

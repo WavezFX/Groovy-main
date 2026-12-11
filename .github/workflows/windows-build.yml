@@ -279,6 +279,24 @@ jobs:
           retention-days: 3
           if-no-files-found: ignore
 
+      # Rust UI stage 1 (docs/plan/RUST_UI_MIGRATION.md): Settings -> Island ->
+      # "Native island (preview)" on, three look minis alive: the native pill's
+      # idle total at 30 and 120 s, its CPU, a screenshot, then a click opens
+      # the web island and it folds back to the pill. Report only.
+      - name: "Native island (stage 1): pill idle MB and CPU, screenshot, open and back (report only)"
+        continue-on-error: true
+        shell: pwsh
+        run: ./scripts/native-island-test.ps1 -Exe release/test/groovy.exe -OutDir native-island-shots
+
+      - name: Upload the native island screenshots
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: native-island
+          path: windows/native-island-shots/
+          retention-days: 7
+          if-no-files-found: ignore
+
       # Round 4A item 3: idle under 150 MB with Settings open too. Reports the
       # total with Settings in use, left unfocused, and after it closes itself.
       - name: Idle with Settings open, left unfocused, and closed after sitting unused

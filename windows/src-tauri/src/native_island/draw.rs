@@ -1,10 +1,12 @@
-// The native island's drawing (prototype, see docs/plan/NATIVE_ISLAND.md).
+// The native island's drawing (Rust UI stage 1, docs/plan/RUST_UI_MIGRATION.md).
 //
-// A few hundred lines of software rasterising instead of a browser: the pill,
-// Groovy's eyes and their glow, drawn with anti-aliased signed distances into
-// a premultiplied BGRA buffer that Windows shows with UpdateLayeredWindow.
-// Text arrives as a coverage mask (GDI draws it on Windows). No platform code
-// here, so it is tested on every OS.
+// A few hundred lines of software rasterising instead of a browser: the
+// folded pill in the capsule look (the Pill shape: a squircle, 62 × 34, or
+// 112 × 34 with its little Groovys), Groovy's face, the minis and a notice,
+// drawn with anti-aliased signed distances into a premultiplied BGRA buffer
+// that Windows shows with UpdateLayeredWindow; the frosted glass behind it is
+// Windows' own blur (win.rs). Text arrives as a coverage mask (GDI draws it on
+// Windows). No platform code here, so it is tested on every OS.
 
 // Only the Windows window draws with it; elsewhere only the tests do.
 #![cfg_attr(not(windows), allow(dead_code))]
@@ -17,14 +19,26 @@ impl Rgba {
     pub const fn rgb8(r: u8, g: u8, b: u8, a: f32) -> Rgba {
         Rgba(r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0, a)
     }
+
+    /// Mixed toward `o` by `k` (0 … 1).
+    pub fn mix(self, o: Rgba, k: f32) -> Rgba {
+        Rgba(self.0 + (o.0 - self.0) * k, self.1 + (o.1 - self.1) * k, self.2 + (o.2 - self.2) * k, self.3 + (o.3 - self.3) * k)
+    }
+
+    pub fn alpha(self, a: f32) -> Rgba {
+        Rgba(self.0, self.1, self.2, a)
+    }
 }
 
-/// The colours of the look he wears (the island's eyes: `eyeInk`, `eyeGlow`
-/// in src/mochi/skins.ts).
+/// The colours of the look he wears (src/mochi/skins.ts: `bodyTop`,
+/// `bodyBottom`, `eyeInk`, `eyeGlow`), and his eyes' dark ink on the pill.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Palette {
+    pub body_top: Rgba,
+    pub body_bottom: Rgba,
     pub eye: Rgba,
     pub glow: Rgba,
+    pub ink: Rgba,
 }
 
 /// "#7C5CFF" (a notice's tint) as a colour; None for anything else.
@@ -37,23 +51,52 @@ pub fn hex(tint: &str) -> Option<Rgba> {
     Some(Rgba::rgb8(v(0)?, v(2)?, v(4)?, 1.0))
 }
 
-/// A notice's text cut to what the open pill holds.
+/// A notice's text cut to what the grown pill holds.
 pub fn notice_text(text: &str) -> String {
     let text = text.trim();
-    if text.chars().count() <= 34 {
+    if text.chars().count() <= 30 {
         return text.to_string();
     }
-    let cut: String = text.chars().take(33).collect();
+    let cut: String = text.chars().take(29).collect();
     format!("{}…", cut.trim_end())
 }
 
 pub fn palette(look: &str) -> Palette {
+    let f = |r: f32, g: f32, b: f32| Rgba(r, g, b, 1.0);
     match look {
-        "ember" => Palette { eye: Rgba::rgb8(255, 190, 120, 1.0), glow: Rgba::rgb8(255, 120, 40, 0.95) },
-        "frost" => Palette { eye: Rgba::rgb8(150, 220, 255, 1.0), glow: Rgba::rgb8(70, 170, 255, 0.95) },
-        // Night, the default, and anything unknown.
-        _ => Palette { eye: Rgba::rgb8(150, 255, 185, 1.0), glow: Rgba::rgb8(80, 255, 140, 0.95) },
+        "ember" | "blaze" => Palette {
+            body_top: f(0.99, 0.975, 0.965),
+            body_bottom: f(0.88, 0.82, 0.79),
+            eye: Rgba::rgb8(255, 190, 120, 1.0),
+            glow: Rgba::rgb8(255, 120, 40, 0.95),
+            ink: Rgba::rgb8(70, 30, 12, 1.0),
+        },
+        "frost" | "tide" => Palette {
+            body_top: f(0.97, 0.98, 0.995),
+            body_bottom: f(0.8, 0.85, 0.93),
+            eye: Rgba::rgb8(150, 220, 255, 1.0),
+            glow: Rgba::rgb8(70, 170, 255, 0.95),
+            ink: Rgba::rgb8(14, 36, 70, 1.0),
+        },
+        // Night, the default (and Grove), and anything unknown.
+        _ => Palette {
+            body_top: f(0.93, 0.99, 0.94),
+            body_bottom: f(0.7, 0.9, 0.76),
+            eye: Rgba::rgb8(150, 255, 185, 1.0),
+            glow: Rgba::rgb8(80, 255, 140, 0.95),
+            ink: Rgba::rgb8(12, 52, 28, 1.0),
+        },
     }
+}
+
+/// The look minis' colours (src/core/islandprefs.ts LOOK_COLORS).
+pub fn look_color(look: &str) -> Rgba {
+    hex(match look {
+        "ember" => "#FF6E28",
+        "frost" => "#3CA0FF",
+        _ => "#46EB78",
+    })
+    .unwrap_or(Rgba(1.0, 1.0, 1.0, 1.0))
 }
 
 /// A coverage mask (text), one byte a pixel.
@@ -135,6 +178,24 @@ impl Canvas {
         });
     }
 
+    /// A squircle filled from `top` to `bottom` (a vertical gradient).
+    pub fn squircle_grad(&mut self, r: Rect, rx: f32, ry: f32, top: Rgba, bottom: Rgba) {
+        let x0 = (r.x - 1.0).floor().max(0.0) as u32;
+        let y0 = (r.y - 1.0).floor().max(0.0) as u32;
+        let x1 = ((r.x + r.w + 1.0).ceil().max(0.0) as u32).min(self.w);
+        let y1 = ((r.y + r.h + 1.0).ceil().max(0.0) as u32).min(self.h);
+        for y in y0..y1 {
+            let k = (((y as f32 + 0.5) - r.y) / r.h.max(1.0)).clamp(0.0, 1.0);
+            let c = top.mix(bottom, k);
+            for x in x0..x1 {
+                let a = crate::squircle::coverage(x as f64 + 0.5, y as f64 + 0.5, r.x as f64, r.y as f64, r.w as f64, r.h as f64, rx as f64, ry as f64) as f32;
+                if a > 0.0 {
+                    self.blend(x, y, c, a.min(1.0));
+                }
+            }
+        }
+    }
+
     /// A one-pixel line just inside the squircle's edge.
     pub fn squircle_rim(&mut self, r: Rect, rx: f32, ry: f32, c: Rgba) {
         self.paint((r.x - 1.0, r.y - 1.0, r.x + r.w + 1.0, r.y + r.h + 1.0), c, |px, py| {
@@ -175,6 +236,24 @@ impl Canvas {
                 let a = m.a[(my * m.w + mx) as usize];
                 if a > 0 {
                     self.blend(px as u32, py as u32, c, a as f32 / 255.0);
+                }
+            }
+        }
+    }
+
+    /// `mask`, only its first `max_w` columns (the room there is), faded over the last few.
+    pub fn mask_clipped(&mut self, m: &Mask, x: i32, y: i32, c: Rgba, max_w: u32) {
+        let fade = 10u32;
+        for my in 0..m.h {
+            for mx in 0..m.w.min(max_w) {
+                let (px, py) = (x + mx as i32, y + my as i32);
+                if px < 0 || py < 0 || px as u32 >= self.w || py as u32 >= self.h {
+                    continue;
+                }
+                let a = m.a[(my * m.w + mx) as usize];
+                if a > 0 {
+                    let edge = if m.w > max_w && mx + fade > max_w { (max_w - mx) as f32 / fade as f32 } else { 1.0 };
+                    self.blend(px as u32, py as u32, c, a as f32 / 255.0 * edge);
                 }
             }
         }
@@ -223,128 +302,224 @@ impl Rect {
     }
 }
 
-/// Window and pill sizes, in logical pixels (times the display scale).
-pub const WIN_W: f32 = 320.0;
-pub const WIN_H: f32 = 48.0;
-const FOLDED: (f32, f32) = (176.0, 30.0);
-const OPEN: (f32, f32) = (300.0, 40.0);
-/// The invisible band around the folded pill that still counts as hovering it.
-const HOVER_MARGIN: f32 = 8.0;
+// ── The pill ─────────────────────────────────────────────────────────────────
+// Logical px (src/core/pill.ts), times the display scale.
 
-/// Where everything goes for an openness `open` (0 folded … 1 open), at `scale`.
-#[derive(Clone, Copy, Debug, PartialEq)]
+pub const PILL_H: f32 = 34.0;
+pub const PILL_W_ALONE: f32 = 62.0;
+pub const PILL_W_MINIS: f32 = 112.0;
+/// The pill grown to show a notice.
+pub const NOTICE_W: f32 = 300.0;
+/// Room around the pill inside the window: the 6 px gap to the screen edge
+/// (pill_place::EDGE_GAP), which also takes the mouse when there is no region.
+pub const PAD: f32 = 6.0;
+/// The web pill's corners: 28 wide, 17 tall on a 34 px pill.
+pub const RX: f32 = 28.0;
+/// Groovy's face: its centre from the pill's left end, its size.
+pub const FACE_CX: f32 = 21.0;
+pub const FACE_D: f32 = 20.0;
+/// The minis: the rightmost one's centre this far from the pill's right end.
+pub const MINI_INSET: f32 = 17.0;
+pub const MINI_D: f32 = 13.0;
+pub const MINI_STEP: f32 = 15.0;
+/// At most this many minis on the pill (urgent tasks first, then the looks).
+pub const MINI_MAX: usize = 3;
+
+/// The window, physical px: the grown pill plus the gap all round.
+pub fn window_size(scale: f32) -> (u32, u32) {
+    (((NOTICE_W + 2.0 * PAD) * scale).round() as u32, ((PILL_H + 2.0 * PAD) * scale).round() as u32)
+}
+
+/// The folded pill's width, logical.
+pub fn folded_w(minis: usize) -> f32 {
+    if minis > 0 { PILL_W_MINIS } else { PILL_W_ALONE }
+}
+
+/// Where everything goes, physical px.
+#[derive(Clone, Debug, PartialEq)]
 pub struct Layout {
     pub pill: Rect,
-    pub hover: Rect,
-    /// The centres of the two eyes, their half width and half height (open).
-    pub eyes: [(f32, f32); 2],
-    pub eye_r: (f32, f32),
-    /// Where the text starts (left, vertical centre) and the room it has.
+    pub rx: f32,
+    pub ry: f32,
+    pub face: (f32, f32),
+    pub face_d: f32,
+    pub minis: Vec<(f32, f32)>,
+    pub mini_d: f32,
+    /// A notice's dot and text start, and the text's room.
+    pub dot: (f32, f32),
     pub text: (f32, f32, f32),
-    pub font_px: f32,
+    /// Takes the mouse when the window has no region: the pill and the gap round it.
+    pub hover: Rect,
 }
 
-pub fn layout(open: f32, scale: f32) -> Layout {
-    layout_shaped(open, scale, false)
+/// `open`: 0 folded … 1 grown for a notice (a little over 1 while it
+/// overshoots). `anchor`: which part of the pill stays put as it grows
+/// (0 its left end, 0.5 its centre, 1 its right end).
+pub fn layout(open: f32, scale: f32, minis: usize, anchor: f32) -> Layout {
+    let minis = minis.min(MINI_MAX);
+    let folded = folded_w(minis);
+    let w = (folded + (NOTICE_W - folded) * open.clamp(0.0, 1.1)).min(NOTICE_W + 2.0 * PAD - 1.0);
+    let x = PAD + (NOTICE_W - w) * anchor.clamp(0.0, 1.0);
+    let pill = Rect { x: x * scale, y: PAD * scale, w: w * scale, h: PILL_H * scale };
+    let cy = pill.y + pill.h / 2.0;
+    let right = pill.x + pill.w;
+    let mini_xs: Vec<(f32, f32)> = (0..minis).map(|i| (right - (MINI_INSET + (minis - 1 - i) as f32 * MINI_STEP) * scale, cy)).collect();
+    let face = (pill.x + FACE_CX * scale, cy);
+    let text_x = pill.x + 44.0 * scale;
+    let text_end = mini_xs.first().map_or(right - 14.0 * scale, |m| m.0 - (MINI_D / 2.0 + 8.0) * scale);
+    let m = PAD * scale;
+    Layout {
+        pill,
+        rx: RX * scale,
+        ry: PILL_H / 2.0 * scale,
+        face,
+        face_d: FACE_D * scale,
+        minis: mini_xs,
+        mini_d: MINI_D * scale,
+        dot: (pill.x + 38.0 * scale, cy),
+        text: (text_x, cy, (text_end - text_x).max(0.0)),
+        hover: Rect { x: pill.x - m, y: 0.0, w: pill.w + 2.0 * m, h: pill.y + pill.h + m },
+    }
 }
 
-/// The squircle pill (Settings → Island → Shape → Pill) floats this far
-/// under the top edge; the hover band still starts at the edge.
-pub const SQUIRCLE_GAP: f32 = 4.0;
+/// What a point (physical px, in the window) is on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Hit {
+    Outside,
+    /// The pill's glass, or Groovy's face: a press here can start a drag.
+    Pill,
+    /// One of the minis (by index): a click opens the island, never a drag.
+    Mini(usize),
+}
 
-/// `layout`, for the squircle pill when `squircle` (floating, all four corners round).
-pub fn layout_shaped(open: f32, scale: f32, squircle: bool) -> Layout {
-    let o = open.clamp(0.0, 1.15);
-    let w = (FOLDED.0 + (OPEN.0 - FOLDED.0) * o) * scale;
-    let h = (FOLDED.1 + (OPEN.1 - FOLDED.1) * o.min(1.0)) * scale;
-    let top = if squircle { SQUIRCLE_GAP * scale } else { 0.0 };
-    let pill = Rect { x: (WIN_W * scale - w) / 2.0, y: top, w, h };
-    let m = HOVER_MARGIN * scale;
-    let hover = Rect { x: pill.x - m, y: 0.0, w: pill.w + 2.0 * m, h: top + pill.h + m };
-    let cy = top + pill.h / 2.0;
-    let eye_r = (2.6 * scale * (1.0 + 0.2 * o.min(1.0)), 4.6 * scale * (1.0 + 0.2 * o.min(1.0)));
-    let ex = pill.x + h * 0.62;
-    let gap = 5.6 * scale * (1.0 + 0.2 * o.min(1.0));
-    let eyes = [(ex - gap, cy), (ex + gap, cy)];
-    let text_x = ex + gap + eye_r.0 + 12.0 * scale;
-    let font_px = (13.0 + 1.0 * o.min(1.0)) * scale;
-    Layout { pill, hover, eyes, eye_r, text: (text_x, cy, (pill.x + pill.w - h * 0.5 - text_x).max(0.0)), font_px }
+/// Hit testing with the web pill's 6 px margin (PILL_HIT_MARGIN) when
+/// `margin`, else the squircle itself (a window region cuts it there).
+pub fn hit(l: &Layout, x: f32, y: f32, margin: bool) -> Hit {
+    let m = if margin { PAD * l.pill.h / PILL_H } else { 0.0 };
+    let p = l.pill;
+    if !crate::squircle::contains(x as f64, y as f64, p.x as f64, p.y as f64, p.w as f64, p.h as f64, l.rx as f64, l.ry as f64, m as f64) {
+        return Hit::Outside;
+    }
+    let r = l.mini_d / 2.0 + l.mini_d * 0.12;
+    for (i, &(cx, cy)) in l.minis.iter().enumerate() {
+        if (x - cx).abs() <= r && (y - cy).abs() <= r + 2.0 {
+            return Hit::Mini(i);
+        }
+    }
+    Hit::Pill
+}
+
+/// A face's pose (life.rs `Actor`): eyes −1…1, blink 0…1, body (dx, dy, sx, sy) in logical px.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Pose {
+    pub gaze: (f32, f32),
+    pub shut: f32,
+    pub body: (f32, f32, f32, f32),
+}
+
+impl Default for Pose {
+    fn default() -> Self {
+        Pose { gaze: (0.0, 0.0), shut: 0.0, body: (0.0, 0.0, 1.0, 1.0) }
+    }
+}
+
+/// One mini to draw.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Mini {
+    pub color: Rgba,
+    pub pose: Pose,
 }
 
 /// Everything one frame shows.
 pub struct Scene<'a> {
     pub palette: Palette,
-    pub open: f32,
-    /// 0 eyes open … 1 shut.
-    pub blink: f32,
     pub scale: f32,
+    pub open: f32,
+    pub anchor: f32,
+    pub face: Pose,
+    pub minis: &'a [Mini],
     pub text: Option<&'a Mask>,
-    /// A notice is showing: a dot in its tint at the pill's right end.
+    /// A notice is showing: a dot in its tint before the text.
     pub dot: Option<Rgba>,
-    /// The squircle pill (the web island's Pill shape): floating, its four
-    /// corners squircles (squircle.rs, the same curve) instead of a bar.
-    pub squircle: bool,
+    /// The glass's own tint: light over Windows' blur, nearly solid without it.
+    pub glass: f32,
+    /// No window region: an invisible band round the pill takes the mouse.
+    pub band: bool,
 }
 
-const GLASS: Rgba = Rgba(0.07, 0.075, 0.085, 0.86);
-const RIM: Rgba = Rgba(1.0, 1.0, 1.0, 0.12);
-const INK: Rgba = Rgba(0.93, 0.95, 0.96, 0.92);
+const GLASS: Rgba = Rgba(0.07, 0.075, 0.085, 1.0);
+const RIM: Rgba = Rgba(1.0, 1.0, 1.0, 0.13);
+const INK: Rgba = Rgba(0.93, 0.95, 0.96, 0.94);
+const MINI_EYES: Rgba = Rgba(0.05, 0.06, 0.08, 0.95);
+
+/// A face's body box, its pose applied around its bottom centre.
+fn posed(cx: f32, cy: f32, d: f32, body: (f32, f32, f32, f32), unit: f32) -> Rect {
+    let (dx, dy, sx, sy) = body;
+    let (w, h) = (d * sx, d * sy);
+    let bottom = cy + d / 2.0 + dy * unit;
+    Rect { x: cx + dx * unit - w / 2.0, y: bottom - h, w, h }
+}
 
 pub fn draw(c: &mut Canvas, s: &Scene) -> Layout {
     c.clear();
-    let l = layout_shaped(s.open, s.scale, s.squircle);
+    let l = layout(s.open, s.scale, s.minis.len(), s.anchor);
     let p = l.pill;
-    if s.squircle {
-        // The web pill's proportions (src/core/pill.ts: corners 28 / 17 on a 34 px pill).
-        let (rx, ry) = (p.h * 28.0 / 34.0, p.h / 2.0);
-        c.squircle(p, rx, ry, GLASS);
-        c.squircle_rim(p, rx, ry, RIM);
-    } else {
-        let (rt, rb) = (6.0 * s.scale, p.h / 2.0);
-        c.rounded_rect(p, rt, rb, GLASS);
-        c.rounded_rim(p, rt, rb, RIM);
-    }
-    // His glow first, then the eyes over it.
-    let glow = Rgba(s.palette.glow.0, s.palette.glow.1, s.palette.glow.2, s.palette.glow.3 * 0.42);
+    c.squircle(p, l.rx, l.ry, GLASS.alpha(s.glass));
+    c.squircle_rim(p, l.rx, l.ry, RIM);
     let inside = Rect { x: p.x + 1.0, y: p.y + 1.0, w: p.w - 2.0, h: p.h - 2.0 };
-    for (x, y) in l.eyes {
-        c.glow(x, y, l.eye_r.1 * 2.6, glow, inside);
+    let k = s.scale;
+
+    // Groovy: his halo, the pillow body (top to bottom gradient), his eyes.
+    let (fx, fy) = l.face;
+    c.glow(fx, fy, l.face_d * 0.95, s.palette.glow.alpha(0.32), inside);
+    let b = posed(fx, fy, l.face_d, s.face.body, k);
+    c.squircle_grad(b, b.w * 0.4, b.h * 0.4, s.palette.body_top, s.palette.body_bottom);
+    let eye_y = b.y + b.h * 0.48 + s.face.gaze.1 * 1.6 * k;
+    let eye_ry = (2.6 * k * (1.0 - s.face.shut)).max(0.3 * k);
+    for side in [-1.0f32, 1.0] {
+        let ex = b.x + b.w / 2.0 + side * 3.7 * k * s.face.body.2 + s.face.gaze.0 * 2.2 * k;
+        c.ellipse(ex, eye_y, 1.7 * k, eye_ry, s.palette.ink);
     }
-    let shut = s.blink.clamp(0.0, 1.0);
-    let ry = (l.eye_r.1 * (1.0 - shut)).max(l.eye_r.1 * 0.14);
-    for (x, y) in l.eyes {
-        c.ellipse(x, y, l.eye_r.0, ry, s.palette.eye);
+
+    // The little Groovys.
+    for (m, &(mx, my)) in s.minis.iter().zip(l.minis.iter()) {
+        let b = posed(mx, my, l.mini_d, m.pose.body, k);
+        c.squircle_grad(b, b.w * 0.36, b.h * 0.36, m.color.mix(Rgba(1.0, 1.0, 1.0, 1.0), 0.22), m.color);
+        let ey = b.y + b.h * 0.5 + m.pose.gaze.1 * 1.2 * k;
+        let ry = (1.9 * k * (1.0 - m.pose.shut)).max(0.25 * k);
+        for side in [-1.0f32, 1.0] {
+            let ex = b.x + b.w / 2.0 + side * 2.4 * k * m.pose.body.2 + m.pose.gaze.0 * 1.5 * k;
+            c.ellipse(ex, ey, 1.2 * k, ry, MINI_EYES);
+        }
+    }
+
+    // A notice: its dot and text, cut to the room there is.
+    if let Some(d) = s.dot {
+        c.ellipse(l.dot.0, l.dot.1, 3.2 * k, 3.2 * k, d);
     }
     if let Some(m) = s.text {
         let y = (l.text.1 - m.h as f32 / 2.0).round() as i32;
-        c.mask(m, l.text.0.round() as i32, y, INK);
+        c.mask_clipped(m, l.text.0.round() as i32, y, INK, l.text.2.max(0.0) as u32);
     }
-    if let Some(d) = s.dot {
-        let r = 3.5 * s.scale;
-        c.ellipse(p.x + p.w - p.h * 0.5, p.y + p.h / 2.0, r, r, d);
-    }
-    if s.open < 0.05 {
+    if s.band {
         c.hit_band(l.hover);
     }
     l
 }
 
-/// Opening, folding and blinking over time. Between them nothing moves, and
-/// `moving` is false: the window then draws no frames at all.
+/// Growing for a notice and folding back. Between them nothing moves.
 #[derive(Clone, Debug)]
 pub struct Anim {
     from: f32,
     to: f32,
     t0: f64,
-    blink_t0: Option<f64>,
 }
 
 pub const OPEN_S: f64 = 0.24;
-pub const BLINK_S: f64 = 0.16;
 
 impl Default for Anim {
     fn default() -> Self {
-        Anim { from: 0.0, to: 0.0, t0: f64::MIN, blink_t0: None }
+        Anim { from: 0.0, to: 0.0, t0: f64::MIN }
     }
 }
 
@@ -353,7 +528,6 @@ impl Anim {
         self.to
     }
 
-    /// Open (true) or fold (false) from wherever it is now.
     pub fn set_open(&mut self, now: f64, open: bool) {
         let to = if open { 1.0 } else { 0.0 };
         if to == self.to {
@@ -364,14 +538,10 @@ impl Anim {
         self.t0 = now;
     }
 
-    pub fn blink(&mut self, now: f64) {
-        self.blink_t0 = Some(now);
-    }
-
     pub fn open(&self, now: f64) -> f32 {
         let t = ((now - self.t0) / OPEN_S).clamp(0.0, 1.0) as f32;
         let k = if self.to > self.from {
-            // Out with a little overshoot.
+            // Out with a soft overshoot (the web pill's ~2 %).
             let u = t - 1.0;
             1.0 + 2.2 * u * u * u + 1.2 * u * u
         } else {
@@ -380,32 +550,8 @@ impl Anim {
         self.from + (self.to - self.from) * k
     }
 
-    pub fn shut(&self, now: f64) -> f32 {
-        match self.blink_t0 {
-            Some(t0) if now >= t0 && now - t0 < BLINK_S => ((now - t0) / BLINK_S * std::f64::consts::PI).sin() as f32,
-            _ => 0.0,
-        }
-    }
-
     pub fn moving(&self, now: f64) -> bool {
-        now - self.t0 < OPEN_S || self.blink_t0.is_some_and(|t0| now - t0 < BLINK_S)
-    }
-}
-
-/// "14:05" from the hour and minute.
-pub fn clock(hour: u32, minute: u32) -> String {
-    format!("{:02}:{:02}", hour % 24, minute % 60)
-}
-
-/// What the pill says: the time folded, the time and his name open.
-pub fn label(hour: u32, minute: u32, name: &str, open: bool) -> String {
-    let t = clock(hour, minute);
-    let name = name.trim();
-    if open && !name.is_empty() {
-        let short: String = name.chars().take(18).collect();
-        format!("{t}  ·  {short}")
-    } else {
-        t
+        now - self.t0 < OPEN_S
     }
 }
 
@@ -413,114 +559,113 @@ pub fn label(hour: u32, minute: u32, name: &str, open: bool) -> String {
 mod tests {
     use super::*;
 
-    fn scene(open: f32, blink: f32) -> (Canvas, Layout) {
-        let mut c = Canvas::new(WIN_W as u32, WIN_H as u32);
-        let l = draw(&mut c, &Scene { palette: palette("night"), open, blink, scale: 1.0, text: None, dot: None, squircle: false });
-        (c, l)
+    fn scene(c: &mut Canvas, open: f32, minis: &[Mini], scale: f32, band: bool) -> Layout {
+        draw(c, &Scene { palette: palette("night"), scale, open, anchor: 0.5, face: Pose::default(), minis, text: None, dot: None, glass: 0.55, band })
+    }
+
+    fn looks() -> Vec<Mini> {
+        ["night", "ember", "frost"].iter().map(|l| Mini { color: look_color(l), pose: Pose::default() }).collect()
     }
 
     #[test]
-    fn the_squircle_pill_floats_under_the_edge_with_no_square_corner() {
-        for scale in [1.0f32, 1.5, 2.0] {
-            let mut c = Canvas::new((WIN_W * scale) as u32, (WIN_H * scale) as u32);
-            let l = draw(&mut c, &Scene { palette: palette("night"), open: 0.0, blink: 0.0, scale, text: None, dot: None, squircle: true });
-            let p = l.pill;
-            assert_eq!(p.y, SQUIRCLE_GAP * scale);
-            let mid = (p.x + p.w / 2.0) as u32;
-            assert!(c.alpha(mid, (p.y + p.h / 2.0) as u32) > 200, "glass in the middle");
-            assert!(c.alpha(mid, 0) <= 1, "the gap above it: only the hover band");
-            // The box's four corners are outside the squircle.
-            for (x, y) in [(p.x + 1.0, p.y + 1.0), (p.x + p.w - 2.0, p.y + 1.0), (p.x + 1.0, p.y + p.h - 2.0), (p.x + p.w - 2.0, p.y + p.h - 2.0)] {
-                assert!(c.alpha(x as u32, y as u32) <= 1, "corner {x},{y} at {scale}");
-            }
-            // The eyes sit in the floating pill's middle.
-            assert!((l.eyes[0].1 - (p.y + p.h / 2.0)).abs() < 0.01);
-            assert!(l.hover.y == 0.0 && l.hover.h > p.y + p.h, "hovering reaches up to the screen's edge");
+    fn the_folded_pill_is_the_web_pills_size_and_place() {
+        for scale in [1.0f32, 1.25, 2.0] {
+            let l = layout(0.0, scale, 0, 0.5);
+            assert!((l.pill.w - 62.0 * scale).abs() < 1e-3 && (l.pill.h - 34.0 * scale).abs() < 1e-3);
+            assert!((l.pill.y - 6.0 * scale).abs() < 1e-3, "6 px under the top edge");
+            let l = layout(0.0, scale, 3, 0.5);
+            assert!((l.pill.w - 112.0 * scale).abs() < 1e-3, "with minis: 112 wide");
+            assert!(((l.pill.x + l.pill.w) - l.minis[2].0 - 17.0 * scale).abs() < 1e-3, "the last mini 17 px from the end");
+            assert!((l.face.0 - l.pill.x - 21.0 * scale).abs() < 1e-3);
+            let (w, h) = window_size(scale);
+            assert!(l.pill.x + l.pill.w <= w as f32 && l.pill.y + l.pill.h <= h as f32, "it fits the window");
         }
+        // More than three minis: three are drawn.
+        assert_eq!(layout(0.0, 1.0, 6, 0.5).minis.len(), 3);
     }
 
     #[test]
-    fn the_pill_is_drawn_at_the_top_and_the_rest_is_see_through() {
-        let (c, l) = scene(0.0, 0.0);
-        let mid = (l.pill.x + l.pill.w / 2.0) as u32;
-        assert!(c.alpha(mid, 2) > 200, "glass at the top centre");
-        assert_eq!(c.alpha(2, 2), 0, "the corner of the window is click-through");
-        assert_eq!(c.alpha(mid, (WIN_H - 1.0) as u32), 0, "below the hover band nothing");
-        // The hover band is there but invisible.
-        let band_x = (l.pill.x - 4.0) as u32;
-        assert_eq!(c.alpha(band_x, 4), 1);
+    fn growing_keeps_the_anchored_end_still() {
+        let (a, b) = (layout(0.0, 1.0, 3, 0.0), layout(1.0, 1.0, 3, 0.0));
+        assert_eq!(a.pill.x, b.pill.x, "the left end stays");
+        let (a, b) = (layout(0.0, 1.0, 3, 1.0), layout(1.0, 1.0, 3, 1.0));
+        assert_eq!(a.pill.x + a.pill.w, b.pill.x + b.pill.w, "the right end stays");
+        let (a, b) = (layout(0.0, 1.0, 0, 0.5), layout(1.0, 1.0, 0, 0.5));
+        assert!(((a.pill.x + a.pill.w / 2.0) - (b.pill.x + b.pill.w / 2.0)).abs() < 1e-3, "centred");
+        assert!((b.pill.w - NOTICE_W).abs() < 1e-3);
     }
 
     #[test]
-    fn the_eyes_wear_the_looks_colour_and_close_in_a_blink() {
-        let (open, l) = scene(0.0, 0.0);
-        let (x, y) = (l.eyes[0].0 as u32, (l.eyes[0].1 - l.eye_r.1 * 0.7) as u32);
-        let i = ((y * open.w + x) * 4) as usize;
-        let (b, g, r) = (open.px[i], open.px[i + 1], open.px[i + 2]);
-        assert!(g > r && g > b, "Night's eyes are green: {r} {g} {b}");
-        let (shut, _) = scene(0.0, 1.0);
-        let j = ((y * shut.w + x) * 4) as usize;
-        assert!(shut.px[j + 1] < g / 2, "shut, the top of the eye is glass again");
-        assert_ne!(palette("ember"), palette("night"));
-        assert_eq!(palette("anything"), palette("night"));
+    fn hit_testing_follows_the_squircle_and_finds_the_minis() {
+        let l = layout(0.0, 1.0, 3, 0.5);
+        let p = l.pill;
+        assert_eq!(hit(&l, l.face.0, l.face.1, false), Hit::Pill, "his face starts a drag");
+        assert_eq!(hit(&l, l.minis[1].0, l.minis[1].1, false), Hit::Mini(1));
+        assert_eq!(hit(&l, p.x + 0.5, p.y + 0.5, false), Hit::Outside, "the box's corner is outside the squircle");
+        assert_eq!(hit(&l, p.x + p.w / 2.0, p.y - 3.0, false), Hit::Outside);
+        assert_eq!(hit(&l, p.x + p.w / 2.0, p.y - 3.0, true), Hit::Pill, "the web pill's 6 px margin");
+        assert_eq!(hit(&l, p.x + p.w / 2.0, p.y + p.h + 9.0, true), Hit::Outside);
     }
 
     #[test]
-    fn hovering_opens_the_pill_wider_and_folding_brings_it_back() {
-        let folded = layout(0.0, 1.0);
-        let open = layout(1.0, 1.0);
-        assert!(open.pill.w > folded.pill.w + 100.0 && open.pill.h > folded.pill.h);
-        assert!(folded.hover.contains(folded.pill.x - 4.0, 2.0) && !folded.pill.contains(folded.pill.x - 4.0, 2.0));
-        let wide = layout(1.15, 2.0);
-        assert!(wide.pill.x >= 0.0 && wide.pill.x + wide.pill.w <= WIN_W * 2.0, "the overshoot stays in the window");
+    fn the_pill_its_face_and_minis_are_drawn_and_the_rest_is_see_through() {
+        let (w, h) = window_size(1.0);
+        let mut c = Canvas::new(w, h);
+        let minis = looks();
+        let l = scene(&mut c, 0.0, &minis, 1.0, false);
+        let p = l.pill;
+        assert!(c.alpha((p.x + p.w / 2.0) as u32, (p.y + p.h / 2.0) as u32) > 100, "glass");
+        assert_eq!(c.alpha(1, 1), 0, "the window's corner is clear");
+        assert_eq!(c.alpha((p.x + 1.0) as u32, (p.y + 1.0) as u32), 0, "outside the squircle's corner");
+        // The face is light, the minis wear their colours.
+        let px = |x: f32, y: f32| {
+            let i = ((y as u32 * c.w + x as u32) * 4) as usize;
+            (c.px[i + 2], c.px[i + 1], c.px[i])
+        };
+        let (r, g, _) = px(l.face.0, l.face.1 + 6.0);
+        assert!(r > 150 && g > 180, "his pale body: {r},{g}");
+        let (r, g, b) = px(l.minis[1].0, l.minis[1].1 + 4.0);
+        assert!(r > 200 && g > 70 && g < 170 && b < 110, "Ember's orange: {r},{g},{b}");
+        let (r, _, b) = px(l.minis[2].0, l.minis[2].1 + 4.0);
+        assert!(b > 170 && r < 120, "Frost's blue");
+        // Without a region: an invisible band takes the mouse above the pill.
+        let mut c2 = Canvas::new(w, h);
+        scene(&mut c2, 0.0, &minis, 1.0, true);
+        assert_eq!(c2.alpha((p.x + p.w / 2.0) as u32, 1), 1);
     }
 
     #[test]
-    fn nothing_moves_when_folded_and_idle() {
+    fn a_blink_closes_the_eyes() {
+        let (w, h) = window_size(2.0);
+        let (mut open, mut shut) = (Canvas::new(w, h), Canvas::new(w, h));
+        let mk = |c: &mut Canvas, s: f32| {
+            draw(c, &Scene { palette: palette("frost"), scale: 2.0, open: 0.0, anchor: 0.5, face: Pose { shut: s, ..Pose::default() }, minis: &[], text: None, dot: None, glass: 0.55, band: false })
+        };
+        let l = mk(&mut open, 0.0);
+        mk(&mut shut, 1.0);
+        // Just above the eye's middle: ink when open, body when shut.
+        let (x, y) = (l.face.0 - 3.7 * 2.0, l.face.1 - 2.0 * 2.0 + 1.0);
+        let lum = |c: &Canvas| {
+            let i = ((y as u32 * c.w + x as u32) * 4) as usize;
+            c.px[i] as u32 + c.px[i + 1] as u32 + c.px[i + 2] as u32
+        };
+        assert!(lum(&shut) > lum(&open) + 150, "open {} shut {}", lum(&open), lum(&shut));
+    }
+
+    #[test]
+    fn a_notice_grows_the_pill_and_folds_back_with_nothing_moving_after() {
         let mut a = Anim::default();
-        assert!(!a.moving(10.0), "idle: no frames");
+        assert!(!a.moving(10.0));
         a.set_open(10.0, true);
         assert!(a.moving(10.1));
-        assert!(!a.moving(10.0 + OPEN_S + 0.01));
-        assert!((a.open(11.0) - 1.0).abs() < 1e-6);
-        assert!(a.open(10.0 + OPEN_S * 0.7) > 1.0, "a little overshoot on the way out");
-        a.set_open(11.0, false);
-        assert!(a.open(11.0 + OPEN_S).abs() < 1e-6);
-        a.blink(20.0);
-        assert!(a.moving(20.05) && a.shut(20.08) > 0.9);
-        assert_eq!(a.shut(20.0 + BLINK_S), 0.0);
-        assert!(!a.moving(20.0 + BLINK_S + 0.01));
-    }
-
-    #[test]
-    fn text_is_composited_in_the_ink_colour() {
-        let mut c = Canvas::new(WIN_W as u32, WIN_H as u32);
-        let m = Mask { w: 4, h: 4, a: vec![255; 16] };
-        let l = draw(&mut c, &Scene { palette: palette("frost"), open: 0.0, blink: 0.0, scale: 1.0, text: Some(&m), dot: None, squircle: false });
-        let (x, y) = (l.text.0 as u32 + 1, l.text.1 as u32);
-        let i = ((y * c.w + x) * 4) as usize;
-        assert!(c.px[i] > 200 && c.px[i + 1] > 200 && c.px[i + 2] > 200);
-    }
-
-    #[test]
-    fn a_notice_shows_its_tint_and_a_text_cut_to_fit() {
-        assert_eq!(hex("#7C5CFF"), Some(Rgba::rgb8(0x7C, 0x5C, 0xFF, 1.0)));
-        assert_eq!(hex("red"), None);
-        assert_eq!(hex("#12345"), None);
-        assert_eq!(notice_text(" Short "), "Short");
-        let long = notice_text("Choose Groovy's AI to start chatting, and much more besides");
-        assert!(long.ends_with('…') && long.chars().count() <= 34);
-        let mut c = Canvas::new(WIN_W as u32, WIN_H as u32);
-        let l = draw(&mut c, &Scene { palette: palette("night"), open: 1.0, blink: 0.0, scale: 1.0, text: None, dot: hex("#FF0000"), squircle: false });
-        let (x, y) = ((l.pill.x + l.pill.w - l.pill.h * 0.5) as u32, (l.pill.h / 2.0) as u32);
-        let i = ((y * c.w + x) * 4) as usize;
-        assert!(c.px[i + 2] > 200 && c.px[i + 1] < 60, "a red dot");
-    }
-
-    #[test]
-    fn the_label_is_the_time_folded_and_adds_his_name_open() {
-        assert_eq!(label(9, 5, "Groovy", false), "09:05");
-        assert_eq!(label(23, 59, "Groovy", true), "23:59  ·  Groovy");
-        assert_eq!(label(7, 0, "  ", true), "07:00");
+        assert!(a.open(10.0 + OPEN_S * 0.8) > 0.9);
+        assert_eq!(a.open(10.0 + OPEN_S), 1.0);
+        assert!(!a.moving(10.0 + OPEN_S));
+        a.set_open(20.0, false);
+        assert_eq!(a.open(20.0 + OPEN_S), 0.0);
+        assert_eq!(notice_text("short"), "short");
+        assert!(notice_text(&"x".repeat(80)).ends_with('…'));
+        assert_eq!(hex("#3CA0FF"), Some(Rgba::rgb8(0x3C, 0xA0, 0xFF, 1.0)));
+        assert_eq!(hex("blue"), None);
     }
 }

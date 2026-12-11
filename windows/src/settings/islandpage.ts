@@ -58,6 +58,8 @@ export const ISLAND_STRINGS = {
   backdropLine: N_("What sits behind the open island's capsules: nothing, a faint glass, or a solid panel."),
   minisAlive: N_("Let them look around"),
   minisAliveLine: N_("They glance around, blink and hop now and then; still while a game or full-screen app runs, on battery saver or with animations off."),
+  native: N_("Native island (preview)"),
+  nativeLine: N_("The folded island is drawn by Groovy himself, without a web view, so he uses far less memory at rest. The full island opens as before. Takes effect the next time Groovy starts."),
 };
 
 /**
@@ -271,6 +273,10 @@ export async function islandPage(settings: Settings, save: () => Promise<void> |
       feelRow(t(ISLAND_STRINGS.minis), t(ISLAND_STRINGS.minisLine), minisCtl),
       feelRow(t(ISLAND_STRINGS.opens), settings.openOnHover === false ? t(ISLAND_STRINGS.clickLine) : t(ISLAND_STRINGS.hoverLine), opens),
       feelRow(t(ISLAND_STRINGS.closes), null, closes),
+      feelRow(t(ISLAND_STRINGS.native), t(ISLAND_STRINGS.nativeLine), toggle(settings.nativeIsland === true, (v) => {
+        settings.nativeIsland = v;
+        void save();
+      })),
     );
 
     // ── Accounts ──

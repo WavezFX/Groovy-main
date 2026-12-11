@@ -62,6 +62,7 @@ const REACH = {
   islandBackdrop: ["island", "src/settings/islandpage.ts", "islandPage"],
   islandShape: ["island", "src/settings/islandpage.ts", "islandPage"],
   islandMinis: ["island", "src/settings/islandpage.ts", "islandPage"],
+  nativeIsland: ["island", "src/settings/islandpage.ts", "islandPage"],
   voiceEnabled: ["speaking", "src/settings/voice.ts", "voiceSection"],
   voiceEngine: ["speaking", "src/settings/voice.ts", "voiceSection"],
   voiceModel: ["speaking", "src/settings/voice.ts", "voiceSection"],

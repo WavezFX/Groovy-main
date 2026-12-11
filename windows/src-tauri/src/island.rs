@@ -578,12 +578,6 @@ fn pill_bounds(app: &AppHandle, m: &Monitor, area: &Area, c: (f64, f64)) -> (i32
     (x, y, pw, ph)
 }
 
-/// A moved pill's centre (physical), for the native island; None at the top centre.
-#[cfg_attr(not(windows), allow(dead_code))]
-pub fn moved_pill_centre(app: &AppHandle) -> Option<(f64, f64)> {
-    pill_spot(app).map(|(_, _, c)| c)
-}
-
 /// The pill's centre now (physical): where it was moved to, or the top centre.
 fn pill_centre(app: &AppHandle) -> Option<(f64, f64)> {
     if let Some((_, _, c)) = pill_spot(app) {
@@ -599,6 +593,17 @@ fn pill_centre(app: &AppHandle) -> Option<(f64, f64)> {
     let w = (folded().0 * scale).round() as i32;
     let left = island_left(ms.width as i32, panel, w, fraction);
     Some((mp.x as f64 + left as f64 + w as f64 / 2.0, mp.y as f64 + (pill_place::EDGE_GAP + folded().1 / 2.0) * scale))
+}
+
+/// The native pill's place (Rust UI stage 1): its centre now (physical) and
+/// the work area it is on (x, y, w, h, physical) with that display's scale.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn native_spot(app: &AppHandle) -> Option<((f64, f64), (f64, f64, f64, f64), f64)> {
+    let c = pill_centre(app)?;
+    let monitors = app.available_monitors().ok()?;
+    let areas: Vec<Area> = monitors.iter().map(area_of).collect();
+    let a = areas.get(pill_place::area_at(&areas, c)?)?;
+    Some((c, (a.x, a.y, a.w, a.h), a.scale))
 }
 
 /// Puts the pill's centre at `c` on display `i` and moves the window there;
@@ -712,6 +717,8 @@ pub fn go_away(app: &AppHandle, minutes: Option<u64>) {
     if let Some(win) = window(app) {
         let _ = win.hide();
     }
+    #[cfg(windows)]
+    crate::native_island::away(app, true);
     crate::log::line(format!("island: hidden {}", minutes.map_or("until called".to_string(), |m| format!("for {m} min"))));
     let _ = app.emit_to(WINDOW_LABEL, "island-away", minutes);
     if let Some(m) = minutes {
@@ -734,6 +741,8 @@ pub fn come_back(app: &AppHandle) {
     if let Some(win) = window(app) {
         let _ = win.show();
     }
+    #[cfg(windows)]
+    crate::native_island::away(app, false);
     if let Some(shared) = app.try_state::<crate::Shared>() {
         shared.gate.set_active(!shared.gate.collapsed.load(Ordering::Relaxed));
     }

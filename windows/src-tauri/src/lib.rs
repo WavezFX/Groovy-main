@@ -1453,7 +1453,7 @@ fn context_menu(window: tauri::WebviewWindow) -> Result<(), String> {
 }
 
 /// What the right-click menu's items do (menu events reach the app, not the window).
-fn on_context_menu(app: &AppHandle, id: &str) {
+pub(crate) fn on_context_menu(app: &AppHandle, id: &str) {
     match id {
         "ctx-open" => show_hub(app, None),
         "ctx-settings" => show_hub(app, Some("general")),
@@ -2021,7 +2021,7 @@ pub fn run() {
             // is made here), unless the native island prototype stands in for
             // it (`--native-island`, docs/plan/NATIVE_ISLAND.md): then the web
             // island is built only when the pill is clicked.
-            let native = native_island::requested() && native_island::start(&handle);
+            let native = native_island::requested(&handle) && native_island::start(&handle);
             if !native {
                 if let Some(conf) = app.config().app.windows.iter().find(|w| w.label == island::WINDOW_LABEL).cloned() {
                     // Transparent from its first frame: the window's own
