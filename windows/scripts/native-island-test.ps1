@@ -71,7 +71,7 @@ function Get-CpuSeconds([int]$root) {
   return $s
 }
 function Get-Pill {
-  $h = [NativeWin]::FindWindowW("GroovyNativeIsland", $null)
+  $h = [NativeWin]::FindWindowW("GroovyNativeIsland", "Groovy")
   $r = New-Object NativeWin+RECT
   $visible = ($h -ne [System.IntPtr]::Zero) -and [NativeWin]::IsWindowVisible($h)
   if ($h -ne [System.IntPtr]::Zero) { [NativeWin]::GetWindowRect($h, [ref]$r) | Out-Null }

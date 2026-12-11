@@ -1,10 +1,12 @@
 // The native pill's window on Windows (Rust UI stage 1, "Native island (preview)").
 //
-// One top-most, non-activating layered popup, fed premultiplied pixels with
-// UpdateLayeredWindow (draw.rs paints them). The frosted glass is Windows'
-// own blur (the accent policy, as the web island's), cut to the pill's
-// squircle with a window region; without the blur, pixels with alpha 0 are
-// click-through and an alpha-1 band round the pill takes the mouse.
+// One top-most, non-activating popup, cut to the pill's squircle with a
+// window region, its premultiplied pixels (draw.rs) copied in with BitBlt and
+// composed by DWM with their alpha (blur-behind with an empty region, as tao
+// makes its transparent windows). The frosted glass is Windows' own blur (the
+// accent policy, as the web island's), clipped by the same region. Not a
+// layered window: Windows' blur ignores a layered window's region and filled
+// its whole rectangle (first CI run, 48847251074).
 //
 // Frames: none at rest. A 42 ms timer runs only while a face is in a burst
 // (life.rs) or the pill grows or folds for a notice; ONE life timer is armed
@@ -19,20 +21,23 @@ use std::time::Instant;
 
 use serde_json::Value;
 use windows::core::{w, PCWSTR};
+use windows::core::{s as cstr, BOOL};
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, SIZE, WPARAM};
 use windows::Win32::Graphics::Gdi::{
-    CreateCompatibleDC, CreateDIBSection, CreateFontW, CreatePolygonRgn, DeleteDC, DeleteObject, GetTextExtentPoint32W, SelectObject, SetBkMode,
-    SetTextColor, SetWindowRgn, TextOutW, AC_SRC_ALPHA, AC_SRC_OVER, ANTIALIASED_QUALITY, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, BLENDFUNCTION,
-    CLIP_DEFAULT_PRECIS, DEFAULT_CHARSET, DIB_RGB_COLORS, HBITMAP, HDC, HFONT, HGDIOBJ, OUT_DEFAULT_PRECIS, TRANSPARENT, WINDING,
+    BeginPaint, BitBlt, CreateCompatibleDC, CreateDIBSection, CreateFontW, CreatePolygonRgn, CreateRectRgn, DeleteDC, DeleteObject, EndPaint, GetDC,
+    GetTextExtentPoint32W, ReleaseDC, SelectObject, SetBkMode, SetTextColor, SetWindowRgn, TextOutW, ANTIALIASED_QUALITY, BITMAPINFO,
+    BITMAPINFOHEADER, BI_RGB, CLIP_DEFAULT_PRECIS, DEFAULT_CHARSET, DIB_RGB_COLORS, HBITMAP, HDC, HFONT, HGDIOBJ, HRGN, OUT_DEFAULT_PRECIS, PAINTSTRUCT,
+    SRCCOPY, TRANSPARENT, WINDING,
 };
+use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT, VK_MENU};
 use windows::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow, GetCursorPos, KillTimer, RegisterClassW,
-    SetForegroundWindow, SetTimer, SetWindowPos, ShowWindow, SystemParametersInfoW, TrackPopupMenuEx, UpdateLayeredWindow, CS_DBLCLKS, HWND_TOPMOST,
+    AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow, GetCursorPos, KillTimer, LoadCursorW, RegisterClassW,
+    SetForegroundWindow, SetTimer, SetWindowPos, ShowWindow, SystemParametersInfoW, TrackPopupMenuEx, CS_DBLCLKS, HWND_TOPMOST, IDC_ARROW,
     MA_NOACTIVATE, MF_SEPARATOR, MF_STRING, SPI_GETCLIENTAREAANIMATION, SWP_NOACTIVATE, SWP_NOSIZE, SW_HIDE, SW_SHOWNOACTIVATE,
-    SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, TPM_RETURNCMD, TPM_RIGHTBUTTON, ULW_ALPHA, WM_CAPTURECHANGED, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN,
-    WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_RBUTTONUP, WM_TIMER, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
-    WS_EX_TOPMOST, WS_POPUP,
+    SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_CAPTURECHANGED, WM_ERASEBKGND, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN,
+    WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_PAINT, WM_RBUTTONUP, WM_TIMER, WNDCLASSW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    WS_POPUP,
 };
 
 use super::draw::{self, Anim, Canvas, Hit, Mask, Mini, Palette, Pose, Rgba, Scene};
@@ -186,6 +191,26 @@ unsafe fn font(px: f32) -> HFONT {
     )
 }
 
+#[repr(C)]
+struct BlurBehind {
+    flags: u32,
+    enable: BOOL,
+    region: HRGN,
+    transition_on_maximized: BOOL,
+}
+
+/// DWM composes the window with its pixels' alpha: blur-behind on, with an
+/// empty region, so nothing is blurred by it (the accent policy blurs).
+unsafe fn per_pixel_alpha(hwnd: HWND) {
+    let Ok(dwm) = LoadLibraryW(w!("dwmapi.dll")) else { return };
+    let Some(f) = GetProcAddress(dwm, cstr!("DwmEnableBlurBehindWindow")) else { return };
+    let f: unsafe extern "system" fn(HWND, *const BlurBehind) -> i32 = std::mem::transmute(f);
+    let empty = CreateRectRgn(0, 0, -1, -1);
+    let bb = BlurBehind { flags: 1 | 2, enable: BOOL(1), region: empty, transition_on_maximized: BOOL(0) };
+    f(hwnd, &bb);
+    let _ = DeleteObject(HGDIOBJ(empty.0));
+}
+
 /// Windows' "Animation effects" (Settings → Accessibility → Visual effects): off means still.
 fn animations_on() -> bool {
     let mut on = windows::core::BOOL(1);
@@ -201,12 +226,13 @@ pub fn create(cfg: Config, scale: f32) -> bool {
     unsafe {
         static CLASS: std::sync::Once = std::sync::Once::new();
         CLASS.call_once(|| {
-            let class = WNDCLASSW { style: CS_DBLCLKS, lpfnWndProc: Some(proc), lpszClassName: w!("GroovyNativeIsland"), ..Default::default() };
+            let cursor = LoadCursorW(None, IDC_ARROW).unwrap_or_default();
+            let class = WNDCLASSW { style: CS_DBLCLKS, lpfnWndProc: Some(proc), hCursor: cursor, lpszClassName: w!("GroovyNativeIsland"), ..Default::default() };
             RegisterClassW(&class);
         });
         let (w, h) = draw::window_size(scale);
         let Ok(hwnd) = CreateWindowExW(
-            WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+            WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
             w!("GroovyNativeIsland"),
             w!("Groovy"),
             WS_POPUP,
@@ -227,6 +253,7 @@ pub fn create(cfg: Config, scale: f32) -> bool {
         };
         // No accent-coloured border from Windows 11 (pill move).
         crate::platform::no_frame_border_hwnd(hwnd.0 as isize);
+        per_pixel_alpha(hwnd);
         let text_size = ((draw::NOTICE_W * scale) as u32, (22.0 * scale) as u32);
         let Some((text_dc, text_bitmap, text_bits)) = section(text_size.0, text_size.1) else {
             let _ = DestroyWindow(hwnd);
@@ -577,18 +604,14 @@ unsafe fn render(s: &mut State) {
         text: if open > 0.6 { mask } else { None },
         dot: if open > 0.4 { s.notice.as_ref().map(|n| n.1) } else { None },
         glass: if s.blur { 0.5 } else { 0.88 },
-        band: !s.blur,
+        band: false,
     };
     let l = draw::draw(&mut s.canvas, &scene);
     std::ptr::copy_nonoverlapping(s.canvas.px.as_ptr(), s.gdi.bits, s.canvas.px.len());
-    let size = SIZE { cx: s.canvas.w as i32, cy: s.canvas.h as i32 };
-    let origin = POINT { x: 0, y: 0 };
-    let at = POINT { x: s.pos.0, y: s.pos.1 };
-    let blend = BLENDFUNCTION { BlendOp: AC_SRC_OVER as u8, BlendFlags: 0, SourceConstantAlpha: 255, AlphaFormat: AC_SRC_ALPHA as u8 };
-    let _ = UpdateLayeredWindow(s.hwnd, None, Some(&at), Some(&size), Some(s.gdi.dc), Some(&origin), COLORREF(0), Some(&blend), ULW_ALPHA);
-    // The blur is cut to the pill: a region of its squircle (only when its size changed).
+    // The window (and its blur, and the mouse) is cut to the pill: a region
+    // of its squircle, set again only when the pill's size changed.
     let key = (l.pill.w.round() as i32, l.pill.h.round() as i32, l.pill.x.round() as i32);
-    if s.blur && s.region != Some(key) {
+    if s.region != Some(key) {
         let p = l.pill;
         let steps = ((l.rx.max(l.ry)).ceil() as usize).clamp(8, 48);
         let pts: Vec<POINT> = crate::squircle::points(p.x as f64, p.y as f64, p.w as f64, p.h as f64, l.rx as f64, l.ry as f64, steps)
@@ -597,13 +620,18 @@ unsafe fn render(s: &mut State) {
             .collect();
         let rgn = CreatePolygonRgn(&pts, WINDING);
         // The window owns the region from here (SetWindowRgn).
-        SetWindowRgn(s.hwnd, Some(rgn), true);
+        SetWindowRgn(s.hwnd, Some(rgn), false);
         s.region = Some(key);
-    } else if !s.blur && s.region.is_some() {
-        SetWindowRgn(s.hwnd, None, true);
-        s.region = None;
     }
+    blit(s);
     s.frames += 1;
+}
+
+/// The pixels onto the window.
+unsafe fn blit(s: &State) {
+    let dc = GetDC(Some(s.hwnd));
+    let _ = BitBlt(dc, 0, 0, s.canvas.w as i32, s.canvas.h as i32, Some(s.gdi.dc), 0, 0, SRCCOPY);
+    ReleaseDC(Some(s.hwnd), dc);
 }
 
 /// The layout as drawn now (for hit testing).
@@ -644,6 +672,16 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
     let at = || ((lparam.0 & 0xffff) as i16 as f32, ((lparam.0 >> 16) & 0xffff) as i16 as f32);
     match msg {
         WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
+        // The pixels are ours: no background erase (it would flash), a repaint is one copy.
+        WM_ERASEBKGND => return LRESULT(1),
+        WM_PAINT => {
+            let mut ps = PAINTSTRUCT::default();
+            let dc = BeginPaint(hwnd, &mut ps);
+            with(|s| {
+                let _ = BitBlt(dc, 0, 0, s.canvas.w as i32, s.canvas.h as i32, Some(s.gdi.dc), 0, 0, SRCCOPY);
+            });
+            let _ = EndPaint(hwnd, &ps);
+        }
         WM_MOUSEMOVE => with(|s| {
             if let Some((p0, dragging)) = s.press {
                 let c = cursor();
@@ -659,7 +697,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
                 return;
             }
             let (x, y) = at();
-            let on = draw::hit(&layout_now(s), x, y, !s.blur) != Hit::Outside;
+            let on = draw::hit(&layout_now(s), x, y, false) != Hit::Outside;
             if on && !s.hovered {
                 s.hovered = true;
                 let mut track = TRACKMOUSEEVENT { cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: hwnd, dwHoverTime: 0 };
@@ -686,7 +724,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
         }),
         WM_LBUTTONDOWN => with(|s| {
             let (x, y) = at();
-            match draw::hit(&layout_now(s), x, y, !s.blur) {
+            match draw::hit(&layout_now(s), x, y, false) {
                 Hit::Pill => {
                     s.press = Some((cursor(), false));
                     SetCapture(hwnd);
