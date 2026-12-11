@@ -1,0 +1,79 @@
+name: Native UI spikes
+
+# Report only (docs/plan/RUST_UI_MIGRATION.md): builds each native-UI spike in
+# windows/native-spikes (its own Cargo workspace; the app's build never sees
+# it) in release, then measures idle RAM at 30 s, RAM while typing and
+# scrolling, binary size, idle CPU and frame time with measure.ps1. Never a
+# gate: nothing here can fail the app's build. Runs on a push whose commit
+# message contains [build] and that touches the spikes, or by hand.
+
+on:
+  push:
+    branches: ['groovy-ai-*']
+    paths:
+      - 'windows/native-spikes/**'
+      - '.github/workflows/native-spikes.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  spike:
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[build]')
+    runs-on: windows-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: win32-d2d
+            builds: "win32-d2d|win32-d2d|"
+          - name: iced
+            builds: "iced-skia|iced-spike|--features skia;iced-wgpu|iced-spike|--no-default-features --features gpu"
+          - name: egui
+            builds: "egui-glow|egui-spike|--features glow;egui-wgpu|egui-spike|--no-default-features --features gpu"
+          - name: webview2
+            builds: "webview2|webview2-baseline|"
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: windows/native-spikes
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Build and measure
+        run: |
+          rustc --version
+          New-Item -ItemType Directory -Force out | Out-Null
+          foreach ($b in "${{ matrix.builds }}".Split(";")) {
+            $label, $pkg, $flags = $b.Split("|")
+            $t = Get-Date
+            $args = @("build", "--release", "--locked", "-p", $pkg) + @($flags.Split(" ") | Where-Object { $_ })
+            cargo @args
+            if ($LASTEXITCODE -ne 0) { "| $label | build failed | | | | | | | | | |" | Out-File -Append -Encoding utf8 out/rows.md; continue }
+            Write-Host "$label built in $([int]((Get-Date) - $t).TotalSeconds) s"
+            Copy-Item "target/release/$pkg.exe" "out/$label.exe"
+            ./measure.ps1 -Exe "out/$label.exe" -Label $label -Out out/rows.md -Shots out/shots
+          }
+
+      - name: Summary
+        if: always()
+        run: |
+          $head = "| Spike | exe MB | idle MB at 30 s | idle CPU % | typing MB | scrolled MB | rest after MB | peak WS MB | active CPU ms | frames / p50 / p95 / max ms | text arrived |`n|---|---|---|---|---|---|---|---|---|---|---|"
+          $rows = if (Test-Path out/rows.md) { Get-Content out/rows.md -Raw } else { "no rows" }
+          "$head`n$rows" | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
+          Write-Host "$head`n$rows"
+          Get-ChildItem out/shots -ErrorAction SilentlyContinue | ForEach-Object { Write-Host $_.Name }
+          Get-ChildItem out/shots -Filter *-stats.txt -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "== $($_.Name)"; Get-Content $_.FullName }
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: native-spike-${{ matrix.name }}
+          path: |
+            windows/native-spikes/out/rows.md
+            windows/native-spikes/out/shots
+          retention-days: 14
