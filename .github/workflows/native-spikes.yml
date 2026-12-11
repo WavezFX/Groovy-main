@@ -66,6 +66,10 @@ jobs:
           $rows = if (Test-Path out/rows.md) { Get-Content out/rows.md -Raw } else { "no rows" }
           "$head`n$rows" | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
           Write-Host "$head`n$rows"
+          $th = "| Spike | arrows | selection | select+delete | paste | IME ja | IME zh | emoji panel |`n|---|---|---|---|---|---|---|---|"
+          $tr = if (Test-Path out/typing.md) { Get-Content out/typing.md -Raw } else { "no typing rows" }
+          "`n$th`n$tr" | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
+          Write-Host "$th`n$tr"
           Get-ChildItem out/shots -ErrorAction SilentlyContinue | ForEach-Object { Write-Host $_.Name }
           Get-ChildItem out/shots -Filter *-stats.txt -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "== $($_.Name)"; Get-Content $_.FullName }
 
@@ -75,5 +79,6 @@ jobs:
           name: native-spike-${{ matrix.name }}
           path: |
             windows/native-spikes/out/rows.md
+            windows/native-spikes/out/typing.md
             windows/native-spikes/out/shots
           retention-days: 14

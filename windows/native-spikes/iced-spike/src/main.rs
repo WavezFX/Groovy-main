@@ -25,7 +25,7 @@ struct Spike {
 enum Msg {
     Input(String),
     Send,
-    Key(keyboard::Event),
+    Quit,
 }
 
 fn boot() -> Spike {
@@ -40,15 +40,16 @@ fn update(s: &mut Spike, m: Msg) -> Task<Msg> {
             if !s.input.is_empty() {
                 s.typed.push_str(&s.input);
                 s.messages.push((true, std::mem::take(&mut s.input)));
+                // Stats after every send, so the harness can check each typing test.
+                write_stats(VIEWS.load(std::sync::atomic::Ordering::Relaxed), &mut s.updates.clone(), &s.typed);
             }
             Task::none()
         }
-        Msg::Key(keyboard::Event::KeyPressed { key: keyboard::Key::Named(keyboard::key::Named::Escape), .. }) => {
+        Msg::Quit => {
             let all = format!("{}{}", s.typed, s.input);
             write_stats(VIEWS.load(std::sync::atomic::Ordering::Relaxed), &mut s.updates, &all);
             iced::exit()
         }
-        Msg::Key(_) => Task::none(),
     };
     s.updates.push(t.elapsed().as_secs_f32() * 1000.0);
     task
@@ -108,8 +109,14 @@ fn view(s: &Spike) -> Element<'_, Msg> {
 
 static VIEWS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
+// Escape whether or not a widget captured it: a focused text_input captures
+// Escape (to unfocus), so `keyboard::listen` (uncaptured only) never saw it and
+// the spike was killed before writing its stats ("no stats" on CI).
 fn subscription(_: &Spike) -> Subscription<Msg> {
-    keyboard::listen().map(Msg::Key)
+    iced::event::listen_with(|e, _status, _id| match e {
+        iced::Event::Keyboard(keyboard::Event::KeyPressed { key: keyboard::Key::Named(keyboard::key::Named::Escape), .. }) => Some(Msg::Quit),
+        _ => None,
+    })
 }
 
 fn main() -> iced::Result {

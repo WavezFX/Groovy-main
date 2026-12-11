@@ -2,7 +2,11 @@
 # Groovy (Task Manager's private working set, summed over the process and its
 # children, e.g. WebView2's), then drives it like a user: click the input,
 # type (Latin, emoji, Arabic, Hindi through SendInput's Unicode path), send,
-# scroll the log down and up. Report only: it never fails a build.
+# scroll the log down and up. Then the typing tests (docs/plan/RUST_UI_MIGRATION.md):
+# arrow keys, selection, paste, Windows IME composition (Microsoft IME
+# Japanese and Microsoft Pinyin, installed on the runner here) and the emoji
+# panel (Win+.), each checked from the text the spike wrote after its send
+# (SPIKE_STATS `typed`). Report only: it never fails a build.
 #
 #   ./measure.ps1 -Exe spike.exe -Label "win32-d2d" -Out rows.md -Shots shots
 
@@ -37,6 +41,21 @@ public static class Inj {
     var i = new INPUT { type = 1 }; i.ki.scan = c; i.ki.flags = 4; Send(i); i.ki.flags = 6; Send(i);
   }
   public static void Key(ushort vk) { var i = new INPUT { type = 1 }; i.ki.vk = vk; Send(i); i.ki.flags = 2; Send(i); }
+  [DllImport("user32.dll")] static extern uint MapVirtualKeyW(uint c, uint t);
+  // A real key (scan code + extended flag for arrows, Home, End), down or up.
+  public static void KeyEx(ushort vk, bool down) {
+    bool ext = vk == 0x25 || vk == 0x26 || vk == 0x27 || vk == 0x28 || vk == 0x24 || vk == 0x23 || vk == 0x2E || vk == 0x5B;
+    var i = new INPUT { type = 1 }; i.ki.vk = vk; i.ki.scan = (ushort)MapVirtualKeyW(vk, 0);
+    i.ki.flags = (uint)((ext ? 1 : 0) | (down ? 0 : 2)); Send(i);
+  }
+  public static void Tap(ushort vk) { KeyEx(vk, true); KeyEx(vk, false); }
+  public static void Combo(ushort mod1, ushort mod2, ushort vk) {
+    if (mod1 != 0) KeyEx(mod1, true); if (mod2 != 0) KeyEx(mod2, true); Tap(vk);
+    if (mod2 != 0) KeyEx(mod2, false); if (mod1 != 0) KeyEx(mod1, false);
+  }
+  [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr h, uint m, IntPtr w, IntPtr l);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr LoadKeyboardLayoutW(string id, uint flags);
+  [DllImport("input.dll", CharSet = CharSet.Unicode)] public static extern bool InstallLayoutOrTip(string profile, uint flags);
 }
 "@
 
@@ -107,6 +126,67 @@ foreach ($ch in "typing again".ToCharArray()) { [Inj]::Char($ch); Start-Sleep -M
 Start-Sleep -Milliseconds 300
 $typing, $null = Get-Private $proc.Id
 Shot "typed"
+[Inj]::Key(0x0D); Start-Sleep -Milliseconds 300
+
+# ── Typing tests: each one types, sends, and reads back what the spike sent. ──
+function Read-Typed { if (Test-Path $stats) { foreach ($l in Get-Content $stats -Encoding utf8) { if ($l.StartsWith("typed=")) { return $l.Substring(6) } } }; return "" }
+function Type-Text([string]$t) { foreach ($ch in $t.ToCharArray()) { [Inj]::Char($ch); Start-Sleep -Milliseconds 30 } }
+function Sent([scriptblock]$act) {
+  $before = Read-Typed
+  [Inj]::SetForegroundWindow($script:hwnd) | Out-Null
+  & $act
+  [Inj]::Tap(0x0D); Start-Sleep -Milliseconds 500
+  $after = Read-Typed
+  if ($after.Length -ge $before.Length -and $after.StartsWith($before)) { return $after.Substring($before.Length) } else { return "?" }
+}
+function Verdict([string]$name, [string]$got, [bool]$ok) { $v = if ($ok) { "ok" } else { "FAIL" }; Write-Host "typing test $name : $v (got '$got')"; return $v }
+$hasJa = { param($t) $t -match '[\u3040-\u30ff\u4e00-\u9fff]' }
+$hasHan = { param($t) $t -match '[\u4e00-\u9fff]' }
+
+$tests = [ordered]@{}
+$got = Sent { Type-Text "ac"; [Inj]::Tap(0x25); Type-Text "b"; [Inj]::Tap(0x23); Type-Text "d" }
+$tests["arrows"] = Verdict "arrows (ac, Left, b, End, d)" $got ($got -eq "abcd")
+$got = Sent { Type-Text "hello world"; [Inj]::Combo(0x11, 0x10, 0x25); Type-Text "there" }
+$tests["selection"] = Verdict "selection (Ctrl+Shift+Left replaces a word)" $got ($got -eq "hello there")
+$got = Sent { Type-Text "xy"; [Inj]::Tap(0x24); [Inj]::Combo(0x10, 0, 0x23); [Inj]::Tap(0x2E); Type-Text "z" }
+$tests["select+delete"] = Verdict "select all of the line (Home, Shift+End, Delete)" $got ($got -eq "z")
+$clip = "pasted " + [string]::new([char[]](0x65E5,0x672C,0x8A9E)) + " " + [char]::ConvertFromUtf32(0x1F389)
+Set-Clipboard -Value $clip
+$got = Sent { [Inj]::Combo(0x11, 0, 0x56) }
+$tests["paste"] = Verdict "paste (Ctrl+V)" $got ($got -eq $clip)
+
+# IME: install Microsoft IME (Japanese) and Microsoft Pinyin for this user, switch the spike's window to each.
+$jaTip = "0411:{03B5835F-F03C-411B-9CE2-AA23E1171E36}{A76C93D9-5523-4E90-AAFA-4DB112F9AC76}"
+$zhTip = "0804:{81D4E9C9-1D3B-41BC-9E6C-4B40BF79E35E}{FA550B04-5AD7-411F-A5AC-CA038EC515D7}"
+function Use-Layout([string]$klid) {
+  $hkl = [Inj]::LoadKeyboardLayoutW($klid, 1)
+  [Inj]::SetForegroundWindow($script:hwnd) | Out-Null
+  [Inj]::PostMessageW($script:hwnd, 0x0050, [IntPtr]0, $hkl) | Out-Null  # WM_INPUTLANGCHANGEREQUEST
+  Start-Sleep -Milliseconds 800
+}
+function Type-Keys([string]$t) { foreach ($ch in $t.ToUpper().ToCharArray()) { [Inj]::Tap([uint16][char]$ch); Start-Sleep -Milliseconds 40 } }
+foreach ($ime in @(@{ name = "IME ja"; tip = $jaTip; klid = "00000411"; keys = "nihongo"; ok = $hasJa; toggle = 0x19 },
+                   @{ name = "IME zh"; tip = $zhTip; klid = "00000804"; keys = "nihao"; ok = $hasHan; toggle = 0x10 })) {
+  $installed = $false
+  try { $installed = [Inj]::InstallLayoutOrTip($ime.tip, 0) } catch { Write-Host "InstallLayoutOrTip: $_" }
+  Write-Host "$($ime.name): profile installed = $installed"
+  Use-Layout $ime.klid
+  # Compose, convert (Space), commit (Enter); Sent's own Enter sends.
+  $got = Sent { Type-Keys $ime.keys; Start-Sleep -Milliseconds 400; [Inj]::Tap(0x20); Start-Sleep -Milliseconds 600; Shot ("ime-" + $ime.klid); [Inj]::Tap(0x0D); Start-Sleep -Milliseconds 300 }
+  if (-not (& $ime.ok $got)) {
+    # The IME may have started in direct (Latin) input: toggle it on and try once more.
+    Write-Host "$($ime.name): first try gave '$got', toggling the IME on"
+    $got = Sent { [Inj]::Tap($ime.toggle); Start-Sleep -Milliseconds 400; Type-Keys $ime.keys; Start-Sleep -Milliseconds 400; [Inj]::Tap(0x20); Start-Sleep -Milliseconds 600; Shot ("ime2-" + $ime.klid); [Inj]::Tap(0x0D); Start-Sleep -Milliseconds 300 }
+  }
+  $tests[$ime.name] = Verdict "$($ime.name) composition ($($ime.keys))" $got ([bool](& $ime.ok $got))
+}
+Use-Layout "00000409"
+
+# Emoji panel (Win+.): Enter picks the highlighted emoji; then focus back and send.
+$got = Sent { [Inj]::Combo(0x5B, 0, 0xBE); Start-Sleep -Milliseconds 2500; Shot "emoji-panel"; [Inj]::Tap(0x0D); Start-Sleep -Milliseconds 800; [Inj]::SetForegroundWindow($script:hwnd) | Out-Null; Start-Sleep -Milliseconds 300 }
+$tests["emoji panel"] = Verdict "emoji panel (Win+.)" $got ($got -match '[\uD800-\uDBFF]|[\u2600-\u27BF]')
+$typingRow = "| $Label | " + (($tests.Values) -join " | ") + " |"
+$typingRow | Out-File -Append -Encoding utf8 (Join-Path (Split-Path $Out) "typing.md")
 
 # Scroll: 30 notches up, 30 down, over the middle of the log.
 [Inj]::SetCursorPos($r.L + [int]($wpx / 2), $r.T + [int]($hpx / 2)) | Out-Null
@@ -129,7 +209,7 @@ foreach ($id in (Get-Tree $proc.Id | Sort-Object -Descending)) { Stop-Process -I
 
 $s = @{}
 if (Test-Path $stats) { Get-Content $stats -Encoding utf8 | ForEach-Object { $k, $v = $_ -split "=", 2; $s[$k] = $v } }
-$gotText = if ($s["typed"]) { ($s["typed"] -eq ($text + "typing again")) } else { "no stats" }
+$gotText = if ($s["typed"]) { $s["typed"].StartsWith($text + "typing again") } else { "no stats" }
 $frames = if ($s["frames"]) { "$($s['frames']) / $($s['frame_ms_p50']) / $($s['frame_ms_p95']) / $($s['frame_ms_max'])" } else { "n/a" }
 $row = "| $Label | $size | $idle ($nproc proc) | $idleCpu | $typing | $scroll | $after | $peakWs | $activeCpuMs | $frames | $gotText |"
 Write-Host $row

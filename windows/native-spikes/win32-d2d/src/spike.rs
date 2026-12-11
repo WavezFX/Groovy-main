@@ -343,6 +343,7 @@ impl App {
         }
         let s = String::from_utf16_lossy(&std::mem::take(&mut self.input));
         self.typed.push_str(&s);
+        write_stats(self.frames, &mut self.frame_ms.clone(), &self.typed);
         self.push(true, false, &s)?;
         self.target = self.max_scroll();
         self.scroll = self.target;

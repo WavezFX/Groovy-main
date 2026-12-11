@@ -44,9 +44,9 @@ const M=[{}], CODE={}, AFTER={}; const log=document.getElementById('log'), inp=d
 function add(me,t){{const d=document.createElement('div');d.className='cap b '+(me?'me':'him');d.textContent=t;if(/[֐-ࣿ]/.test(t))d.dir='rtl';log.append(d);}}
 M.forEach(([me,t],i)=>{{add(me,t);if(i===AFTER){{const p=document.createElement('pre');p.className='cap';p.textContent=CODE;log.append(p);}}}});
 log.scrollTop=log.scrollHeight;
-function send(){{if(!inp.value)return;typed+=inp.value;add(true,inp.value);inp.value='';log.scrollTop=log.scrollHeight;}}
+function send(){{if(!inp.value)return;typed+=inp.value;add(true,inp.value);window.ipc.postMessage('s'+typed);inp.value='';log.scrollTop=log.scrollHeight;}}
 document.getElementById('send').onclick=send;
-addEventListener('keydown',e=>{{if(e.key==='Enter')send();if(e.key==='Escape')window.ipc.postMessage(typed+inp.value);}});
+addEventListener('keydown',e=>{{if(e.key==='Enter')send();if(e.key==='Escape')window.ipc.postMessage('q'+typed+inp.value);}});
 </script>"#, list.join(","), js(CODE), CODE_AFTER)
 }
 
@@ -69,8 +69,12 @@ fn main() -> wry::Result<()> {
         .with_transparent(true)
         .with_html(page())
         .with_ipc_handler(|req| {
-            write_stats(0, &mut Vec::new(), req.body());
-            std::process::exit(0);
+            // 's' after every send (the harness checks each typing test), 'q' on Escape.
+            let (kind, typed) = req.body().split_at(1);
+            write_stats(0, &mut Vec::new(), typed);
+            if kind == "q" {
+                std::process::exit(0);
+            }
         })
         .build(&window)?;
     event_loop.run(move |event, _, flow| {

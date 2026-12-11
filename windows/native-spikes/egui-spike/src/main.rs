@@ -83,6 +83,7 @@ impl eframe::App for Spike {
         if (send.clicked() || submit) && !self.input.is_empty() {
             self.typed.push_str(&self.input);
             self.messages.push((true, std::mem::take(&mut self.input)));
+            write_stats(self.frames, &mut self.frame_ms.clone(), &self.typed);
             field.request_focus();
         }
 
