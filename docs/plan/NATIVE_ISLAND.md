@@ -1,5 +1,7 @@
 # Native island (prototype, 27 Nov 2026)
 
+> **Superseded by Rust UI stage 1** (`RUST_UI_MIGRATION.md`, 11 Dec 2026): the pill is now the capsule look's Pill, with Groovy's face, the living minis, Windows' blur and pill moving, behind Settings → Island → "Native island (preview)". The stack table below was the prototype's; the migration's measured choice is in that file.
+
 Branch `groovy-ai-native-island`. **Off by default:** only `groovy.exe --native-island` uses it. Without the flag the shipped app behaves exactly as before.
 
 ## Why
