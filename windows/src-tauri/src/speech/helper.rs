@@ -15,12 +15,20 @@
 //!
 //! If a helper cannot start, the engine runs in this process as before, so no
 //! feature depends on the helper. Unit tests always run in-process.
+//!
+//! Listen → release → speak (Dec 2026, the 300 MB peak): the two helpers are never
+//! both at their peak at once. Before one of them is asked to work, the other, if
+//! it is idle, hands its working set back to Windows (EmptyWorkingSet on its
+//! process): the speech model's pages go before the voice speaks, the voice's
+//! before the next words are heard. Nothing is unloaded: the pages come back as
+//! soft faults when that helper works again (the cost is logged), so wake words,
+//! dictation, calls and both offline voices work as before.
 
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
@@ -44,6 +52,29 @@ impl Kind {
         match self {
             Kind::Stt => "stt",
             Kind::Tts => "tts",
+        }
+    }
+
+    fn other(self) -> Kind {
+        match self {
+            Kind::Stt => Kind::Tts,
+            Kind::Tts => Kind::Stt,
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Kind::Stt => "speech helper",
+            Kind::Tts => "voice helper",
+        }
+    }
+
+    fn released(self) -> &'static AtomicBool {
+        static STT: AtomicBool = AtomicBool::new(false);
+        static TTS: AtomicBool = AtomicBool::new(false);
+        match self {
+            Kind::Stt => &STT,
+            Kind::Tts => &TTS,
         }
     }
 }
@@ -228,6 +259,7 @@ fn spawn(kind: Kind) -> Option<Running> {
         Ok(mut child) => {
             let stdin = child.stdin.take()?;
             let stdout = BufReader::new(child.stdout.take()?);
+            kind.released().store(false, Ordering::Relaxed);
             crate::log::line(format!("speech helper ({}) spawned, pid {}", kind.name(), child.id()));
             Some(Running { child, stdin, stdout })
         }
@@ -238,10 +270,57 @@ fn spawn(kind: Kind) -> Option<Running> {
     }
 }
 
+/// Hands a helper's working set back to Windows (its pages come back on use).
+#[cfg(windows)]
+fn trim_child(child: &Child) {
+    use std::os::windows::io::AsRawHandle;
+    use windows::Win32::Foundation::HANDLE;
+    use windows::Win32::System::ProcessStatus::EmptyWorkingSet;
+    // std's process handle has full access, so no second OpenProcess is needed.
+    unsafe {
+        let _ = EmptyWorkingSet(HANDLE(child.as_raw_handle() as _));
+    }
+}
+
+#[cfg(not(windows))]
+fn trim_child(_child: &Child) {}
+
+fn mb(v: Option<f64>) -> String {
+    v.map_or("?".into(), |v| format!("{v:.1}"))
+}
+
+/// Listen → release → speak: before `kind` works, the other helper, if it is
+/// running and idle, gives its working set back. A busy one (its lock is held,
+/// e.g. dictation while a call's voice speaks) is left alone. Once per idle spell.
+fn release_other(kind: Kind) {
+    let other = kind.other();
+    let Ok(mut g) = slot(other).try_lock() else {
+        if !other.released().load(Ordering::Relaxed) {
+            crate::log::line(format!("memory: listen → release → speak: {} busy, not released before the {} works", other.label(), kind.label()));
+        }
+        return;
+    };
+    let Some(r) = g.as_mut() else { return };
+    if r.child.try_wait().ok().flatten().is_some() || other.released().swap(true, Ordering::Relaxed) {
+        return;
+    }
+    let pid = r.child.id();
+    let before = crate::resources::ceiling::process_mb(pid);
+    let t = Instant::now();
+    trim_child(&r.child);
+    let ms = t.elapsed().as_millis();
+    let after = crate::resources::ceiling::process_mb(pid);
+    crate::log::line(format!("memory: listen → release → speak: {} released before the {} works: {} → {} MB in {ms} ms", other.label(), kind.label(), mb(before), mb(after)));
+}
+
 /// One request and its answer. A helper that has exited (idle) or died is started
 /// again once. None: no helper could answer (the caller then works in-process).
 fn call(kind: Kind, head: Value, body: &[u8]) -> Option<(Value, Vec<u8>)> {
+    release_other(kind);
     let mut g = slot(kind).lock().unwrap_or_else(|e| e.into_inner());
+    // Was this helper's working set handed back while the other one worked?
+    let was_released = kind.released().swap(false, Ordering::Relaxed) && g.is_some();
+    let t = Instant::now();
     for _ in 0..2 {
         if g.as_mut().is_none_or(|r| r.child.try_wait().ok().flatten().is_some()) {
             *g = spawn(kind);
@@ -250,6 +329,16 @@ fn call(kind: Kind, head: Value, body: &[u8]) -> Option<(Value, Vec<u8>)> {
         let sent = write_frame(&mut r.stdin, head.clone(), body).is_ok();
         if sent {
             if let Some(answer) = read_frame(&mut r.stdout) {
+                if was_released {
+                    let now = crate::resources::ceiling::process_mb(r.child.id());
+                    crate::log::line(format!(
+                        "memory: listen → release → speak: {} ({}) answered in {} ms after its release, {} MB now",
+                        kind.label(),
+                        head["op"].as_str().unwrap_or("?"),
+                        t.elapsed().as_millis(),
+                        mb(now)
+                    ));
+                }
                 return Some(answer);
             }
         }
@@ -272,9 +361,9 @@ pub fn is_running(kind: Kind) -> bool {
 /// What a helper process runs, by its pid (for the memory meter): None if it isn't one.
 #[cfg_attr(not(windows), allow(dead_code))]
 pub fn label(pid: u32) -> Option<&'static str> {
-    for (kind, name) in [(Kind::Stt, "speech helper"), (Kind::Tts, "voice helper")] {
+    for kind in [Kind::Stt, Kind::Tts] {
         if slot(kind).try_lock().ok().and_then(|g| g.as_ref().map(|r| r.child.id())) == Some(pid) {
-            return Some(name);
+            return Some(kind.label());
         }
     }
     None
@@ -315,6 +404,8 @@ pub fn whisper(model: &str, language: Option<&str>, pcm: &[f32], wake: bool) -> 
 /// The offline voice `which` ("light" or "kokoro"), in its helper. Outer None:
 /// the helper is unavailable (use this process).
 pub fn speak(which: &str, text: &str, gender: &str, speed: f32) -> Option<Option<Vec<u8>>> {
+    // The speech model's pages go first, so the room made below counts without them.
+    release_other(Kind::Tts);
     if !is_running(Kind::Tts) {
         let mb = if which == "kokoro" { crate::resources::ceiling::KOKORO_MB } else { crate::resources::ceiling::LIGHT_MB };
         crate::resources::ceiling::make_room("voice", mb);

@@ -1131,6 +1131,27 @@ mod timings {
         let mut p7: Vec<f64> = p6_sum.iter().map(|v| v + 0.5).collect();
         p7.sort_by(|a, b| a.total_cmp(b));
         say(format!("P7 end of speech to first sound, stub brain 500 ms: {:.2} s p50 (target at most 2.5 s)", p7[p7.len() / 2]));
+        // Listen → release → speak (Dec 2026, speech/helper.rs): before each model works, the
+        // other's pages are handed back to Windows, so they fault back in on use. Here both
+        // models share one process, so both are trimmed each time: an upper bound on the cost.
+        let mut p6r = Vec::new();
+        for _ in 0..3 {
+            let t = Instant::now();
+            crate::resources::ceiling::give_back();
+            let heard = crate::voice::transcribe_blocking(crate::voice::DEFAULT_MODEL, Some("en"), &clip("hey-groovy-time.wav")).unwrap();
+            let transcript = t.elapsed().as_secs_f64();
+            let t = Instant::now();
+            crate::resources::ceiling::give_back();
+            crate::speech::tts::offline_at(crate::speech::tts::Offline::Light, "It's a quarter past three,", "female", 1.0).expect("the light voice speaks");
+            let clause = t.elapsed().as_secs_f64();
+            assert!(heard.to_lowercase().contains("time"), "{heard}");
+            p6r.push((transcript, clause));
+        }
+        let p6r_sum: Vec<f64> = p6r.iter().map(|(a, b)| a + b).collect();
+        say(format!("P6 with listen → release → speak (pages handed back before each step; upper bound): {} s (transcript + first clause: {})", p6r_sum.iter().map(|v| format!("{v:.2}")).collect::<Vec<_>>().join(", "), p6r.iter().map(|(a, b)| format!("{a:.2}+{b:.2}")).collect::<Vec<_>>().join(", ")));
+        let mut p7r: Vec<f64> = p6r_sum.iter().map(|v| v + 0.5).collect();
+        p7r.sort_by(|a, b| a.total_cmp(b));
+        say(format!("P7 with listen → release → speak, stub brain 500 ms: {:.2} s p50 (target at most 2.5 s)", p7r[p7r.len() / 2]));
         // Kept for CI's log and artifact: groovy-timings.txt in the temp folder.
         let _ = std::fs::write(std::env::temp_dir().join("groovy-timings.txt"), lines.join("\n"));
     }
