@@ -211,6 +211,11 @@ pub fn give_back() {
     os::give_back();
 }
 
+/// One process's private working set in MB (Task Manager's Memory column; None off Windows).
+pub fn process_mb(pid: u32) -> Option<f64> {
+    os::private_working_set(pid)
+}
+
 /// Round 4F item 8: a window (Settings, the desktop Groovy) was destroyed.
 /// Once its renderer has had time to exit, groovy.exe compacts its heaps and
 /// hands back what the window used, and the log says what is left, so CI can
@@ -478,6 +483,10 @@ mod os {
     }
 
     pub fn give_back() {}
+
+    pub(super) fn private_working_set(_pid: u32) -> Option<f64> {
+        None
+    }
 }
 
 #[cfg(test)]
