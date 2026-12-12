@@ -167,6 +167,10 @@ try {
   $homeOpen = Wait-Log "native home: open" 1 15
   Start-Sleep -Seconds 3
   $mbHome, $nHome = Get-Mb $proc.Id
+  # At rest (the cursor still on it, nothing changing) the home draws nothing: its CPU over 10 s.
+  $c0 = Get-CpuSeconds $proc.Id; $t0 = Get-Date
+  Start-Sleep -Seconds 10
+  $cpuHome = [math]::Round(100.0 * ((Get-CpuSeconds $proc.Id) - $c0) / (((Get-Date) - $t0).TotalSeconds * [Environment]::ProcessorCount), 3)
   $hw = Get-Home
   Write-Host ("native home: {0}, visible {1}, {2},{3} to {4},{5}" -f $homeOpen, $hw.visible, $hw.rect.Left, $hw.rect.Top, $hw.rect.Right, $hw.rect.Bottom)
   Shot "2-home.png" $hw.rect
@@ -181,7 +185,7 @@ try {
   Start-Sleep -Seconds 10
   $mbAfterHome, $nAfterHome = Get-Mb $proc.Id
   Write-Host "native home folded: $folded; native pill visible: $((Get-Pill).visible)"
-  $rows += "| native home open (no WebView2) | $mbHome ($nHome proc) | | |"
+  $rows += "| native home open (no WebView2) | $mbHome ($nHome proc) | | $cpuHome |"
   $rows += "| pill again, 10 s after the home folded | $mbAfterHome ($nAfterHome proc) | | |"
 
   # The grown cards aren't native yet: the Mail tile opens the web island on its card.
