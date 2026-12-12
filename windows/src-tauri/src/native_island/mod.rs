@@ -12,6 +12,7 @@
 // same way, and are delivered once its page has drawn.
 
 pub mod draw;
+pub mod home;
 pub mod life;
 pub mod tasks;
 #[cfg(windows)]

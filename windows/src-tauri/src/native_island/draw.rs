@@ -460,6 +460,23 @@ fn posed(cx: f32, cy: f32, d: f32, body: (f32, f32, f32, f32), unit: f32) -> Rec
     Rect { x: cx + dx * unit - w / 2.0, y: bottom - h, w, h }
 }
 
+/// Groovy's face, `d` device px tall, centred on `at`: his halo (kept inside
+/// `clip`), the pillow body and his eyes, posed. The pill's face is FACE_D
+/// logical px; anything bigger (the native home's "Up next") scales with it.
+pub fn groovy(c: &mut Canvas, at: (f32, f32), d: f32, palette: &Palette, pose: &Pose, clip: Rect) {
+    let (fx, fy) = at;
+    let k = d / FACE_D;
+    c.glow(fx, fy, d * 0.95, palette.glow.alpha(0.32), clip);
+    let b = posed(fx, fy, d, pose.body, k);
+    c.squircle_grad(b, b.w * 0.4, b.h * 0.4, palette.body_top, palette.body_bottom);
+    let eye_y = b.y + b.h * 0.48 + pose.gaze.1 * 1.6 * k;
+    let eye_ry = (2.6 * k * (1.0 - pose.shut)).max(0.3 * k);
+    for side in [-1.0f32, 1.0] {
+        let ex = b.x + b.w / 2.0 + side * 3.7 * k * pose.body.2 + pose.gaze.0 * 2.2 * k;
+        c.ellipse(ex, eye_y, 1.7 * k, eye_ry, palette.ink);
+    }
+}
+
 pub fn draw(c: &mut Canvas, s: &Scene) -> Layout {
     c.clear();
     let l = layout(s.open, s.scale, s.minis.len(), s.anchor);
@@ -470,16 +487,7 @@ pub fn draw(c: &mut Canvas, s: &Scene) -> Layout {
     let k = s.scale;
 
     // Groovy: his halo, the pillow body (top to bottom gradient), his eyes.
-    let (fx, fy) = l.face;
-    c.glow(fx, fy, l.face_d * 0.95, s.palette.glow.alpha(0.32), inside);
-    let b = posed(fx, fy, l.face_d, s.face.body, k);
-    c.squircle_grad(b, b.w * 0.4, b.h * 0.4, s.palette.body_top, s.palette.body_bottom);
-    let eye_y = b.y + b.h * 0.48 + s.face.gaze.1 * 1.6 * k;
-    let eye_ry = (2.6 * k * (1.0 - s.face.shut)).max(0.3 * k);
-    for side in [-1.0f32, 1.0] {
-        let ex = b.x + b.w / 2.0 + side * 3.7 * k * s.face.body.2 + s.face.gaze.0 * 2.2 * k;
-        c.ellipse(ex, eye_y, 1.7 * k, eye_ry, s.palette.ink);
-    }
+    groovy(c, l.face, l.face_d, &s.palette, &s.face, inside);
 
     // The little Groovys.
     for (m, &(mx, my)) in s.minis.iter().zip(l.minis.iter()) {
