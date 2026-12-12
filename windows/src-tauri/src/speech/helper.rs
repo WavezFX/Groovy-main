@@ -69,6 +69,17 @@ impl Kind {
         }
     }
 
+    /// The other helper asked for this one's pages while it was busy: it hands
+    /// them back as soon as its job is done (`release_after_work`).
+    fn pending(self) -> &'static AtomicBool {
+        static STT: AtomicBool = AtomicBool::new(false);
+        static TTS: AtomicBool = AtomicBool::new(false);
+        match self {
+            Kind::Stt => &STT,
+            Kind::Tts => &TTS,
+        }
+    }
+
     fn released(self) -> &'static AtomicBool {
         static STT: AtomicBool = AtomicBool::new(false);
         static TTS: AtomicBool = AtomicBool::new(false);
@@ -291,12 +302,14 @@ fn mb(v: Option<f64>) -> String {
 
 /// Listen → release → speak: before `kind` works, the other helper, if it is
 /// running and idle, gives its working set back. A busy one (its lock is held,
-/// e.g. dictation while a call's voice speaks) is left alone. Once per idle spell.
+/// e.g. dictation while a call's voice speaks) finishes its job first and then
+/// hands its pages back (`pending`; the 310 MB peak of build 48859120515 was a
+/// dictation that ended while the call's voice worked, its 134 MB kept). Once per idle spell.
 fn release_other(kind: Kind) {
     let other = kind.other();
     let Ok(mut g) = slot(other).try_lock() else {
-        if !other.released().load(Ordering::Relaxed) {
-            crate::log::line(format!("memory: listen → release → speak: {} busy, not released before the {} works", other.label(), kind.label()));
+        if !other.released().load(Ordering::Relaxed) && !other.pending().swap(true, Ordering::Relaxed) {
+            crate::log::line(format!("memory: listen → release → speak: {} busy, released once its job is done (the {} works)", other.label(), kind.label()));
         }
         return;
     };
@@ -329,6 +342,7 @@ fn call(kind: Kind, head: Value, body: &[u8]) -> Option<(Value, Vec<u8>)> {
         let sent = write_frame(&mut r.stdin, head.clone(), body).is_ok();
         if sent {
             if let Some(answer) = read_frame(&mut r.stdout) {
+                release_after_work(kind, r);
                 if was_released {
                     let now = crate::resources::ceiling::process_mb(r.child.id());
                     crate::log::line(format!(
@@ -348,6 +362,28 @@ fn call(kind: Kind, head: Value, body: &[u8]) -> Option<(Value, Vec<u8>)> {
         }
     }
     None
+}
+
+/// The other helper asked for this one's pages while it worked: now that the
+/// job is done, they go back to Windows if the other is still there.
+fn release_after_work(kind: Kind, r: &Running) {
+    if !after_work(kind.pending().swap(false, Ordering::Relaxed), is_running(kind.other())) {
+        return;
+    }
+    kind.released().store(true, Ordering::Relaxed);
+    let pid = r.child.id();
+    let before = crate::resources::ceiling::process_mb(pid);
+    let t = Instant::now();
+    trim_child(&r.child);
+    let ms = t.elapsed().as_millis();
+    let after = crate::resources::ceiling::process_mb(pid);
+    crate::log::line(format!("memory: listen → release → speak: {} released after its job, the {} works: {} → {} MB in {ms} ms", kind.label(), kind.other().label(), mb(before), mb(after)));
+}
+
+/// Whether a helper just done with its job hands its pages back: only if the
+/// other asked meanwhile and is still running.
+fn after_work(asked: bool, other_running: bool) -> bool {
+    asked && other_running
 }
 
 /// A helper of this kind is running (its model may be loaded).
@@ -417,6 +453,19 @@ pub fn speak(which: &str, text: &str, gender: &str, speed: f32) -> Option<Option
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_busy_helper_hands_its_pages_back_once_its_job_is_done_if_the_other_still_works() {
+        assert!(after_work(true, true), "dictation ended while the call's voice works: released now");
+        assert!(!after_work(true, false), "the voice is gone already: nothing to make room for");
+        assert!(!after_work(false, true), "nobody asked");
+        // Asked once: the flag is taken by the first job that ends.
+        let k = Kind::Stt;
+        k.pending().store(true, Ordering::Relaxed);
+        assert!(k.pending().swap(false, Ordering::Relaxed));
+        assert!(!k.pending().swap(false, Ordering::Relaxed));
+        assert_eq!(k.other().other(), k);
+    }
 
     #[test]
     fn frames_and_transcripts_round_trip() {
