@@ -4,6 +4,49 @@ Status words used below: **implemented** (code merged, unit-tested),
 **CI-verified** (built and smoke-tested on a Windows runner), **unverified**
 (written, not exercised end to end yet).
 
+## Unreleased — repository clean-up (9 Dec 2026, branch `groovy-ai-cleanup`)
+
+No feature removed. What went, one line each with the reason (everything stays in git history):
+
+- `FIXES_ROUND1.md`: every item ticked in WORK_QUEUE.md (in git history)
+- `FIXES_ROUND2.md`: every item ticked in WORK_QUEUE.md (in git history)
+- `FIXES_ROUND3.md`: every item ticked in WORK_QUEUE.md (in git history)
+- `FIXES_ROUND3B.md`: every item ticked in WORK_QUEUE.md (in git history)
+- `FIXES_ROUND3C.md`: every item ticked in WORK_QUEUE.md (in git history)
+- `FIXES_ROUND3E.md`: every item ticked in WORK_QUEUE.md (in git history)
+- `FIXES_ROUND3F.md`: every item ticked in WORK_QUEUE.md (in git history)
+- `FIXES_ROUND3G.md`: every item ticked in WORK_QUEUE.md (in git history)
+- `FIXES_ROUND3H.md`: every item ticked in WORK_QUEUE.md (in git history)
+- `FIXES_ROUND3I.md`: every item ticked in WORK_QUEUE.md (in git history)
+- `FIXES_ROUND3K.md`: every item ticked in WORK_QUEUE.md (in git history)
+- `FIXES_ROUND3L.md`: every item ticked in WORK_QUEUE.md (in git history)
+- `FIXES_ROUND3M.md`: every item ticked in WORK_QUEUE.md (in git history)
+- `FIXES_ROUND4.md`: every item ticked in WORK_QUEUE.md (in git history)
+- `FIXES_ROUND4C.md`: every item ticked in WORK_QUEUE.md (in git history)
+- `FIXES_ROUND5.md`: every item ticked in WORK_QUEUE.md (in git history)
+- `FIXES_ROUND6.md`: every item ticked in WORK_QUEUE.md (in git history)
+- `FIXES_ROUND7.md`: every item ticked in WORK_QUEUE.md (in git history)
+- `FIXES_ROUND8.md`: every item ticked in WORK_QUEUE.md (in git history)
+- `docs/prompts/NEXT_OPUS.md`, `docs/prompts/NEXT_SONNET_4.md`: session prompts for finished rounds
+- `docs/plans/DISCORD.md`, `docs/plans/MESSAGING.md`: plans for rounds 6 and 7, both done
+- `docs/design/island-round3/built/*.png` (7 files, 2.6 MB): 16 Oct renders, nothing current links them
+- STATUS.md: finished sections condensed into a History table with commit refs (703 to 420 lines); WORK_QUEUE.md: done rounds one line each with commits (252 to 98 lines)
+- TS (knip with the four HTML entries): 4 dead exports removed (`FROST_HAZE`, `easeOutCubic`, `accountPill` and its two strings, `lookPending` and its write-only flag); knip found no unused file or dependency
+- CSS: 8 rules whose classes nothing builds (`.audit-row` x3, `.home-music-ctl`, `.hub-i-face`, `.hub-i-swatch` x2, `.hub-i-gap`, `.hub-w-rule*` x3), the unused `hub-unfold` keyframes and `--cyan/--indigo/--pink` colours
+- i18n: 214 of the Mac catalog's 419 strings (`src/i18n/strings.json`) that no Windows code, test or script names, in all ten languages; `extra.json` was already exact (its test fails on an unused key)
+- Rust/Tauri: 3 registered commands no window's capability allows (refused at run time): `quit_app`, `music_playlist_rename` (with `rename_playlist`), `studio_remove_workspace`; 19 Bridge wrappers nothing calls (`quit`, `musicPlaylistRename`, the 17 `studio*` ones the Studio window bypasses with its own `invoke`) and their 5 types. cargo machete: no unused crate; every other `allow(dead_code)` is per-platform or test-only and stays
+- Kept on purpose: the round briefs with open items (3D, 3J, 3N, 4A, 4B, 4D, 4E, 4F), `HANDOVER.md` (the spec and `docs/LICENSING.md` cite it), the research notes, every script (each is used by CI, `package.json` or a doc), every font and icon the build or packaging lists, the per-platform `allow(dead_code)`s and the router plugin slot.
+
+| Measure | Before (`36b1dae`) | After |
+|---|---|---|
+| Island JS / CSS (`vite build`) | 234,600 / 61,441 B | 234,568 / 61,305 B |
+| Settings JS / CSS | 130,844 / 72,608 B | 130,844 / 71,837 B |
+| All page assets (incl. the ten language chunks) | 3,736,351 B | 3,553,820 B |
+| Translation strings (Mac catalog + Windows) | 419 + 2,195 | 205 + 2,195 |
+| Lines of TS / Rust / CSS (non-blank) | 39,078 / 71,054 / 6,668 | 39,025 / 71,028 / 6,645 |
+| Markdown files / lines | 66 / 6,118 | 44 / 4,233 |
+| `groovy.exe`, Setup, MSI (Windows CI) | 37,110,272 / 11,809,345 / 16,089,088 B | CI_AFTER |
+
 ## 0.6.0 — Groovy AI
 
 ### Phase 1 — stabilisation and Windows build

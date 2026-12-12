@@ -46,6 +46,10 @@ unit-tested), **CI-verified** (built and run on a Windows runner),
 - **Ready for the owner:** the wake phrases are "Groovy" (first word only), "Hey Groovy", "Yo Groovy" (Settings → Voice shows all three). Where words go after the wake: Settings → Voice → engine (local or "LiveKit conversation"; `wakeAction` is not built). **Speech mode:** Settings → Dictation → Recognition → "Cloud speech first" (off = on this PC, the new default). **Voice mode:** Settings → Speaking → Answers → "Where his voice is made" (On this PC / Cloud voice; picking Fish Audio or ElevenLabs also turns Cloud on). To test on Windows: a fresh install with a Deepgram key still dictates on the PC; with the network off he speaks with the light voice; a LiveKit Cloud project: Test connection, then "Hey Groovy" → room, "okay bye" → leaves.
 - Left from 4B: item 1's P5 on Windows (7–8 of 10) and the given-name wake (owner to confirm); item 4 (P2–P7); item 7's numbers.
 
+## Clean-up (branch groovy-ai-cleanup, 9 Dec 2026)
+- [x] Finished round briefs, prompts and plans deleted; this file and WORK_QUEUE.md condensed (History table below). List and before/after sizes: `CHANGELOG.md`, "Repository clean-up".
+- [x] Dead code measured with tools: knip (4 exports), CSS scan (8 rules, 1 keyframes, 3 colours), i18n (214 Mac strings), capabilities vs commands (3 commands no window may call, 19 unused Bridge wrappers), cargo machete (nothing). Windows build: see CHANGELOG.
+
 ## Island UX (branch groovy-ai-island-ux, 2 Dec 2026): done, unit-tested; Windows build pending
 - [x] 1. Paging: a grown tile (Spotify…) no longer traps page 1. Cause: `turn()` and the wheel returned early while grown and the dots were hidden. Dots stay, dot/wheel/swipe/←→/PgUp/PgDn fold and turn. Test: `tests/island-ux.test.mjs`.
 - [x] 2. Island depth: Settings → Island → Compact / Normal / Tall (`islandDepth`), live; cap from the island's own screen (CSS px, DPI applied); Rust window ceiling 720 px and ≤ 60 % of the monitor. Normal = today's sizes, so RAM unchanged unless Tall is chosen.
