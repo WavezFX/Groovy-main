@@ -21,6 +21,12 @@ fn system() -> Option<(u32, u32)> {
     Some((sys.global_cpu_usage().round() as u32, mem.round() as u32))
 }
 
+/// The next reminder with a time (views/tiles.ts: the earliest undone one): text and due, unix ms.
+pub fn next_reminder() -> Option<(String, i64)> {
+    let list = crate::tasks::task_list(false).ok()?;
+    list.into_iter().filter(|t| !t.done && t.due_at.is_some()).min_by_key(|t| t.due_at).map(|t| (t.text, t.due_at.unwrap_or(0) * 1000))
+}
+
 /// Everything the tiles show now. `agents_busy`: the agents at work (the pill's task minis).
 pub fn gather(agents_busy: usize) -> Facts {
     let player = crate::spotify::known();
@@ -29,6 +35,7 @@ pub fn gather(agents_busy: usize) -> Facts {
         spotify_installed: player.as_ref().is_some_and(|p| p.installed || p.running) || crate::spotify::spotify_installed(),
         inboxes: crate::mail::unread_summary(),
         agents_busy,
+        reminder: next_reminder().map(|r| r.0),
         system: system(),
         ..Facts::default()
     }

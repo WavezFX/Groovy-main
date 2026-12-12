@@ -130,7 +130,8 @@ mod os {
         let Some((centre, area, scale)) = crate::island::native_spot(app) else { return false };
         let scale = scale as f32;
         let (now, hour, offset_ms) = local_now();
-        let next = model::up_next(&model::UpNextInput { now, hour, offset_ms, ..Default::default() });
+        let reminder = super::facts::next_reminder();
+        let next = model::up_next(&model::UpNextInput { now, hour, offset_ms, reminder, ..Default::default() });
         let look = Look { blur: false, backdrop: Backdrop::parse(&s.island_backdrop), accent: accent(&s.groovy_look), palette: crate::native_island::draw::palette(&s.groovy_look) };
         let tiles = model::tiles_of(&s.island_tiles);
         *BUILT_FROM.lock().unwrap() = key(&s);
