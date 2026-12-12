@@ -222,7 +222,7 @@ export function openFromNative(host: ShortcutHost, what: string, resume: () => v
   if ((NATIVE_OPENS_CARDS as readonly string[]).includes(what)) {
     State.homeExpanded = what as (typeof NATIVE_OPENS_CARDS)[number];
     host.alert("home");
-  } else if (what === "overview" || what === "home" || what === "prompt" || what === "settings") {
+  } else if (what === "overview" || what === "home" || what === "prompt" || what === "settings" || what === "upload") {
     host.alert(what);
   } else if (what === "call") {
     call();

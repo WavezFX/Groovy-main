@@ -58,6 +58,7 @@ pub struct Config {
     pub next: UpNext,
     pub actions: Vec<String>,
     pub style: String,
+    pub muted: bool,
     pub on_input: Rc<dyn Fn(Input)>,
 }
 
@@ -65,6 +66,9 @@ pub struct Config {
 const LEAVE_MS: u32 = 700;
 /// A cut tile's tooltip after the cursor rests this long on it.
 const TIP_MS: u32 = 450;
+/// A screen reader's click, posted from AccessKit's thread: wparam is the target (`a11y_code`).
+const WM_A11Y: u32 = 0x8000 + 41;
+const WM_GETOBJECT: u32 = 0x003D;
 const LEAVE: usize = 1;
 const TIP: usize = 2;
 
@@ -181,10 +185,83 @@ struct State {
     tracking: bool,
     pressed: bool,
     frames: u64,
+    /// UI Automation (AccessKit): made with the window, active once a screen reader asks.
+    adapter: Option<accesskit_windows::Adapter>,
 }
 
 thread_local! {
     static STATE: RefCell<Option<State>> = const { RefCell::new(None) };
+    /// UI Automation events from the last tree update, raised once the state is released.
+    static EVENTS: RefCell<Vec<accesskit_windows::QueuedEvents>> = const { RefCell::new(Vec::new()) };
+}
+
+fn raise_events() {
+    let queued: Vec<_> = EVENTS.with(|e| e.borrow_mut().drain(..).collect());
+    for q in queued {
+        q.raise();
+    }
+}
+
+fn a11y_code(t: super::a11y::Target) -> usize {
+    use super::a11y::Target::*;
+    match t {
+        Nav(i) => 0x100 + i,
+        Action(i) => 0x200 + i,
+        Cell(i) => 0x300 + i,
+        Dot(p) => 0x400 + p,
+    }
+}
+
+fn a11y_hit(code: usize) -> Hit {
+    match code >> 8 {
+        1 => Hit::Nav(code & 0xff),
+        2 => Hit::Action(code & 0xff),
+        3 => Hit::Cell(code & 0xff),
+        4 => Hit::Dot(code & 0xff),
+        _ => Hit::Outside,
+    }
+}
+
+/// A screen reader's click: posted to the window's thread, which acts on it as on a mouse click.
+struct Actions(isize);
+
+impl accesskit::ActionHandler for Actions {
+    fn do_action(&mut self, r: accesskit::ActionRequest) {
+        if r.action != accesskit::Action::Click {
+            return;
+        }
+        if let Some(t) = super::a11y::target(r.target_node) {
+            unsafe {
+                let _ = windows::Win32::UI::WindowsAndMessaging::PostMessageW(Some(HWND(self.0 as _)), WM_A11Y, WPARAM(a11y_code(t)), LPARAM(0));
+            }
+        }
+    }
+}
+
+/// The tree as it is now, for the screen reader's first look.
+struct Initial(Option<accesskit::TreeUpdate>);
+
+impl accesskit::ActivationHandler for Initial {
+    fn request_initial_tree(&mut self) -> Option<accesskit::TreeUpdate> {
+        self.0.take()
+    }
+}
+
+fn a11y_tree(s: &State) -> accesskit::TreeUpdate {
+    let (faces, idx, pages) = s.page_cells();
+    let add = idx.iter().position(|i| i.is_none());
+    super::a11y::tree(&super::a11y::View {
+        scale: s.cfg.scale,
+        rtl: s.cfg.rtl,
+        muted: s.cfg.muted,
+        next: (&s.cfg.next.label, &s.cfg.next.title, &s.cfg.next.detail),
+        actions: &s.cfg.actions,
+        buttons: &s.buttons,
+        cells: &faces,
+        add,
+        page: s.page.min(pages - 1),
+        pages,
+    })
 }
 
 fn with<R>(f: impl FnOnce(&mut State) -> R) -> Option<R> {
@@ -257,6 +334,8 @@ pub fn open(cfg: Config, facts: Facts, pos: (i32, i32)) -> bool {
             tracking: false,
             pressed: false,
             frames: 0,
+            // Never made inside WM_GETOBJECT (AccessKit's rule): here, with the window.
+            adapter: Some(accesskit_windows::Adapter::new(accesskit_windows::HWND(hwnd.0), false, Actions(hwnd.0 as isize))),
         };
         STATE.with(|s| *s.borrow_mut() = Some(state));
         with(|s| render(s));
@@ -292,6 +371,16 @@ pub fn set_facts(f: Facts) {
             unsafe { render(s) };
         }
     });
+    raise_events();
+}
+
+/// Groovy's sounds were switched on or off from the nav.
+pub fn set_muted(muted: bool) {
+    with(|s| {
+        s.cfg.muted = muted;
+        unsafe { render(s) };
+    });
+    raise_events();
 }
 
 unsafe fn track(s: &mut State) {
@@ -318,8 +407,14 @@ unsafe fn render(s: &mut State) {
         pages,
         hover: s.hover,
         tooltip: s.tooltip,
+        muted: s.cfg.muted,
     };
     s.buttons = paint::paint(&mut s.canvas, &scene, &mut s.text);
+    // The screen reader's tree follows what is drawn (only once one has asked).
+    let tree = a11y_tree(s);
+    if let Some(events) = s.adapter.as_mut().and_then(|a| a.update_if_active(|| tree)) {
+        EVENTS.with(|e| e.borrow_mut().push(events));
+    }
     std::ptr::copy_nonoverlapping(s.canvas.px.as_ptr(), s.bits, s.canvas.px.len());
     // The window (its blur and the mouse) is cut to what is drawn.
     let key = (faces.len(), pages, s.tooltip);
@@ -462,24 +557,28 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
                     return None;
                 }
                 let (x, y) = at();
-                let (h, idx) = hit_at(s, x, y);
-                match h {
-                    Hit::Cell(i) => match idx.get(i).copied().flatten() {
-                        Some(t) => Some(Input::Tile(t)),
-                        None => Some(Input::Add),
-                    },
-                    Hit::Play(_) => Some(Input::Play),
-                    Hit::Nav(0) => None,
-                    Hit::Nav(n) => Some(Input::Nav(n)),
-                    Hit::Action(a) => Some(Input::Action(a)),
-                    Hit::Dot(p) => {
-                        turn(s, p as i64);
-                        None
-                    }
-                    Hit::Home | Hit::Outside => None,
-                }
+                let (h, _) = hit_at(s, x, y);
+                act(s, h)
             })
             .flatten();
+        }
+        WM_A11Y => {
+            input = with(|s| act(s, a11y_hit(wparam.0))).flatten();
+        }
+        WM_GETOBJECT => {
+            // The tree is built with the state borrowed; UI Automation is answered after it is released.
+            let mut initial = Initial(None);
+            let answer = STATE.with(|st| {
+                let mut b = st.try_borrow_mut().ok()?;
+                let s = b.as_mut()?;
+                initial.0 = Some(a11y_tree(s));
+                s.adapter.as_mut()?.handle_wm_getobject(accesskit_windows::WPARAM(wparam.0), accesskit_windows::LPARAM(lparam.0), &mut initial)
+            });
+            if let Some(r) = answer {
+                let r: accesskit_windows::LRESULT = r.into();
+                return LRESULT(r.0);
+            }
+            return DefWindowProcW(hwnd, msg, wparam, lparam);
         }
         WM_CAPTURECHANGED => {
             with(|s| s.pressed = false);
@@ -502,6 +601,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
         }
         _ => return DefWindowProcW(hwnd, msg, wparam, lparam),
     }
+    raise_events();
     if let Some(i) = input {
         // Run the action with the state released: it may close the home.
         let cb = STATE.with(|st| st.try_borrow().ok().and_then(|b| b.as_ref().map(|s| s.cfg.on_input.clone())));
@@ -510,4 +610,25 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
         }
     }
     LRESULT(0)
+}
+
+/// What a click (or a screen reader's) on `h` does.
+fn act(s: &mut State, h: Hit) -> Option<Input> {
+    let (_, idx, _) = s.page_cells();
+    match h {
+        Hit::Cell(i) => match idx.get(i).copied() {
+            Some(Some(t)) => Some(Input::Tile(t)),
+            Some(None) => Some(Input::Add),
+            None => None,
+        },
+        Hit::Play(_) => Some(Input::Play),
+        Hit::Nav(0) => None,
+        Hit::Nav(n) => Some(Input::Nav(n)),
+        Hit::Action(a) => Some(Input::Action(a)),
+        Hit::Dot(p) => {
+            turn(s, p as i64);
+            None
+        }
+        Hit::Home | Hit::Outside => None,
+    }
 }

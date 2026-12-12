@@ -15,11 +15,13 @@ pub mod layout;
 pub mod model;
 #[allow(dead_code)]
 pub mod paint;
+#[allow(dead_code)]
+pub mod a11y;
 #[cfg(windows)]
 pub mod win;
 
 #[cfg(windows)]
-pub use os::{close, is_open, show};
+pub use os::{close, is_open, show, stale};
 
 #[cfg_attr(not(windows), allow(dead_code))]
 /// What a tile opens: its own thing (an app, a site, a folder), Settings'
@@ -49,12 +51,16 @@ pub fn opens(t: &model::Tile) -> Opens {
     }
 }
 
-/// The nav's and Up next's buttons, as the web island's views they open (None: handled natively).
+/// The nav (views/views.ts top-cap): Home, Ask, Drop, Quick settings, Mute.
+pub const NAV_LABELS: [&str; 5] = [crate::i18n::n_("Home"), crate::i18n::n_("Ask"), crate::i18n::n_("Drop"), crate::i18n::n_("Quick settings"), crate::i18n::n_("Mute")];
+
+/// The nav's buttons, as the web island's views they open (None: handled natively: Home, Mute).
 #[cfg_attr(not(windows), allow(dead_code))]
 pub fn nav_opens(n: usize) -> Option<&'static str> {
     match n {
         1 => Some("prompt"),
-        4 => Some("settings"),
+        2 => Some("upload"),
+        3 => Some("settings"),
         _ => None,
     }
 }
@@ -73,6 +79,18 @@ mod os {
 
     /// Bumped on every opening: the facts thread of an older one stops.
     static GENERATION: AtomicU64 = AtomicU64::new(0);
+    /// The settings the open home was built from (look, glass, backdrop, tiles, language).
+    static BUILT_FROM: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+
+    fn key(s: &crate::settings::Settings) -> String {
+        format!("{}|{}|{}|{}|{}", s.groovy_look, s.island_style, s.island_backdrop, s.island_tiles, crate::i18n::current())
+    }
+
+    /// Whether new settings change what the open home shows (Mute alone doesn't: it redraws itself).
+    pub fn stale(app: &AppHandle) -> bool {
+        let s = app.state::<crate::Shared>().settings.lock().unwrap().clone();
+        *BUILT_FROM.lock().unwrap() != key(&s)
+    }
 
     pub fn is_open() -> bool {
         win::is_open()
@@ -115,6 +133,7 @@ mod os {
         let next = model::up_next(&model::UpNextInput { now, hour, offset_ms, ..Default::default() });
         let look = Look { blur: false, backdrop: Backdrop::parse(&s.island_backdrop), accent: accent(&s.groovy_look), palette: crate::native_island::draw::palette(&s.groovy_look) };
         let tiles = model::tiles_of(&s.island_tiles);
+        *BUILT_FROM.lock().unwrap() = key(&s);
         let handle = app.clone();
         let cfg = Config {
             scale,
@@ -124,6 +143,7 @@ mod os {
             next,
             actions: vec![t("Dictate"), t("Call"), t("Record")],
             style: s.island_style.clone(),
+            muted: !s.sound_enabled,
             on_input: Rc::new(move |i| on_input(&handle, &tiles, i)),
         };
         // Under the pill, or over it when the pill sits in the lower half of its screen.
@@ -172,15 +192,18 @@ mod os {
                 Some(Opens::Web(what)) => web(what),
                 None => {}
             },
-            Input::Add | Input::Nav(2) => {
+            Input::Add => {
                 close();
                 crate::native_island::folded_back(app);
                 crate::show_hub(app, Some("island"));
             }
-            Input::Nav(3) => {
-                close();
-                crate::native_island::folded_back(app);
-                crate::show_hub(app, None);
+            Input::Nav(4) => {
+                // Mute, as the web nav's: Groovy's own sounds on or off.
+                let shared = app.state::<crate::Shared>();
+                let mut next = shared.settings.lock().unwrap().clone();
+                next.sound_enabled = !next.sound_enabled;
+                win::set_muted(!next.sound_enabled);
+                crate::save_settings(app.clone(), shared, next);
             }
             Input::Nav(n) => {
                 if let Some(what) = super::nav_opens(n) {

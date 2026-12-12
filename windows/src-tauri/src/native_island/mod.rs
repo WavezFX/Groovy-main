@@ -215,7 +215,7 @@ pub fn start(app: &AppHandle) -> bool {
         let h = handle.clone();
         let _ = handle.run_on_main_thread(move || {
             // The native home is built from the settings: it folds, the next opening has the new ones.
-            if home::is_open() {
+            if home::is_open() && home::stale(&h) {
                 home::close();
                 win::show(true);
             }

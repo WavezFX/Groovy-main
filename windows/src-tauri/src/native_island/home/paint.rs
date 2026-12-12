@@ -166,10 +166,13 @@ pub struct Scene<'a> {
     pub hover: Hit,
     /// The cell whose tooltip shows (its text was cut).
     pub tooltip: Option<usize>,
+    /// Groovy's sounds are off: the nav's speaker is crossed out.
+    pub muted: bool,
 }
 
 /// Nav icons (Segoe MDL2 Assets): home, chat, add, settings, sound.
 pub const NAV_GLYPHS: [char; 5] = ['\u{E80F}', '\u{E8BD}', '\u{E710}', '\u{E713}', '\u{E767}'];
+const MUTED: char = '\u{E74F}';
 const PLAY: char = '\u{E768}';
 const PAUSE: char = '\u{E769}';
 
@@ -225,6 +228,7 @@ pub fn paint(c: &mut Canvas, s: &Scene, text: &mut dyn Text) -> Vec<Rect> {
         if i == 0 || s.hover == Hit::Nav(i) {
             c.squircle(r, ri, ri, if i == 0 { SURFACE_3 } else { SURFACE_2 });
         }
+        let g = if i == 4 && s.muted { MUTED } else { *g };
         let m = text.run(&g.to_string(), Font::Icon, 0, false);
         centred(c, &m, r, if i == 0 { FG1 } else { FG2 });
     }
@@ -383,7 +387,7 @@ mod tests {
         let cells = scene_cells();
         let actions = ["Dictate".to_string(), "Call".into(), "Record".into()];
         let look = Look { blur: true, backdrop, accent: accent("night"), palette: draw::palette("night") };
-        let s = Scene { scale, rtl, look, face: Pose::default(), next: &next, actions: &actions, cells: &cells, add: Some(7), page: 0, pages: 2, hover, tooltip: None };
+        let s = Scene { scale, rtl, look, face: Pose::default(), next: &next, actions: &actions, cells: &cells, add: Some(7), page: 0, pages: 2, hover, tooltip: None, muted: false };
         let mut c = Canvas::new((layout::W * scale) as u32, (layout::H * scale) as u32);
         let mut text = BoxText { scale };
         let b = paint(&mut c, &s, &mut text);

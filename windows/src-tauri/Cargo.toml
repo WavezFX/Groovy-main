@@ -84,9 +84,15 @@ tar = { version = "0.4", default-features = false }
 base64 = "0.22"
 # Round 3E item 2: tile icons from Windows saved as small PNGs (already in the tree through Tauri).
 png = "0.18"
+# Rust UI (docs/plan/RUST_UI_MIGRATION.md): the native island's accessibility tree, one node per
+# tile and button (pure Rust; its Windows adapter is below). MIT OR Apache-2.0.
+accesskit = "0.25"
 notify = { version = "8", default-features = false }
 
 [target.'cfg(windows)'.dependencies]
+# Rust UI (docs/plan/RUST_UI_MIGRATION.md): the native island's names and roles for
+# screen readers through UI Automation (the tree is built in accesskit, pure Rust, above). MIT OR Apache-2.0.
+accesskit_windows = "0.35"
 keyring = { version = "3", features = ["windows-native"] }
 # The island's file drop reads paths straight from WebView2 (webview_drop.rs).
 # Same versions as wry, so nothing new is compiled.
