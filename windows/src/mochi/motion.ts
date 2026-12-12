@@ -15,8 +15,6 @@ export interface Spring {
   vel: number;
 }
 
-export const spring = (v = 0): Spring => ({ v, vel: 0 });
-
 /**
  * Moves `s` toward `target`: `hz` is the spring's natural frequency, `zeta`
  * its damping ratio (below 1 it overshoots and settles). Semi-implicit Euler,
@@ -41,9 +39,6 @@ export function stepSpring(s: Spring, target: number, hz: number, zeta: number, 
     s.vel = 0;
   }
 }
-
-/** True when the spring sits exactly on its target. */
-export const atRest = (s: Spring, target: number): boolean => s.v === target && s.vel === 0;
 
 /**
  * The pillow breath: 0 (empty) … 1 (full). Uneven on purpose: in over 1.6 of

@@ -107,10 +107,3 @@ export const STROKE = {
   upDown: "M8 9.5l4-4 4 4M8 14.5l4 4 4-4",
   wrench: "M14.5 4.5a4.5 4.5 0 0 0-4.2 6.1L4.5 16.4l3.1 3.1 5.8-5.8a4.5 4.5 0 0 0 6.1-4.2l-2.7 2.7-2.6-.6-.6-2.6z",
 } as const;
-
-export type StrokeName = keyof typeof STROKE;
-
-/** A capsule icon: 12, 16 or 20 px (the --i-* tokens), 1.75 stroke at 16. */
-export function strokePath(name: StrokeName): string {
-  return STROKE[name];
-}
