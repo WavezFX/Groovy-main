@@ -329,9 +329,12 @@ fn blockers(app: &AppHandle) -> Blockers {
     // A `ci` build sleeps only for the sleep test (GROOVY_SLEEP_TEST), and then
     // without the first minute's wait: every other test sees an island that never sleeps.
     let (test_build, sleep_test) = (cfg!(feature = "ci"), sleep_test());
-    let young = !test_build && STARTED.lock().unwrap().is_none_or(|t| t.elapsed() < Duration::from_secs(60));
+    // The native pill (Rust UI stage 1): the folded web island is destroyed and
+    // the pill stands in, so neither the first minute nor a test build keeps it.
+    let native = crate::native_island::active();
+    let young = !test_build && !native && STARTED.lock().unwrap().is_none_or(|t| t.elapsed() < Duration::from_secs(60));
     Blockers {
-        switched_off: std::env::var_os("GROOVY_NO_SLEEP").is_some() || !os::SUPPORTED || (test_build && !sleep_test),
+        switched_off: std::env::var_os("GROOVY_NO_SLEEP").is_some() || !os::SUPPORTED || (test_build && !sleep_test && !native),
         young,
         call: crate::calls::active(),
         conversation: crate::resources::state::state() == crate::resources::state::RunState::Conversation,

@@ -492,6 +492,8 @@ export const Bridge = {
   setCollapsed: (collapsed: boolean) => call<void>("set_collapsed", { collapsed }),
   /** Asks Rust to put the resting island to sleep (round 4F item 1). False: not now. */
   islandSleep: () => call<boolean>("island_sleep"),
+  /** The native pill stands in for the folded island (Rust UI stage 1). */
+  nativeIsland: () => call<boolean>("native_island_active"),
   /** The island's page is at rest (true) or moving again (false): its webview's memory target. */
   islandRest: (resting: boolean) => call<void>("island_rest", { resting }),
   /** Settings' answer to "hub-idle" (round 4A item 3): its page, and whether it is busy. */

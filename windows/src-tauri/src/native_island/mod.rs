@@ -46,6 +46,12 @@ pub fn active() -> bool {
     ACTIVE.load(Ordering::Relaxed)
 }
 
+/// For the web island's page: the native pill stands in while it is folded, so it hands back soon after folding.
+#[tauri::command]
+pub fn native_island_active() -> bool {
+    active()
+}
+
 // ── The handoff between the native pill and the web island ──────────────────
 // (Pure; only Windows drives it, the tests run everywhere.)
 

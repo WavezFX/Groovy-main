@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { IslandSleep, LONGEST_WAIT_MS, QUIET_MS, REST_MS, canSleep } from "../src/island/sleep.ts";
+import { FOLD_GRACE_MS, IslandSleep, LONGEST_WAIT_MS, NATIVE_LONGEST_WAIT_MS, QUIET_MS, REST_MS, canSleep } from "../src/island/sleep.ts";
 
 const resting = { expanded: false, moving: false, talking: false, asking: false, strip: false, away: false };
 
@@ -137,4 +137,61 @@ test("every event the island's page listens to is watched by the sleeping island
   const missing = [...heard].filter((name) => !known.has(name));
   assert.deepEqual(missing, [], "add these to ISLAND_EVENTS in island_sleep.rs");
   assert.ok(heard.size > 20, "the page's listeners were found");
+});
+
+test("native island: the folded web island hands back to the pill soon after it folds, even while he still moves", async () => {
+  let q = { ...resting, expanded: true };
+  let asked = 0;
+  let answer = false;
+  const sleep = new IslandSleep(() => q, async () => { asked += 1; return answer; });
+  sleep.native();
+  sleep.folded();
+  mock.timers.tick(FOLD_GRACE_MS);
+  await settle();
+  assert.equal(asked, 0, "open: never");
+  // It folds; his idle animation keeps the loop going (the pill has his face).
+  q = { ...resting, moving: true };
+  sleep.folded();
+  sleep.stir();
+  mock.timers.tick(FOLD_GRACE_MS - 1);
+  await settle();
+  assert.equal(asked, 0);
+  mock.timers.tick(1);
+  await settle();
+  assert.equal(asked, 1, "asked 1.5 s after folding, not 20 s");
+  // Rust said not now (the cursor is near): asked again, never further apart than the native cap.
+  let waited = 0;
+  while (asked < 6 && waited < 200_000) { mock.timers.tick(500); waited += 500; await settle(); }
+  assert.equal(asked, 6);
+  assert.ok(waited <= 4 * NATIVE_LONGEST_WAIT_MS + 3_000 + 6_000, `waited ${waited}`);
+  answer = true;
+  mock.timers.tick(NATIVE_LONGEST_WAIT_MS);
+  await settle();
+  const done = asked;
+  mock.timers.tick(NATIVE_LONGEST_WAIT_MS * 5);
+  await settle();
+  assert.equal(asked, done, "gone: nothing more is asked");
+});
+
+test("native island: a card or a call keeps the folded web island, and it goes once that ends", async () => {
+  let q = { ...resting, asking: true };
+  let asked = 0;
+  const sleep = new IslandSleep(() => q, async () => { asked += 1; return true; });
+  sleep.native();
+  mock.timers.tick(FOLD_GRACE_MS * 4);
+  await settle();
+  assert.equal(asked, 0, "the card is still up");
+  q = resting;
+  mock.timers.tick(NATIVE_LONGEST_WAIT_MS);
+  await settle();
+  assert.equal(asked, 1);
+});
+
+test("without the native pill nothing changes: folding alone never asks", async () => {
+  let asked = 0;
+  const sleep = new IslandSleep(() => resting, async () => { asked += 1; return true; });
+  sleep.folded();
+  mock.timers.tick(QUIET_MS * 2);
+  await settle();
+  assert.equal(asked, 0);
 });

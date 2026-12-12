@@ -19,6 +19,14 @@ export const QUIET_MS = 20_000;
 export const REST_MS = 3_000;
 /** After Rust said "not now", the next tries wait longer each time, up to this. */
 export const LONGEST_WAIT_MS = 5 * 60_000;
+/**
+ * Native island (Rust UI stage 1): the folded web island is only a stand-in
+ * for the native pill, so it hands back to it this soon after it folds (its
+ * WebView2 is destroyed: ~0 MB), not after the 20 s rest.
+ */
+export const FOLD_GRACE_MS = 1_500;
+/** Native island: while something keeps the folded web island (a call, a card, the cursor), it asks again at most this far apart. */
+export const NATIVE_LONGEST_WAIT_MS = 10_000;
 
 /** What the island is doing, as far as sleeping goes. */
 export interface Quiet {
@@ -46,10 +54,12 @@ export class IslandSleep {
   private wait: number;
   private readonly quiet: () => Quiet;
   private readonly ask: () => Promise<boolean>;
-  private readonly delay: number;
+  private delay: number;
   private readonly restTo: (resting: boolean) => void;
   private restTimer: number | null = null;
   private resting = false;
+  /** The native pill stands in for the folded island (`native()`). */
+  private nativePill = false;
 
   constructor(quiet: () => Quiet, ask: () => Promise<boolean>, delay = QUIET_MS, restTo: (resting: boolean) => void = () => {}) {
     this.quiet = quiet;
@@ -57,6 +67,35 @@ export class IslandSleep {
     this.delay = delay;
     this.wait = delay;
     this.restTo = restTo;
+  }
+
+  /**
+   * The native pill stands in for the folded island: ask as soon as it folds
+   * (`folded()`), whatever his own idle animation does (the pill has his face),
+   * and keep asking while something else holds it.
+   */
+  native() {
+    this.nativePill = true;
+    this.delay = FOLD_GRACE_MS;
+    this.wait = FOLD_GRACE_MS;
+    // Woken only to show something (a notice): it goes once that is done.
+    if (!this.quiet().expanded) this.folded();
+  }
+
+  /** The island just folded: with the native pill, hand back to it after the grace period. */
+  folded() {
+    if (!this.nativePill) return;
+    if (this.timer != null) window.clearTimeout(this.timer);
+    this.wait = this.delay;
+    this.timer = window.setTimeout(() => {
+      this.timer = null;
+      void this.tryToSleep();
+    }, FOLD_GRACE_MS);
+  }
+
+  private isQuiet(): boolean {
+    const q = this.quiet();
+    return canSleep(this.nativePill ? { ...q, moving: false } : q);
   }
 
   /** Whether the page is at rest (its webview at the Low memory target). */
@@ -93,13 +132,19 @@ export class IslandSleep {
       this.restTo(false);
     }
     this.wait = this.delay;
-    if (this.timer == null) return;
+    // The native pill's stand-in keeps its fold timer while folded: moving doesn't hold it.
+    if (this.timer == null || (this.nativePill && !this.quiet().expanded)) return;
     window.clearTimeout(this.timer);
     this.timer = null;
   }
 
   private async tryToSleep() {
-    if (!canSleep(this.quiet())) return; // whatever keeps him up calls rest() again when it ends
+    if (!this.isQuiet()) {
+      // Whatever keeps him up calls rest() again when it ends; the native
+      // pill's stand-in asks again on its own (its idle loop may never stop).
+      if (this.nativePill && this.quiet().expanded === false) this.again();
+      return;
+    }
     let slept = false;
     try {
       slept = await this.ask();
@@ -110,10 +155,21 @@ export class IslandSleep {
     // (the cursor is near, a conversation, another system): try again later,
     // less and less often.
     if (!slept) {
+      if (this.nativePill) return this.again();
       this.wait = Math.min(this.wait * 2, LONGEST_WAIT_MS);
       if (canSleep(this.quiet())) this.rest();
     } else {
       this.wait = this.delay;
     }
+  }
+
+  /** Native island: ask again later, less often each time, up to NATIVE_LONGEST_WAIT_MS. */
+  private again() {
+    if (this.timer != null) return;
+    this.wait = Math.min(this.wait * 2, NATIVE_LONGEST_WAIT_MS);
+    this.timer = window.setTimeout(() => {
+      this.timer = null;
+      void this.tryToSleep();
+    }, this.wait);
   }
 }

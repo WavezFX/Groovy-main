@@ -1667,6 +1667,7 @@ pub fn run() {
             set_system_languages,
             set_collapsed,
             island_sleep::island_sleep,
+            native_island::native_island_active,
             resources::webview::island_rest,
             hub_idle::hub_idle_reply,
             brains::brains,

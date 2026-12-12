@@ -305,6 +305,8 @@ export class Island {
     // a full-screen app, battery saver). Anything else: no timer at all.
     setMiniLife(() => this.minisMayMove(), async () => (await Bridge.minisRest()) === true);
     onMiniRest((r) => void Bridge.log(`island: minis ${r ? "keep still (Game Mode, full screen or battery saver)" : "may look around again"}`));
+    // Native island (Rust UI stage 1): the folded island goes back to the native pill soon after it folds.
+    void Bridge.nativeIsland().then((on) => { if (on === true) this.sleep.native(); }).catch(() => {});
     void onEvent<number>("island-woke", () => {
       this.minisAsleep = false;
       redrawQuietMinis();
@@ -833,6 +835,8 @@ export class Island {
     }
     this.updateWindowCollapsed();
     this.animateGeometry();
+    // Native island: the folded web island hands back to the native pill.
+    if (prev === "expanded") this.sleep.folded();
     State.notify();
   }
 
