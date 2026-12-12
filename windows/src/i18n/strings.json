@@ -178,17 +178,6 @@
    "ru": "Задать вопрос",
    "id": "Ajukan pertanyaan tentang ini"
   },
-  "Ask me anything…": {
-   "zh-Hans": "问我任何事…",
-   "hi": "कुछ भी पूछें…",
-   "es": "Pregúntame algo…",
-   "ar": "اسألني أي شيء…",
-   "fr": "Demande-moi n'importe quoi…",
-   "bn": "যেকোনো কিছু জিজ্ঞেস করুন…",
-   "pt-BR": "Pergunte qualquer coisa…",
-   "ru": "Спроси меня о чём угодно…",
-   "id": "Tanyakan apa saja…"
-  },
   "Automatic": {
    "zh-Hans": "自动",
    "hi": "स्वचालित",
@@ -441,17 +430,6 @@
    "pt-BR": "Conectando…",
    "ru": "Подключение…",
    "id": "Menghubungkan…"
-  },
-  "Continue…": {
-   "zh-Hans": "继续…",
-   "hi": "जारी रखें…",
-   "es": "Continuar…",
-   "ar": "متابعة…",
-   "fr": "Continuer…",
-   "bn": "চালিয়ে যান…",
-   "pt-BR": "Continuar…",
-   "ru": "Продолжить…",
-   "id": "Lanjutkan…"
   },
   "Copy": {
    "zh-Hans": "复制",
