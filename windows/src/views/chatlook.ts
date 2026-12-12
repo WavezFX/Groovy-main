@@ -77,7 +77,7 @@ export function lookButton(row: HTMLElement, onChange: () => void): HTMLElement 
     queueMicrotask(() => showThumb(row, url, onChange));
   }
   const btn = h("button", { class: "call-btn look-btn", title: tl(STRINGS.look) });
-  btn.append(svg(EYE_PATH, 12, { stroke: 2 }));
+  btn.append(svg(EYE_PATH, 16, { stroke: 1.75 }));
   btn.addEventListener("click", async () => {
     if (btn.classList.contains("busy")) return;
     btn.classList.add("busy");

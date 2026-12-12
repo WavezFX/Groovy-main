@@ -45,9 +45,25 @@ function Get-Tree([int]$root) {
   return $tree
 }
 
+# Report only (capsules, Dec 2026): each WebView2 process's role by its id, as
+# it is first seen: browser, gpu-process, utility, crashpad-handler, renderer
+# #n in the order they started (#1 is the island's). The log's "wv<id>" lines
+# are printed with these names.
+$script:roles = @{}
+$script:renderers = 0
+function Update-Roles($tree) {
+  foreach ($p in $tree) {
+    if ($p.Name -notlike "msedgewebview2*" -or $script:roles.ContainsKey([int]$p.ProcessId)) { continue }
+    $role = if ($p.CommandLine -match '--type=([a-z-]+)') { $Matches[1] } else { "browser" }
+    if ($role -eq "renderer") { $script:renderers++; $role = "renderer#$($script:renderers)" }
+    $script:roles[[int]$p.ProcessId] = $role
+  }
+}
+
 # Private working set of Groovy's own processes, MB (the user's apps left out).
 function Get-Total([int]$root) {
   $tree = @(Get-Tree $root | Where-Object { $_.Name -notmatch '^(ollama|lm studio|lms|spotify)' })
+  Update-Roles $tree
   $ids = @($tree | ForEach-Object { [int]$_.ProcessId })
   $perf = Get-CimInstance Win32_PerfFormattedData_PerfProc_Process -ErrorAction SilentlyContinue | Where-Object { $ids -contains [int]$_.IDProcess }
   $total = 0.0
@@ -107,7 +123,10 @@ foreach ($k in $results.Keys) {
   if (-not $ok) { $failed++ }
   Write-Host ("  [{0}] {1}" -f $(if ($ok) { "PASS" } else { "FAIL" }), $k)
 }
-if (Test-Path $log) { Get-Content $log | Select-String "memory:|peak test|Kokoro|light voice|Whisper" | ForEach-Object { Write-Host "  log: $_" } }
+if (Test-Path $log) { Get-Content $log | Select-String "memory:|peak test|peak page|peak roles|Kokoro|light voice|Whisper" | ForEach-Object {
+  $line = [regex]::Replace("$_", 'wv(\d+)', { param($m) $r = $script:roles[[int]$m.Groups[1].Value]; if ($r) { $r } else { $m.Value } })
+  Write-Host "  log: $line"
+} }
 if ($env:GITHUB_STEP_SUMMARY) {
   "### Peak: $(if ($done) { "$($done.peakMb) MB (Groovy's meter)" } else { 'not measured' }), $seen MB (Windows' counters); ceiling $CeilingMB MB" | Out-File -Append $env:GITHUB_STEP_SUMMARY
 }

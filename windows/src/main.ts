@@ -1,7 +1,9 @@
 // Entry point: boot the bridge, wire the island, start the greeting.
 
+import "./tokens.css";
 import "./style.css";
 import "./views/glass.css";
+import "./views/capsules.css";
 import { miniLifeState, miniLifeTest } from "./mochi/minibots";
 import { Bridge, IS_TAURI, onEvent, type MailInbox, type RunState } from "./core/bridge";
 import { dropSprites } from "./mochi/sprites";
@@ -27,7 +29,7 @@ import { applySpotify, registerSpotifyHandlers } from "./island/spotify";
 import { SPOTIFY_ID, Spotify } from "./core/spotify";
 import { Recap } from "./recap/recap";
 import { loadLanguage, onLanguageChange, resolveLanguage, setLanguage, systemLanguages } from "./i18n/i18n";
-import { glassStrength, glassVars, type GlassLook } from "./core/glass";
+import { capsuleAlpha, glassStrength, glassVars, type GlassLook } from "./core/glass";
 import { countCallbacks } from "./core/activity";
 import { frameStats, frameTour, frameVerdict, type TourStep } from "./core/frametest";
 
@@ -170,6 +172,8 @@ async function main() {
     const v = glassVars(glassLook, strength, glassBoost);
     document.body.style.setProperty("--glass-a", v.a);
     document.body.style.setProperty("--glass-rgb", v.rgb);
+    // Each capsule's own glass (Backdrop None / Soft, views/capsules.css).
+    document.body.style.setProperty("--cap-a", String(capsuleAlpha(glassLook, strength, glassBoost)));
     document.body.dataset.glass = strength;
   };
   const setGlass = (look: string) => {
@@ -273,6 +277,7 @@ async function main() {
   else if (boot?.smokeView === "quiet-minis") void quietTest(island, true);
   else if (boot?.smokeView === "peak") peakHold(island);
   else if (boot?.smokeView) holdForSmokeTest(island, boot.smokeView);
+  if (boot?.capsTrial) capsTrial(island, boot.capsTrial);
 
   // In a plain browser there is no wake strip behind the cursor: make the whole
   // page wake the island so the visuals can be checked with `npm run dev`.
@@ -375,6 +380,24 @@ async function quietTest(island: Island, minis = false) {
  * music strip, This PC, Reminders) and the wardrobe, while Rust runs the
  * rest of the scenario.
  */
+/**
+ * CI's capsule-cost trial (a `ci` build, GROOVY_CAPS_TRIAL): "solid" puts the
+ * panel back behind the capsules (no transparent island, no capsule region);
+ * "plain" draws them with round corners and no edge shadows; "flat" both.
+ */
+function capsTrial(island: Island, trial: "solid" | "plain" | "flat") {
+  if (trial === "solid" || trial === "flat") {
+    State.settings = { ...State.settings, islandBackdrop: "solid" };
+    island.applySettings();
+  }
+  if (trial === "plain" || trial === "flat") {
+    const style = document.createElement("style");
+    style.textContent = "#island * { corner-shape: round !important; box-shadow: none !important; }";
+    document.head.append(style);
+  }
+  void Bridge.log(`caps trial: ${trial}`);
+}
+
 function peakHold(island: Island) {
   const track = { id: "spotify:track:peak", title: "Peak test", artist: "Groovy", album: "", duration: 200, artUrl: null };
   // Round 3D item 8: the grown tiles are the island's heaviest views.
@@ -390,6 +413,9 @@ function peakHold(island: Island) {
       Spotify.state = { ...Spotify.state, running: true, installed: true, playing: true, track, position: 10, positionAt: Date.now() };
       views[i++ % views.length]();
       State.notify();
+      // Report only (capsules, Dec 2026): the page's own share, per view, for the peak test's log.
+      const mem = (performance as unknown as { memory?: { usedJSHeapSize: number; totalJSHeapSize: number } }).memory;
+      void Bridge.log(`peak page: ${State.view}${State.homeExpanded ? `/${State.homeExpanded}` : ""} call=${State.voiceCall} chat=${State.chatHistory.length} nodes=${document.getElementsByTagName("*").length} heap=${mem ? `${(mem.usedJSHeapSize / 1048576).toFixed(1)}/${(mem.totalJSHeapSize / 1048576).toFixed(1)}` : "?"} MB caps=${document.getElementById("island")?.classList.contains("caps")}`);
     }, 3000);
   }, 4000);
 }

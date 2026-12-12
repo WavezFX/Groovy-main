@@ -69,6 +69,8 @@ export interface ChatMessage {
   content: string;
   /** A desktop tool waiting for approval (tools.rs); dropped once answered. */
   action?: { id: number; tool: string; label: string };
+  /** The turn failed: shown inline as a red capsule (views/chat.ts), never spoken or sent on. */
+  error?: boolean;
 }
 
 export type PromptContext =
@@ -326,6 +328,8 @@ export interface Settings {
    * An older settings file has none: Rust reads that as "classic".
    */
   islandShape?: string;
+  /** What sits behind the open island's capsules: "none" (default), "soft" or "solid" (core/islandprefs.ts). */
+  islandBackdrop?: string;
   /** Which little Groovys sit in the closed island's corner (core/islandprefs.ts). */
   islandMinis?: { tasks: boolean; looks: boolean; alive?: boolean };
 }
@@ -402,6 +406,7 @@ export const DEFAULT_SETTINGS: Settings = {
   growthRule: "days",
   islandDepth: "normal",
   islandShape: "pill",
+  islandBackdrop: "none",
   islandMinis: { tasks: true, looks: false, alive: true },
 };
 

@@ -371,9 +371,10 @@ export function buildHome(actions: ViewActions): ViewHost {
       const now = c.getBoundingClientRect();
       if (!now.width || !now.height) continue;
       if (now.width > was.width + 1 || now.height > was.height + 1) {
-        // Grows: revealed from the tile's own box outwards.
-        const inset = `inset(${was.top - now.top}px ${now.right - was.right}px ${now.bottom - was.bottom}px ${was.left - now.left}px round 12px)`;
-        c.animate([{ clipPath: inset }, { clipPath: "inset(0px 0px 0px 0px round 14px)" }], { duration: ms, easing: EASE_OUT });
+        // Grows out of the tile's own box: transform and opacity only (a
+        // clip-path repainted the card on every frame; the owner's photos, Dec 2026).
+        const from = `translate(${was.left - now.left}px, ${was.top - now.top}px) scale(${was.width / now.width}, ${was.height / now.height})`;
+        c.animate([{ transform: from, transformOrigin: "0 0", opacity: 0.5 }, { transform: "none", transformOrigin: "0 0", opacity: 1 }], { duration: ms, easing: EASE_OUT });
       } else if (Math.abs(was.left - now.left) > 1 || Math.abs(was.top - now.top) > 1 || now.width < was.width - 1) {
         c.animate([{ transform: `translate(${was.left - now.left}px, ${was.top - now.top}px)`, opacity: 0.6 }, { transform: "none", opacity: 1 }], { duration: ms, easing: EASE_OUT });
       }

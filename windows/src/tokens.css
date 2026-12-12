@@ -1,0 +1,107 @@
+/* Groovy's design tokens (docs/ui/audit/AUDIT.md "Proposed design tokens",
+   the owner's "F · Floating capsules", Dec 2026). One file: the island's
+   chat, home and quick settings use only these (views/capsules.css). Loaded
+   before style.css, so the older rules keep their own values until they move
+   here. tests/capsules.test.mjs reads this file (contrast, scale, no loops). */
+
+:root {
+  /* ── Type (Segoe UI Variable; 400/500/600, 700 for display) ── */
+  --t-micro: 600 10px/12px var(--font);     /* section labels, keys (+0.04em caps) */
+  --t-meta: 500 10.5px/14px var(--font);    /* times, sublines, chips */
+  --t-small: 500 11.5px/16px var(--font);   /* secondary text, buttons */
+  --t-body: 400 13px/19px var(--font);      /* chat replies, card text */
+  --t-title: 600 14px/19px var(--font);     /* card titles, grown tiles */
+  --t-display: 700 17px/22px var(--font);   /* empty / error headlines */
+  --t-mono: 400 11.5px/17px var(--mono);    /* code, commands, paths */
+  --t-micro-track: 0.04em;
+
+  /* ── Spacing (4-pt; 6 only inside controls) ── */
+  --s-1: 2px;
+  --s-2: 4px;
+  --s-3: 8px;
+  --s-4: 12px;
+  --s-5: 16px;
+  --s-6: 24px;
+  --s-7: 32px;
+  --s-ctl: 6px;
+  /** Groovy's own column in the open island. */
+  --gutter: 84px;
+  /** Between two floating capsules. */
+  --cap-gap: 8px;
+  /** A capsule's padding; inner radius = outer − this. */
+  --cap-inset: 6px;
+
+  /* ── Radii (squircles where corner-shape exists; inner = outer − inset) ── */
+  --r-island: 32px;
+  --r-card: 22px;
+  --r-cap: 18px;          /* a floating capsule (a message, a tile, a row) */
+  --r-cap-in: 12px;       /* a control inside it: --r-cap − --cap-inset */
+  --r-field: 12px;
+  --r-row: 8px;
+  --r-tiny: 4px;
+  --r-pill: 999px;        /* buttons and chips only */
+  --corner: superellipse(1.5);
+
+  /* ── Text greys: ≥ 4.5:1 on every capsule glass (core/glass.ts CAPSULE_TINT) ── */
+  --fg-1: #f5f6f8;
+  --fg-2: #d5d8dd;
+  --fg-3: #b8bdc5;
+  --fg-4: #8e939c;        /* disabled and decoration only, never text to read */
+
+  /* ── Surfaces ── */
+  --surface-2: rgba(255, 255, 255, 0.08);   /* a control on a capsule */
+  --surface-3: rgba(255, 255, 255, 0.14);   /* hover / pressed */
+  --surface-sunk: rgba(0, 0, 0, 0.36);      /* code, inputs inside a capsule */
+  --edge: rgba(255, 255, 255, 0.14);        /* a capsule's 1 px edge */
+  --edge-top: rgba(255, 255, 255, 0.22);    /* its lit top */
+  --solid-cap: #141518;                     /* a capsule with Solid glass */
+
+  /* ── State colours (fixed across looks) ── */
+  --ok: #34d399;
+  --warn: #f5a524;
+  --bad: #f4505e;
+  --info: #22d3ee;
+  --bad-wash: rgba(244, 80, 94, 0.2);
+  --warn-wash: rgba(245, 165, 36, 0.18);
+
+  /* ── Accent per look (Night by default; body[data-look]) ── */
+  --accent: #818cf8;
+  --accent-rgb: 129, 140, 248;
+  --accent-soft: rgba(var(--accent-rgb), 0.35);
+  --accent-tint: rgba(var(--accent-rgb), 0.24);   /* the user's capsule over its glass */
+  --on-accent: #0b0c0e;
+
+  /* ── Icons: one stroke set (views/icons.ts) at three sizes ── */
+  --i-s: 12px;
+  --i-m: 16px;
+  --i-l: 20px;
+  --hit: 28px;
+
+  /* ── Motion: geometry springs, content fades; nothing loops at rest ── */
+  --ease-spring: cubic-bezier(0.34, 1.3, 0.64, 1);
+  --d-instant: 90ms;   /* press, fade out */
+  --d-fast: 140ms;     /* hover, fade in */
+  --d-base: 220ms;     /* view cross-fade (= --motion-page) */
+  --d-geo: 280ms;      /* the island (= --motion-island) */
+  --d-slow: 420ms;     /* a wash's colour */
+}
+
+body[data-look="ember"] {
+  --accent: #f29b38;
+  --accent-rgb: 242, 155, 56;
+}
+
+body[data-look="frost"] {
+  --accent: #38bdf8;
+  --accent-rgb: 56, 189, 248;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --d-instant: 0ms;
+    --d-fast: 0ms;
+    --d-base: 0ms;
+    --d-geo: 0ms;
+    --d-slow: 0ms;
+  }
+}

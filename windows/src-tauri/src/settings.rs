@@ -233,6 +233,12 @@ pub struct Settings {
     /// file: false (not Default's true), so the move happens.
     #[serde(default)]
     pub pill_default: bool,
+    /// What sits behind the open island's capsules (the owner, capsules Dec
+    /// 2026; src/core/islandprefs.ts): "none" (the default: floating capsules
+    /// only), "soft" (a faint shared glass) or "solid" (the black panel of
+    /// before). Every install moves to "none": a file without it reads as
+    /// "none", and so does anything else the page doesn't know.
+    pub island_backdrop: String,
     /// Where the pill was dragged (pill move): None at the top centre.
     pub island_position: Option<IslandPosition>,
     /// Which little Groovys sit in the closed island's corner.
@@ -370,6 +376,7 @@ impl Default for Settings {
             island_depth: "normal".into(),
             island_shape: "pill".into(),
             pill_default: true,
+            island_backdrop: "none".into(),
             island_position: None,
             island_minis: IslandMinis::default(),
         }
@@ -910,6 +917,7 @@ mod tests {
   "islandDepth": "tall",
   "islandShape": "classic",
   "pillDefault": false,
+  "islandBackdrop": "soft",
   "islandPosition": { "display": "at:1920,0|DELL U2720Q|2560x1440", "x": 0.95, "y": 0.9 },
   "islandMinis": { "tasks": false, "looks": true, "alive": false }
 }"##;
@@ -992,6 +1000,20 @@ mod tests {
         let old: Settings = serde_json::from_str(r#"{"autoCloseInterval": 15}"#).unwrap();
         assert_eq!(old.auto_close_interval, 15.0);
         assert!(!old.close_on_leave_offered);
+    }
+
+    #[test]
+    fn every_install_gets_the_floating_capsules_and_a_choice_stays() {
+        assert_eq!(Settings::default().island_backdrop, "none");
+        // A file from before the setting: None, the new default.
+        let old: Settings = serde_json::from_str(r#"{"islandShape": "pill", "islandStyle": "glass"}"#).unwrap();
+        assert_eq!(old.island_backdrop, "none");
+        // Soft and Solid chosen in Settings survive a save.
+        for v in ["soft", "solid", "none"] {
+            let chosen: Settings = serde_json::from_str(&format!(r#"{{"islandBackdrop": "{v}"}}"#)).unwrap();
+            let back: Settings = serde_json::from_str(&serde_json::to_string(&chosen).unwrap()).unwrap();
+            assert_eq!(back.island_backdrop, v);
+        }
     }
 
     #[test]
@@ -1697,6 +1719,7 @@ mod tests {
                 "islandDepth",
                 "islandShape",
                 "pillDefault",
+                "islandBackdrop",
                 "islandPosition",
                 "islandMinis",
             ]

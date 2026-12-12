@@ -7035,17 +7035,6 @@
    "ru": "Разрешать всегда",
    "id": "Selalu izinkan"
   },
-  "Don't": {
-   "zh-Hans": "不要",
-   "hi": "नहीं",
-   "es": "No",
-   "ar": "لا",
-   "fr": "Non",
-   "bn": "না",
-   "pt-BR": "Não",
-   "ru": "Не надо",
-   "id": "Jangan"
-  },
   "Open websites": {
    "zh-Hans": "打开网站",
    "hi": "वेबसाइट खोलें",
@@ -24238,6 +24227,105 @@
    "pt-BR": "Ocultar até eu chamar o Groovy",
    "ru": "Скрыть, пока я не позову Groovy",
    "id": "Sembunyikan sampai saya memanggil Groovy"
+  },
+  "Ask anything…": {
+   "zh-Hans": "随便问…",
+   "hi": "कुछ भी पूछें…",
+   "es": "Pregunta lo que quieras…",
+   "ar": "اسأل أي شيء…",
+   "fr": "Demandez ce que vous voulez…",
+   "bn": "যা খুশি জিজ্ঞেস করুন…",
+   "pt-BR": "Pergunte qualquer coisa…",
+   "ru": "Спросите что угодно…",
+   "id": "Tanyakan apa saja…"
+  },
+  "What can I do for you?": {
+   "zh-Hans": "我能为你做什么？",
+   "hi": "मैं आपके लिए क्या कर सकता हूँ?",
+   "es": "¿Qué puedo hacer por ti?",
+   "ar": "ماذا يمكنني أن أفعل لك؟",
+   "fr": "Que puis-je faire pour vous ?",
+   "bn": "আমি আপনার জন্য কী করতে পারি?",
+   "pt-BR": "O que posso fazer por você?",
+   "ru": "Чем могу помочь?",
+   "id": "Apa yang bisa saya bantu?"
+  },
+  "Summarise my unread mail": {
+   "zh-Hans": "总结我的未读邮件",
+   "hi": "मेरे न पढ़े गए मेल का सारांश दो",
+   "es": "Resume mi correo sin leer",
+   "ar": "لخّص بريدي غير المقروء",
+   "fr": "Résume mes mails non lus",
+   "bn": "আমার না-পড়া মেইলের সারাংশ দাও",
+   "pt-BR": "Resuma meus e-mails não lidos",
+   "ru": "Кратко перескажи непрочитанную почту",
+   "id": "Ringkas email saya yang belum dibaca"
+  },
+  "Remind me in 10 minutes": {
+   "zh-Hans": "10 分钟后提醒我",
+   "hi": "10 मिनट में याद दिलाना",
+   "es": "Recuérdamelo en 10 minutos",
+   "ar": "ذكّرني بعد 10 دقائق",
+   "fr": "Rappelle-moi dans 10 minutes",
+   "bn": "10 মিনিট পরে মনে করিয়ে দিও",
+   "pt-BR": "Me lembre em 10 minutos",
+   "ru": "Напомни через 10 минут",
+   "id": "Ingatkan saya dalam 10 menit"
+  },
+  "Groovy couldn't answer": {
+   "zh-Hans": "Groovy 无法回答",
+   "hi": "Groovy जवाब नहीं दे सका",
+   "es": "Groovy no pudo responder",
+   "ar": "لم يتمكن Groovy من الإجابة",
+   "fr": "Groovy n'a pas pu répondre",
+   "bn": "Groovy উত্তর দিতে পারেনি",
+   "pt-BR": "O Groovy não conseguiu responder",
+   "ru": "Groovy не смог ответить",
+   "id": "Groovy tidak bisa menjawab"
+  },
+  "Fix in Settings": {
+   "zh-Hans": "在设置中修复",
+   "hi": "सेटिंग्स में ठीक करें",
+   "es": "Arreglar en Ajustes",
+   "ar": "إصلاح في الإعدادات",
+   "fr": "Corriger dans les réglages",
+   "bn": "সেটিংসে ঠিক করুন",
+   "pt-BR": "Corrigir nas Configurações",
+   "ru": "Исправить в настройках",
+   "id": "Perbaiki di Pengaturan"
+  },
+  "Backdrop": {
+   "zh-Hans": "背景",
+   "hi": "पृष्ठभूमि",
+   "es": "Fondo",
+   "ar": "الخلفية",
+   "fr": "Arrière-plan",
+   "bn": "পটভূমি",
+   "pt-BR": "Fundo",
+   "ru": "Подложка",
+   "id": "Latar"
+  },
+  "What sits behind the open island's capsules: nothing, a faint glass, or a solid panel.": {
+   "zh-Hans": "打开的灵动岛胶囊后面是什么：什么都没有、淡淡的玻璃，或实心面板。",
+   "hi": "खुले आइलैंड के कैप्सूल के पीछे क्या हो: कुछ नहीं, हल्का काँच, या ठोस पैनल।",
+   "es": "Qué hay detrás de las cápsulas de la isla abierta: nada, un cristal tenue o un panel sólido.",
+   "ar": "ما الذي يظهر خلف كبسولات الجزيرة المفتوحة: لا شيء، أو زجاج خفيف، أو لوحة صلبة.",
+   "fr": "Ce qui se trouve derrière les capsules de l'île ouverte : rien, un verre léger ou un panneau plein.",
+   "bn": "খোলা আইল্যান্ডের ক্যাপসুলের পেছনে কী থাকবে: কিছুই না, হালকা কাচ, নাকি নিরেট প্যানেল।",
+   "pt-BR": "O que fica atrás das cápsulas da ilha aberta: nada, um vidro leve ou um painel sólido.",
+   "ru": "Что под капсулами открытого острова: ничего, лёгкое стекло или сплошная панель.",
+   "id": "Apa yang ada di balik kapsul pulau yang terbuka: tidak ada, kaca tipis, atau panel solid."
+  },
+  "Soft": {
+   "zh-Hans": "柔和",
+   "hi": "हल्का",
+   "es": "Suave",
+   "ar": "ناعم",
+   "fr": "Doux",
+   "bn": "কোমল",
+   "pt-BR": "Suave",
+   "ru": "Мягкая",
+   "id": "Lembut"
   }
  }
 }

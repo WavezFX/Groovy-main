@@ -41,6 +41,17 @@ public static class CornerWin {
   [DllImport("user32.dll")] public static extern int GetWindowRgn(IntPtr hwnd, IntPtr rgn);
   [DllImport("gdi32.dll")] public static extern int GetRgnBox(IntPtr rgn, out RECT r);
   [DllImport("gdi32.dll")] public static extern bool DeleteObject(IntPtr o);
+  [DllImport("gdi32.dll")] public static extern bool PtInRegion(IntPtr rgn, int x, int y);
+  /// The island window's region, kept for Drawn(): what Groovy draws (with
+  /// Backdrop None, the capsules; the desktop between them is not his).
+  static IntPtr drawn = IntPtr.Zero;
+  public static void ReadRegion(IntPtr hwnd) {
+    if (drawn != IntPtr.Zero) DeleteObject(drawn);
+    drawn = CreateRectRgn(0, 0, 0, 0);
+    if (GetWindowRgn(hwnd, drawn) < 2) { DeleteObject(drawn); drawn = IntPtr.Zero; }
+  }
+  /// True where the window draws (window coordinates); everywhere without a region.
+  public static bool Drawn(int x, int y) { return drawn == IntPtr.Zero || PtInRegion(drawn, x, y); }
   [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hwnd, int cmd);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassName(IntPtr hwnd, StringBuilder s, int n);
   /// Minimises every other visible window (the runner's console sat behind
@@ -130,15 +141,20 @@ function Grab($x, $y, $w, $h) {
 
 # Mean difference of two shots over the part of the island that holds tiles,
 # not Groovy (who moves): from 40% to 95% of the width, 15% to 85% of the height.
-function Moved($a, $b) {
+# With $drawnOnly, only the pixels the island window draws count (its region:
+# with Backdrop None the floating capsules, the desktop between them being
+# no part of the window); the threshold below is unchanged.
+function Moved($a, $b, [switch]$drawnOnly) {
   $sum = 0.0; $n = 0
   for ($y = [int]($a.Height * 0.15); $y -lt [int]($a.Height * 0.85); $y += 2) {
     for ($x = [int]($a.Width * 0.4); $x -lt [int]($a.Width * 0.95); $x += 2) {
+      if ($drawnOnly -and -not [CornerWin]::Drawn($x, $y)) { continue }
       $p = $a.GetPixel($x, $y); $q = $b.GetPixel($x, $y)
       $sum += ([math]::Abs($p.R - $q.R) + [math]::Abs($p.G - $q.G) + [math]::Abs($p.B - $q.B)) / 3
       $n++
     }
   }
+  $script:samples = $n
   return $sum / [math]::Max(1, $n)
 }
 
@@ -201,10 +217,14 @@ foreach ($view in $Views) {
   $out2 = Grab $r.Left $besideY $w $h
   $in1.Save((Join-Path $OutDir "frosted-$view.png"), [System.Drawing.Imaging.ImageFormat]::Png)
   $out1.Save((Join-Path $OutDir "page-$view.png"), [System.Drawing.Imaging.ImageFormat]::Png)
-  $through = Moved $in1 $in2
+  [CornerWin]::ReadRegion([CornerWin]::Island)
+  $through = Moved $in1 $in2 -drawnOnly
+  $drawnSamples = $script:samples
   $page_moved = Moved $out1 $out2
   $ratio = if ($page_moved -gt 0) { $through / $page_moved } else { 1 }
-  $frosted = $page_moved -gt 5 -and $ratio -lt 0.25
+  # Enough of the island measured that a pass means something (over a third of the area).
+  $frosted = $page_moved -gt 5 -and $ratio -lt 0.25 -and $drawnSamples -gt ($script:samples / 3)
+  Write-Host ("  {0}: {1} of {2} sampled pixels are drawn by the island" -f $view, $drawnSamples, $script:samples)
   if (-not $frosted) { $failed++ }
   Write-Host ("  [{0}] {1} frosted: the text behind moves {2:N1} through the island against {3:N1} beside it ({4:P0}; under 25% passes)" -f $(if ($frosted) { "PASS" } else { "FAIL" }), $view, $through, $page_moved, $ratio)
   foreach ($b in @($in1, $in2, $out1, $out2)) { $b.Dispose() }

@@ -130,6 +130,31 @@ jobs:
           Copy-Item ../LICENSE, ../NOTICE, THIRD_PARTY_NOTICES.md, docs/licenses/MODELS.md release/
           Get-ChildItem release | Format-Table Name, Length
 
+      # A preview the owner can install from any branch but main: the packed
+      # installers as a workflow artifact, uploaded before any test runs, so a
+      # later red step never holds them back. Not a release, nothing published.
+      - name: Gather the preview installers (branches only)
+        if: always() && github.ref != 'refs/heads/main'
+        shell: pwsh
+        run: |
+          $v = "${{ steps.pack.outputs.version }}"
+          New-Item -ItemType Directory -Force preview | Out-Null
+          Get-ChildItem release -File | Where-Object { $_.Name -like "*Setup.exe" -or $_.Name -like "*.msi" } | Copy-Item -Destination preview
+          # The Portable zip as the release makes it (the publish step below).
+          if (Test-Path release/groovy.exe) {
+            Compress-Archive -Force -Path release/groovy.exe, release/groovy-hook.exe, release/LICENSE, release/NOTICE, release/THIRD_PARTY_NOTICES.md, release/MODELS.md -DestinationPath "preview/Groovy-AI-$v-Windows-Portable.zip"
+          }
+          Get-ChildItem preview | Format-Table Name, Length
+
+      - name: Upload the preview installers (branches only)
+        if: always() && github.ref != 'refs/heads/main'
+        uses: actions/upload-artifact@v7
+        with:
+          name: groovy-preview-installers
+          path: windows/preview/
+          if-no-files-found: warn
+          retention-days: 14
+
       - name: Checksums
         shell: pwsh
         run: |
@@ -302,6 +327,34 @@ jobs:
         with:
           name: frame-trace
           path: windows/frame-trace.json
+          retention-days: 3
+          if-no-files-found: ignore
+
+      # The capsules after the owner's photos (Dec 2026, docs/ui/capsules/): the
+      # opening frame by frame, home, the Spotify and Discord cards, the chat's
+      # model picker, the drop panel, a tile's card and the fold, in Edge.
+      - name: Capsule screenshots (opening frames, cards, picker, drop panel)
+        shell: pwsh
+        run: |
+          npm run gen:i18n
+          npm i --no-save playwright-core@1.48.2
+          $vite = Start-Process -PassThru -NoNewWindow -FilePath cmd.exe -ArgumentList "/c", "npx", "vite", "--port", "1420", "--strictPort", "--host", "127.0.0.1"
+          $up = $false
+          for ($i = 0; $i -lt 60 -and -not $up; $i++) {
+            try { Invoke-WebRequest -UseBasicParsing http://127.0.0.1:1420/index.html | Out-Null; $up = $true } catch { Start-Sleep 1 }
+          }
+          if (-not $up) { taskkill /PID $vite.Id /T /F | Out-Null; throw "The page server didn't start" }
+          node --import ./tests/setup.mjs scripts/capsule-screens.mjs http://127.0.0.1:1420 capsule-screens
+          $code = $LASTEXITCODE
+          taskkill /PID $vite.Id /T /F | Out-Null
+          exit $code
+
+      - name: Upload the capsule screenshots
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: capsule-screens
+          path: windows/capsule-screens/
           retention-days: 3
           if-no-files-found: ignore
 

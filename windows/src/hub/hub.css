@@ -2066,3 +2066,23 @@ section.hub-w > .hub-board { background: #040506; border: 1px solid var(--board-
 .hub-board .hub-w-stage-box canvas { width: 180px; height: 180px; }
 .hub-w-top.no-stage { grid-template-columns: minmax(0, 1fr); }
 .hub-board-slot { display: contents; }
+
+/* Settings → Island → Backdrop (capsules, Dec 2026): the open chat as
+   capsules over the stand-in desktop, and what sits behind them. Static. */
+.hub-i-backdrop-ctl { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; }
+.hub-i-bd-scene { position: relative; isolation: isolate; width: 220px; height: 112px; border-radius: 12px; overflow: hidden;
+  background: linear-gradient(105deg, #12364a 0%, #2a2a55 45%, #4a2f4f 70%, #5a4520 100%);
+  --cap: rgba(var(--glass-rgb, 20, 22, 28), var(--cap-a, 0.62)); }
+.hub-i-bd-scene[data-glass="solid"] { --cap: #141518; }
+.hub-i-bd-scene .hub-i-desk-win.a { left: 8%; top: 8px; width: 46%; height: 70px; }
+.hub-i-bd-scene .hub-i-desk-sun { left: 62%; top: -14px; width: 48px; height: 48px; }
+.hub-i-bd-panel { position: absolute; inset: 6px 10px; border-radius: 18px; corner-shape: superellipse(1.5); }
+.hub-i-bd-scene[data-backdrop="soft"] .hub-i-bd-panel { background: rgba(var(--glass-rgb, 20, 22, 28), var(--soft-a, 0.28)); box-shadow: inset 0 0 0 1px rgba(255,255,255,.1); backdrop-filter: blur(6px); }
+.hub-i-bd-scene[data-backdrop="solid"] .hub-i-bd-panel { background: #000; }
+.hub-i-bd-scene[data-backdrop="solid"] { --cap: rgba(255, 255, 255, 0.08); }
+.hub-cap { position: absolute; display: block; background: var(--cap); box-shadow: inset 0 0 0 1px rgba(255,255,255,.14); border-radius: 9px; corner-shape: superellipse(1.5); }
+.hub-i-bd-scene:not([data-backdrop="solid"]) .hub-cap { backdrop-filter: blur(6px); }
+.hub-cap.top { left: 76px; top: 10px; width: 68px; height: 12px; border-radius: 6px; }
+.hub-cap.me { right: 16px; top: 30px; width: 70px; height: 16px; background: linear-gradient(rgba(129,140,248,.24), rgba(129,140,248,.24)), var(--cap); }
+.hub-cap.him { left: 16px; top: 52px; width: 120px; height: 24px; }
+.hub-cap.input { left: 14px; right: 14px; bottom: 10px; height: 18px; border-radius: 9px; }

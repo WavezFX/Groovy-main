@@ -114,6 +114,8 @@ pub struct BootInfo {
     /// CI's smoke test (GROOVY_SMOKE_VIEW): hold the island open on "home"
     /// (F) or "player" (E) so its corners can be checked on screen.
     smoke_view: Option<&'static str>,
+    /// CI only (GROOVY_CAPS_TRIAL): one capsule cost switched off, to measure it.
+    caps_trial: Option<String>,
 }
 
 /// The view the smoke test asked for, if it is one it may ask for.
@@ -139,6 +141,17 @@ fn smoke_view_from_env() -> Option<&'static str> {
 
 #[cfg(not(feature = "ci"))]
 fn smoke_view_from_env() -> Option<&'static str> {
+    None
+}
+
+/// CI's capsule-cost trial (GROOVY_CAPS_TRIAL: solid, plain or flat); only a `ci` build reads it.
+#[cfg(feature = "ci")]
+fn caps_trial_from_env() -> Option<String> {
+    std::env::var("GROOVY_CAPS_TRIAL").ok().filter(|v| matches!(v.as_str(), "solid" | "plain" | "flat"))
+}
+
+#[cfg(not(feature = "ci"))]
+fn caps_trial_from_env() -> Option<String> {
     None
 }
 
@@ -181,6 +194,7 @@ fn boot(app: AppHandle, shared: State<Shared>) -> BootInfo {
         hook_path: settings::hook_exe_path().to_string_lossy().to_string(),
         cursor_poll: platform::CURSOR_POLL,
         smoke_view: smoke_view_from_env(),
+        caps_trial: caps_trial_from_env(),
     }
 }
 
@@ -324,6 +338,17 @@ fn set_island_rect(app: AppHandle, shared: State<Shared>, x: f64, y: f64, width:
     if !platform::CURSOR_POLL {
         island::refresh_click_through(&app, &shared.gate);
     }
+}
+
+/// Backdrop None (capsules, Dec 2026): the open island's capsules, so
+/// Windows' blur sits only behind them. Empty: the whole island again.
+/// The island window's background (and WebView2's DefaultBackgroundColor):
+/// fully transparent, so its first frame is clear.
+const ISLAND_BACKGROUND: tauri::window::Color = tauri::window::Color(0, 0, 0, 0);
+
+#[tauri::command]
+fn set_island_parts(app: AppHandle, width: f64, height: f64, parts: Vec<glass::Part>) {
+    glass::parts(&app, width, height, parts);
 }
 
 /// The island's growth clock (round 3 item 6): only these records, one per
@@ -661,7 +686,12 @@ async fn chat_send(
         None => query,
     };
     let looked = screen::chat_look_pending();
-    let mut reply = chat::send(&app, &chat, &settings, query, context).await;
+    // Stop (the chat's Send button while it answers): the request is dropped,
+    // so a cloud call or a local model's stream ends at once.
+    let mut reply = tokio::select! {
+        r = chat::send(&app, &chat, &settings, query, context) => r,
+        _ = chat.stop.notified() => Err(STOPPED.to_string()),
+    };
     // Round 4C item 3: a picture of the screen goes with one message at most.
     screen::forget_chat_look();
     // Round 4C items 4 and 5: its marks are drawn; a long answer comes in steps.
@@ -671,6 +701,15 @@ async fn chat_send(
         }
     }
     reply
+}
+
+/// What a stopped turn answers: the page shows nothing for it (views/chat.ts).
+const STOPPED: &str = "stopped";
+
+/// The chat's Stop: the turn being answered ends now.
+#[tauri::command]
+fn chat_stop(chat: State<'_, Chat>) {
+    chat.stop.notify_waiters();
 }
 
 /// "Test my voice setup", step 3: "say hello" to the brain the calls use.
@@ -1048,7 +1087,14 @@ fn github_refresh(section: String) {
 
 /// Lets the island write to the same log as the Rust side.
 #[tauri::command]
-fn log_line(message: String) {
+fn log_line(app: AppHandle, message: String) {
+    // Report only: each turn of the peak test's view cycle, every process by its role.
+    #[cfg(feature = "worktest")]
+    if message.starts_with("peak page:") {
+        worktest::log_roles(&app, &message);
+    }
+    #[cfg(not(feature = "worktest"))]
+    let _ = app;
     log::line(format!("ui  {message}"));
 }
 
@@ -1620,6 +1666,7 @@ pub fn run() {
             hub_idle::hub_idle_reply,
             brains::brains,
             set_island_rect,
+            set_island_parts,
             fit_island,
             save_growth,
             glass::island_glass,
@@ -1647,6 +1694,7 @@ pub fn run() {
             approval_decline,
             log_line,
             chat_send,
+            chat_stop,
             chat_models,
             local_connect,
             local_set_key,
@@ -1968,7 +2016,12 @@ pub fn run() {
             let native = native_island::requested() && native_island::start(&handle);
             if !native {
                 if let Some(conf) = app.config().app.windows.iter().find(|w| w.label == island::WINDOW_LABEL).cloned() {
-                    WebviewWindowBuilder::from_config(&handle, &conf)?.build()?;
+                    // Transparent from its first frame: the window's own
+                    // background and WebView2's default background (the colour
+                    // it paints before and behind the page) are both clear, so
+                    // nothing dark shows before the page draws the capsules
+                    // (the owner's photos, Dec 2026). See island_window_is_clear_from_the_first_frame.
+                    WebviewWindowBuilder::from_config(&handle, &conf)?.background_color(ISLAND_BACKGROUND).build()?;
                 }
             }
             if let Some(win) = island::window(&handle) {
@@ -2089,6 +2142,22 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::diff_file;
+
+    #[test]
+    fn island_window_is_clear_from_the_first_frame() {
+        // The owner's photos (Dec 2026): a dark panel showed before the
+        // capsules. The window and WebView2's default background are clear,
+        // the window is transparent and has no shadow in tauri.conf.json.
+        let c = super::ISLAND_BACKGROUND;
+        assert_eq!((c.0, c.1, c.2, c.3), (0, 0, 0, 0));
+        let conf: serde_json::Value = serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        let island = conf["app"]["windows"].as_array().unwrap().iter().find(|w| w["label"] == "island").unwrap();
+        assert_eq!(island["transparent"], true);
+        assert_eq!(island["shadow"], false);
+        assert!(island.get("backgroundColor").is_none());
+        let src = include_str!("lib.rs");
+        assert!(src.contains(".background_color(ISLAND_BACKGROUND).build()"));
+    }
 
     #[test]
     fn settings_grows_and_fades_from_the_island() {

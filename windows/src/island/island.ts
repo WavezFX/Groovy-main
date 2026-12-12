@@ -37,6 +37,8 @@ import { t } from "../i18n/i18n";
 import { UploadCanvas } from "../upload/canvas";
 import { USC, UploadSeq } from "../upload/sequence";
 import { closePlanCard } from "../views/usage";
+import { CAPSULE_VIEWS, CapsuleLayer, setLookAccent } from "./capsules";
+import { installTips, type Tips } from "../views/tip";
 import { buildHeader, buildViews, type ViewActions, type ViewHost } from "../views/views";
 import { h } from "../views/dom";
 import { IslandStateMachine } from "./fsm";
@@ -51,7 +53,7 @@ import {
   cornerShapeSupported, easeOutSoftBack, insideSquircle, morphPlan, parseShape, pillRadii, pillRestSize, squirclePath, type Leg,
 } from "../core/pill";
 import { DEFAULT_ANCHOR, PILL_DOUBLE_CLICK_MS, anchorStyle, anchoredRect, isDrag, nudgeFor, parseAnchor, type PillAnchor } from "../core/pillmove";
-import { capMinis, maxIslandHeight, miniItems, parseDepth, parseMiniPrefs, viewHeight, type LiveActivity, type MiniItem } from "../core/islandprefs";
+import { capMinis, maxChatHeight, maxIslandHeight, miniItems, parseDepth, parseMiniPrefs, viewHeight, type LiveActivity, type MiniItem } from "../core/islandprefs";
 
 const BOT_OVERHANG = 40;
 const CLAUDE_DESKTOP_ID = "agent_claude-desktop";
@@ -88,6 +90,13 @@ export class Island {
   private islandEl!: HTMLElement;
   private clipEl!: HTMLElement;
   private contentEl!: HTMLElement;
+  /** The open island's floating capsules (capsules.ts): the backdrop and the region. */
+  private caps!: CapsuleLayer;
+  /** The island's one tooltip capsule (views/tip.ts). */
+  private tips!: Tips;
+  /** Where the open view's .face-slot is (island coordinates), measured when the view changes. */
+  private faceAt: { cx: number; cy: number; d: number } | null = null;
+  private faceDirty = true;
   private viewsEl!: HTMLElement;
   private botCanvas!: HTMLCanvasElement;
   private botGlow!: HTMLElement;
@@ -614,6 +623,9 @@ export class Island {
 
     this.header = buildHeader(actions);
     this.views = buildViews(actions, () => this.animateGeometry());
+    // The chat's model chip lives in the top bar's capsule.
+    const chip = this.views.get("prompt")?.headerItem;
+    if (chip) this.header.el.querySelector(".header-slot")?.append(chip);
     this.viewsEl = h("div", { id: "views" });
     for (const v of this.views.values()) this.viewsEl.append(v.el);
     this.contentEl = h("div", { id: "content" }, this.header.el, this.viewsEl);
@@ -648,6 +660,20 @@ export class Island {
       this.countdown,
       this.liveBar.el,
     );
+    // Measured against where the island is going, so a morph sets the region once (capsules.ts).
+    this.caps = new CapsuleLayer(this.islandEl, this.contentEl, () => this.goalRect());
+    // The capsules have faded out of a fold: the folded shape and its region now.
+    this.caps.onReleased = () => {
+      this.pushedRect = { x: -1, y: -1, w: -1, h: -1, r: -1, ry: -1 };
+      this.applyGeometry();
+      this.ensureRunning();
+    };
+    // A streamed word or the picker moved the capsules: his face may have moved too.
+    this.contentEl.addEventListener("capsules-changed", () => (this.faceDirty = true));
+    // Groovy's own tooltip for everything in the island (views/tip.ts), in the region while it shows.
+    this.tips = installTips(this.islandEl, () => this.caps.refresh());
+    // The conversation scrolled: his face moved with his latest reply.
+    this.contentEl.addEventListener("scroll", () => (this.faceDirty = true), { capture: true, passive: true });
 
     const dpr = Math.min(2, window.devicePixelRatio || 1);
     this.greetingCanvas.width = Math.round(EXPANDED_W * dpr);
@@ -1128,8 +1154,13 @@ export class Island {
     // on the screen it is on (its CSS pixels: DPI and the monitor applied).
     if (State.mode === "expanded") {
       const depth = parseDepth(State.settings.islandDepth);
-      const cap = maxIslandHeight(depth, screenHeight());
-      h = viewHeight(h, cap, depth, { chat: State.view === "prompt" ? State.chatHistory.length : undefined, grownTile });
+      const chat = State.view === "prompt";
+      // The chat may grow past the other views (capsules: 360 on Normal),
+      // except during a voice call: the call bar needs no room, and a call
+      // keeps the webview at its smallest (the cloud call's 135 MB gate).
+      const inCall = State.voiceCall || State.callState !== "idle";
+      const cap = chat && !inCall ? maxChatHeight(depth, screenHeight()) : maxIslandHeight(depth, screenHeight());
+      h = viewHeight(h, cap, depth, { chat: chat ? State.chatHistory.length : undefined, grownTile });
     }
     // A recorded call's strip holds "Stop & write notes": a little wider.
     if (this.stripActive()) return { w: this.liveShown === "recording" ? LIVE_STRIP_W + 64 : LIVE_STRIP_W, h: LIVE_STRIP_H, r: LIVE_STRIP_H / 2 };
@@ -1152,6 +1183,20 @@ export class Island {
 
   private animateGeometry() {
     const { w, h, r, ry } = this.targetSize();
+    this.goal = { w, h, r, ry };
+    // Folding out of the capsules: no panel shrinks on screen (it would be a
+    // dark shape at the open size); the capsules fade where they are and the
+    // folded island is simply there after them (capsules.ts holds the window).
+    if (this.caps?.active && State.mode !== "expanded") {
+      this.width.jump(w);
+      this.height.jump(h);
+      this.radius.jump(r);
+      this.radiusY.jump(ry);
+      this.contentEl.style.transitionDelay = "0ms";
+      this.contentEl.style.transitionDuration = "120ms";
+      this.ensureRunning();
+      return;
+    }
     // The content is laid out once, at the size the island is heading for,
     // and the island's edge reveals or hides it as it moves: nothing inside
     // is laid out again on every frame (round 3B item 8b).
@@ -1160,6 +1205,7 @@ export class Island {
     if (!this.pill || State.mode === "expanded") {
       this.contentEl.style.width = `${w}px`;
       this.contentEl.style.height = `${h}px`;
+      this.faceDirty = true;
     }
     if (this.pill) {
       this.morphPill(w, h, r, ry);
@@ -1199,7 +1245,10 @@ export class Island {
     go(this.radiusY, ry, plan.r);
     // Opening: the content waits for the shape; closing: it goes at once.
     const opening = State.mode === "expanded" && h > this.height.value + 0.5;
-    this.contentEl.style.transitionDelay = opening ? `${plan.contentDelay}ms` : "0ms";
+    // Capsules (Backdrop None) don't wait for a panel that isn't drawn: they
+    // come in at once, one after another (capsules.ts), while the shape moves.
+    const capsules = opening && document.body.dataset.backdrop === "none" && CAPSULE_VIEWS.has(State.view);
+    this.contentEl.style.transitionDelay = opening && !capsules ? `${plan.contentDelay}ms` : "0ms";
     this.contentEl.style.transitionDuration = opening ? "200ms" : "120ms";
     this.ensureRunning();
   }
@@ -1262,8 +1311,12 @@ export class Island {
   }
 
   private applyGeometry() {
-    const w = this.width.value;
-    const hh = this.height.value;
+    // Capsules: the island's own box is drawn by nothing, so it takes the
+    // size it is heading for at once, and nothing in it is laid out again
+    // on each frame of the morph (the springs still run: Groovy and the window).
+    const capsBox = this.caps?.active === true && this.goal.w > 0;
+    const w = capsBox ? this.goal.w : this.width.value;
+    const hh = capsBox ? this.goal.h : this.height.value;
     // The pill's corners as drawn at this size (CSS's scaling rule, core/pill.ts).
     const pr = pillRadii(w, hh, this.radius.value, this.radiusY.value);
     const r = this.pill ? pr.rx : this.radius.value;
@@ -1291,8 +1344,19 @@ export class Island {
     this.greetingCanvas.style.left = `${(w - EXPANDED_W) / 2}px`;
     this.uploadCanvas.el.style.left = `${(w - EXPANDED_W) / 2}px`;
 
-    const at = this.islandRect();
-    const rect = { x: at.x, y: at.y, w, h: hh, r, ry };
+    // Capsules (Backdrop None): the window's shape is where the island is
+    // going, sent once as a morph starts, not on every frame (the region and
+    // Windows' blur were reset ~60 times a second while it opened); the
+    // capsules' own region is measured against the same rect (capsules.ts).
+    // Folding out of the capsules: the window keeps its shape until they have faded.
+    if (this.caps?.holding) return;
+    const caps = this.caps?.active === true;
+    const at = caps ? this.goalRect() : this.islandRect();
+    const rect = caps ? { x: at.x, y: at.y, w: at.w, h: at.h, r: this.goal.r, ry: this.goal.ry } : { x: at.x, y: at.y, w, h: hh, r, ry };
+    if (caps !== this.pushedCaps) {
+      this.pushedCaps = caps;
+      this.pushedRect = { x: -1, y: -1, w: -1, h: -1, r: -1, ry: -1 };
+    }
     const p = this.pushedRect;
     if (Math.abs(p.x - rect.x) > 0.5 || Math.abs(p.y - rect.y) > 0.5 || Math.abs(p.w - rect.w) > 0.5 || Math.abs(p.h - rect.h) > 0.5 || Math.abs(p.r - rect.r) > 0.5 || Math.abs(p.ry - rect.ry) > 0.5) {
       this.pushedRect = rect;
@@ -1304,6 +1368,9 @@ export class Island {
 
   /** The region asked for while the last one is still on its way. */
   private queuedRect: { x: number; y: number; w: number; h: number; r: number; ry: number } | null = null;
+  /** Where the island is heading (animateGeometry), and whether the last rect sent was it (capsules). */
+  private goal = { w: 0, h: 0, r: 0, ry: 0 };
+  private pushedCaps = false;
   private regionInFlight = false;
 
   /**
@@ -1335,6 +1402,16 @@ export class Island {
     const viewportH = window.innerHeight > 0 ? window.innerHeight : hh + PILL_GAP;
     const { x, y } = anchoredRect(this.anchor, viewportW, viewportH, w, hh);
     return { x, y, w, h: hh };
+  }
+
+  /** Where the island is heading (window coordinates): its size once the morph ends. */
+  private goalRect(): { x: number; y: number; w: number; h: number } {
+    const { w, h } = this.goal.w > 0 ? this.goal : { w: this.width.value, h: this.height.value };
+    const viewportW = window.innerWidth > 0 ? window.innerWidth : PANEL_W;
+    if (!this.pill) return { x: (viewportW - w) / 2, y: 0, w, h };
+    const viewportH = window.innerHeight > 0 ? window.innerHeight : h + PILL_GAP;
+    const { x, y } = anchoredRect(this.anchor, viewportW, viewportH, w, h);
+    return { x, y, w, h };
   }
 
   /** Rust chose how the island grows from the pill: drawn from that side. */
@@ -1649,6 +1726,7 @@ export class Island {
     State.mouse = { x, y };
     const rect = this.islandRect();
     State.mouseInIsland = { x: x - rect.x, y: y - rect.y };
+    this.caps.pointer(State.mouseInIsland.x, State.mouseInIsland.y);
 
     // Windows sends no cursor position with an OLE drag, so the drop sequence is
     // fed from the Win32 cursor poll instead — it runs throughout the drag.
@@ -1830,6 +1908,8 @@ export class Island {
     if (this.dirty) {
       this.dirty = false;
       this.syncDom();
+      this.faceDirty = true;
+      this.caps.refresh();
     }
 
     this.updateBotTargets();
@@ -1876,6 +1956,13 @@ export class Island {
     // spends most of its life in. Geometry still has to finish retracting.
     const settling =
       this.width.animating || this.height.animating || this.radius.animating || this.radiusY.animating;
+    // Capsules once a capsule view is open and still (capsules.ts).
+    // Not during a voice call: the panel stays and the window keeps its plain
+    // shape, so the call's webview is as small as before (cloud call gate).
+    const calling = State.voiceCall || State.callState !== "idle";
+    // On from the first frame of the opening, measured against where it is going.
+    const goal = this.goal.w > 0 ? this.goal : { w: this.width.value, h: this.height.value };
+    this.caps.update(State.mode === "expanded" && CAPSULE_VIEWS.has(State.view) && !this.uploadActive && !calling, settling, goal.w, goal.h, State.mode !== "expanded");
     const moving = settling ||
       !this.botCx.settled || !this.botCy.settled || !this.botSize.settled ||
       greetingActive || this.engine.moving || UploadSeq.isActive || viewAnimating;
@@ -1890,7 +1977,8 @@ export class Island {
       : State.mode === "expanded" ? "full"
       : State.effectiveState !== "idle" ? "slow" : "stop";
 
-    if (!settling) this.fitWindow(this.width.value, this.height.value);
+    // Not while the capsules fade out of a fold: the window keeps them whole.
+    if (!settling && !this.caps.holding) this.fitWindow(this.width.value, this.height.value);
     if (pace === "full" && this.callLight && !settling) {
       window.setTimeout(() => requestAnimationFrame(this.frame), CALL_FRAME_MS);
     } else if (pace === "full") {
@@ -1910,12 +1998,34 @@ export class Island {
     }
   };
 
+  /** In a capsule view with a face slot (the chat), he sits in it, small (capsules, Dec 2026). */
+  private facePlace(): { cx: number; cy: number; diameter: number; opacity: number } | null {
+    if (State.mode !== "expanded" || (State.view !== "prompt" && State.view !== "settings")) return null;
+    if (this.faceDirty) {
+      this.faceDirty = false;
+      const slots = this.contentEl.querySelectorAll<HTMLElement>(".view.on .face-slot");
+      const c = this.contentEl.getBoundingClientRect();
+      this.faceAt = null;
+      const log = this.contentEl.querySelector<HTMLElement>(".view.on .chat-log")?.getBoundingClientRect();
+      for (const slot of slots) {
+        const r = slot.getBoundingClientRect();
+        if (r.width <= 0 || slot.hidden) continue;
+        let cy = r.top + r.height / 2;
+        // Scrolled out of the conversation: he waits at its edge.
+        if (log && log.height > r.height) cy = Math.max(log.top + r.height / 2, Math.min(log.bottom - r.height / 2, cy));
+        this.faceAt = { cx: r.left - c.left + r.width / 2, cy: cy - c.top, d: r.width * 0.86 };
+      }
+    }
+    const f = this.faceAt;
+    return f ? { cx: f.cx, cy: f.cy, diameter: f.d, opacity: 1 } : null;
+  }
+
   private updateBotTargets() {
     const p = this.stripActive()
       ? { cx: 24, cy: LIVE_STRIP_H / 2, diameter: 22, opacity: this.liveShown === "recording" ? 0 : 1 }
       : this.pill && State.mode === "compact"
         ? { ...PILL_BOT, opacity: 1 }
-        : botPosition(State.mode, State.view, this.height.value, State.uploadProgress);
+        : this.facePlace() ?? botPosition(State.mode, State.view, this.height.value, State.uploadProgress);
     // The pill opens wide first and tall after: he waits inside its outline
     // (the window region would cut off what pokes out) and drops in as it grows.
     const cy = this.pill && p.diameter > 0
@@ -2057,6 +2167,10 @@ export class Island {
   private syncDom() {
     const expanded = State.mode === "expanded";
     const greetingActive = expanded && State.view === "greeting";
+    setLookAccent(parseSkin(State.settings.groovyLook));
+    // A call: no soft glows (blurred shadows are raster memory), capsules plain.
+    const inCall = State.voiceCall || State.callState !== "idle";
+    if (document.body.classList.contains("in-call") !== inCall) document.body.classList.toggle("in-call", inCall);
 
     const live = expanded && !greetingActive;
     this.contentEl.style.opacity = live ? "1" : "0";
@@ -2089,6 +2203,7 @@ export class Island {
     }
 
     this.header.sync();
+    if (!expanded || this.lastSyncedView !== State.view) this.tips.hide();
     for (const [name, view] of this.views) {
       const on = name === State.view;
       view.el.classList.toggle("on", on);
@@ -2151,6 +2266,9 @@ export class Island {
     this.miniGrid.dataset.key = "";
     if (State.mode === "expanded") this.animateGeometry();
     State.notify();
+    // The backdrop behind the capsules and the look's accent, at once.
+    this.caps.setBackdrop(State.settings.islandBackdrop);
+    setLookAccent(parseSkin(State.settings.groovyLook));
   }
 
   /** What the island is busy with besides agents, each a mini of its own. */

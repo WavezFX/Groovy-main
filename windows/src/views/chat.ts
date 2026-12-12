@@ -7,8 +7,8 @@
 // models of the chosen provider, asked for only once it is picked.
 
 import { FIX_LABELS, FIX_PAGES, stageText } from "../voice/stages";
-import { h, svg, clear } from "./dom";
-import { ICONS } from "./icons";
+import { h, svg, clear, stroke } from "./dom";
+import { ICONS, STROKE } from "./icons";
 import { renderMarkdown } from "./markdown";
 import { lookButton, lookSent } from "./chatlook";
 import { Bridge, onEvent, type ChatContext, type ModelInfo } from "../core/bridge";
@@ -23,8 +23,6 @@ import type { ViewHost } from "./views";
 import { N_, t, tl } from "../i18n/i18n";
 
 const STRINGS = {
-  placeholderFirst: N_("Ask me anything…"),
-  placeholderNext: N_("Continue…"),
   send: N_("Send"),
   switchModel: N_("Switch provider or model"),
   noModel: N_("Choose a model"),
@@ -45,8 +43,21 @@ const STRINGS = {
   callError: N_("Something went wrong"),
   allowOnce: N_("Allow once"),
   allowAlways: N_("Always allow"),
-  deny: N_("Don't"),
+  deny: N_("Deny"),
+  askAnything: N_("Ask anything…"),
+  stop: N_("Stop"),
+  emptyTitle: N_("What can I do for you?"),
+  suggestMail: N_("Summarise my unread mail"),
+  suggestRemind: N_("Remind me in 10 minutes"),
+  errorTitle: N_("Groovy couldn't answer"),
+  fixInSettings: N_("Fix in Settings"),
 };
+
+/** What chat_send answers when Stop ended the turn (lib.rs STOPPED): nothing is shown. */
+const STOPPED = "stopped";
+
+/** The turn that last asked a tool for approval, for Y / N (only with the field empty or unfocused). */
+let pendingDecide: ((d: "once" | "always" | "deny") => void) | null = null;
 
 let nextId = 1;
 
@@ -58,12 +69,26 @@ function bubble(message: ChatMessage, onChange: () => void): HTMLElement {
       h("div", { class: "bubble", text: message.content }),
     );
   }
+  // A failed turn (capsules, Dec 2026): a red capsule in the conversation, not
+  // a page of its own, with the one way to fix it.
+  if (message.error) {
+    const line = message.content.split("\n")[0];
+    return h("div", { class: "chat-row" }, h("div", { class: "reply error", role: "alert" },
+      h("div", { class: "cap-title", text: t(STRINGS.errorTitle) }),
+      h("div", { class: "cap-line", text: line, title: message.content }),
+      h("div", { class: "cap-actions" },
+        h("button", { class: "cap-btn quiet", onclick: () => void Bridge.openSettingsWindow("assistant") }, stroke(STROKE.wrench, 12), h("span", { text: t(STRINGS.fixInSettings) })),
+      ),
+    ));
+  }
   const reply = h("div", { class: "reply" });
   renderMarkdown(reply, message.content);
   const action = message.action;
   if (action) {
-    // A desktop tool asks first (tools.rs): nothing runs until a button is clicked.
+    // A desktop tool asks first (tools.rs): nothing runs until a button is
+    // clicked (or Y / N). The capsule says what will happen.
     const decide = async (decision: "once" | "always" | "deny") => {
+      if (pendingDecide === decideNow) pendingDecide = null;
       message.action = undefined;
       try {
         const result = await Bridge.toolsDecide(action.id, decision);
@@ -73,16 +98,31 @@ function bubble(message: ChatMessage, onChange: () => void): HTMLElement {
       }
       onChange();
     };
-    const row = h(
-      "div",
-      { class: "tool-ask" },
-      h("button", { class: "tool-btn primary", text: tl(STRINGS.allowOnce), onclick: () => void decide("once") }),
-      h("button", { class: "tool-btn", text: tl(STRINGS.allowAlways), onclick: () => void decide("always") }),
-      h("button", { class: "tool-btn", text: tl(STRINGS.deny), onclick: () => void decide("deny") }),
+    const decideNow = (d: "once" | "always" | "deny") => void decide(d);
+    pendingDecide = decideNow;
+    reply.classList.add("ask");
+    const key = (k: string) => h("span", { class: "kbd", text: k });
+    reply.append(
+      h("div", { class: "ask-what" }, h("span", { class: "cap-title", text: action.label }), h("code", { class: "ask-detail", text: action.tool })),
+      h(
+        "div",
+        { class: "cap-actions tool-ask" },
+        h("button", { class: "cap-btn quiet tool-btn", onclick: () => decideNow("deny") }, h("span", { text: tl(STRINGS.deny) }), key("N")),
+        h("button", { class: "cap-btn ghost tool-btn", text: tl(STRINGS.allowAlways), onclick: () => decideNow("always") }),
+        h("button", { class: "cap-btn accent tool-btn primary", onclick: () => decideNow("once") }, h("span", { text: tl(STRINGS.allowOnce) }), key("Y")),
+      ),
     );
-    reply.append(row);
   }
   return h("div", { class: "chat-row" }, reply);
+}
+
+/** The empty chat: his face, one question, two things to try. */
+function emptyChat(ask: (text: string) => void): HTMLElement {
+  const suggest = (s: string) => h("button", { class: "cap suggest", text: t(s), onclick: () => ask(t(s)) });
+  return h("div", { class: "chat-empty" },
+    h("div", { class: "cap empty-cap" }, h("div", { class: "face-slot", "aria-hidden": "true" }), h("span", { class: "empty-title", text: t(STRINGS.emptyTitle) })),
+    h("div", { class: "empty-suggest" }, suggest(STRINGS.suggestMail), suggest(STRINGS.suggestRemind)),
+  );
 }
 
 function typingDots(): HTMLElement {
@@ -250,13 +290,14 @@ export function buildPrompt(onHeightChange: () => void): ViewHost {
   const input = h("input", {
     type: "text",
     class: "chat-input",
-    placeholder: t(STRINGS.placeholderFirst),
+    placeholder: t(STRINGS.askAnything),
     spellcheck: "false",
   }) as HTMLInputElement;
-  const send = h("button", { class: "send-btn", title: tl(STRINGS.send) }, svg(ICONS.arrowUp, 11));
-  const callBtn = h("button", { class: "call-btn", title: tl(STRINGS.call) }, svg(ICONS.phone, 12));
+  // One accent Send, which becomes Stop while he answers.
+  const send = h("button", { class: "send-btn", title: tl(STRINGS.send), "aria-label": tl(STRINGS.send) }, stroke(STROKE.send, 16));
+  const callBtn = h("button", { class: "call-btn", title: tl(STRINGS.call) }, stroke(STROKE.phone, 16));
   callBtn.addEventListener("click", () => CallControl.toggle());
-  const dictateBtn = h("button", { class: "call-btn", title: tl(STRINGS.dictate) }, svg(ICONS.mic, 12));
+  const dictateBtn = h("button", { class: "call-btn", title: tl(STRINGS.dictate) }, stroke(STROKE.mic, 16));
   dictateBtn.addEventListener("click", () => CallControl.dictate());
   // Round 4C item 3: one picture of the screen for the next message.
   const lookRow = h("div", { class: "look-row" });
@@ -266,11 +307,11 @@ export function buildPrompt(onHeightChange: () => void): ViewHost {
   // ── The call bar: what the call is doing, the level, mute / interrupt / end ──
   const viz = h("div", { class: "call-viz", "aria-hidden": "true" }, h("i"), h("i"), h("i"), h("i"), h("i"));
   const callText = h("span", { class: "call-state" });
-  const muteBtn = h("button", { class: "call-btn small", title: tl(STRINGS.mute) }, svg(ICONS.micOff, 11));
+  const muteBtn = h("button", { class: "call-btn small", title: tl(STRINGS.mute) }, stroke(STROKE.micOff, 12));
   muteBtn.addEventListener("click", () => CallControl.mute());
   const interruptBtn = h("button", { class: "call-chip", text: tl(STRINGS.interrupt) });
   interruptBtn.addEventListener("click", () => CallControl.interrupt());
-  const endBtn = h("button", { class: "call-btn small end", title: tl(STRINGS.hangUp) }, svg(ICONS.xmark, 10));
+  const endBtn = h("button", { class: "call-btn small end", title: tl(STRINGS.hangUp) }, stroke(STROKE.x, 12));
   endBtn.addEventListener("click", () => CallControl.toggle());
   // A failed stage's one fix (Download speech model, Choose an AI, Pick a voice).
   const fixBtn = h("button", { class: "call-chip", onclick: () => {
@@ -286,6 +327,8 @@ export function buildPrompt(onHeightChange: () => void): ViewHost {
     });
   });
 
+  // The model chip sits in the top bar's capsule (island.ts moves it there),
+  // its dot in the look's accent.
   const modelDot = h("i", { class: "model-dot" });
   const modelName = h("span", { class: "model-name" });
   const modelBtn = h(
@@ -293,19 +336,31 @@ export function buildPrompt(onHeightChange: () => void): ViewHost {
     { class: "model-btn", title: tl(STRINGS.switchModel) },
     modelDot,
     modelName,
-    svg(ICONS.chevronUpDown, 9, { stroke: 2 }),
+    stroke(STROKE.upDown, 12),
   );
-  const modelRow = h("div", { class: "model-row" }, modelBtn);
 
   const body = h("div", { class: "chat-body" });
   const picker = buildPicker(() => {
     body.classList.toggle("picking", picker.isOpen);
     drawModelButton();
+    changedCapsules();
   });
-  body.append(chipRow, log, picker.el, modelRow, callBar, lookRow, bar);
+  // His small face, beside the latest reply (island.ts draws him there).
+  const face = h("div", { class: "face-slot chat-face", "aria-hidden": "true" });
+  const logWrap = h("div", { class: "chat-logwrap" }, log, face);
+  body.append(chipRow, logWrap, picker.el, callBar, lookRow, bar);
 
-  const el = h("div", { class: "view" }, h("div", { class: "card wash chat-card" }, body));
-  (el.querySelector(".card") as HTMLElement).style.setProperty("--wash", "rgba(99,102,241,0.5)");
+  const el = h("div", { class: "view chat-view" }, h("div", { class: "card wash chat-card" }, body));
+  (el.querySelector(".card") as HTMLElement).style.setProperty("--wash", "var(--accent-soft)");
+  /** His face sits beside his latest reply (or the dots), at its bottom. */
+  const placeFace = () => {
+    const rows = Array.from(log.children).filter((r) => r.classList.contains("chat-row") && !r.classList.contains("user"));
+    const last = rows[rows.length - 1];
+    if (last && face.parentElement !== last) last.append(face);
+    else if (!last && face.parentElement !== logWrap) logWrap.append(face);
+  };
+  /** The capsules moved without a State change (a streamed word, the picker): the island measures them again. */
+  const changedCapsules = () => el.dispatchEvent?.(new CustomEvent("capsules-changed", { bubbles: true }));
 
   let sending = false;
   let renderedCount = -1;
@@ -314,10 +369,17 @@ export function buildPrompt(onHeightChange: () => void): ViewHost {
 
   function drawModelButton() {
     const p = providerDef(State.settings.chatProvider);
-    modelDot.style.background = p.accent;
+    modelDot.title = p.name;
     modelName.textContent = activeModel(State.settings) || t(STRINGS.noModel);
     modelBtn.classList.toggle("open", picker.isOpen);
     modelBtn.disabled = sending;
+    // Send becomes Stop while he answers.
+    if (send.classList.contains("stop") !== sending) {
+      send.classList.toggle("stop", sending);
+      send.replaceChildren(stroke(sending ? STROKE.stop : STROKE.send, 16));
+      send.title = t(sending ? STRINGS.stop : STRINGS.send);
+      send.setAttribute("aria-label", send.title);
+    }
   }
 
   modelBtn.addEventListener("click", () => {
@@ -329,12 +391,15 @@ export function buildPrompt(onHeightChange: () => void): ViewHost {
   void onEvent<string>("chat-delta", (text) => {
     if (!sending || !text) return; // nothing visible yet: the dots stay
     if (!live) {
-      live = h("div", { class: "reply" });
+      // A 2 px caret in the accent follows the newest word (CSS, .streaming).
+      live = h("div", { class: "reply streaming" });
       log.querySelector(".typing")?.parentElement?.remove();
       log.append(h("div", { class: "chat-row" }, live));
+      placeFace();
     }
     renderMarkdown(live, text);
     log.scrollTop = log.scrollHeight;
+    changedCapsules();
   });
 
   async function submit(spoken = false) {
@@ -373,9 +438,13 @@ export function buildPrompt(onHeightChange: () => void): ViewHost {
       Sound.play("finish");
     } catch (err) {
       State.stateOverride = null;
-      State.noteMessage = String(err).replace(/^Error:\s*/, "");
-      State.view = "note";
-      Sound.play("error");
+      const why = String(err).replace(/^Error:\s*/, "");
+      // Stop: nothing to show. Anything else stays in the conversation as a
+      // red capsule with "Fix in Settings" (capsules, Dec 2026).
+      if (why !== STOPPED) {
+        State.chatHistory.push({ id: nextId++, role: "assistant", content: why, error: true });
+        Sound.play("error");
+      }
     } finally {
       sending = false;
       live = null;
@@ -387,7 +456,23 @@ export function buildPrompt(onHeightChange: () => void): ViewHost {
     }
   }
 
-  send.addEventListener("click", () => void submit());
+  send.addEventListener("click", () => {
+    if (sending) void Bridge.chatStop();
+    else void submit();
+  });
+  // Y / N answer a tool's question, unless the field holds something being typed.
+  globalThis.document?.addEventListener?.("keydown", (e: KeyboardEvent) => {
+    if (!pendingDecide || State.view !== "prompt" || e.ctrlKey || e.altKey || e.metaKey) return;
+    const typing = document.activeElement === input && input.value !== "";
+    const k = e.key.toLowerCase();
+    if (typing || (k !== "y" && k !== "n")) return;
+    e.preventDefault();
+    pendingDecide(k === "y" ? "once" : "deny");
+  });
+  const ask = (text: string) => {
+    input.value = text;
+    void submit();
+  };
   input.addEventListener("keydown", (e) => {
     const key = (e as KeyboardEvent).key;
     if (key === "Enter") {
@@ -402,6 +487,7 @@ export function buildPrompt(onHeightChange: () => void): ViewHost {
 
   return {
     el,
+    headerItem: modelBtn,
     sync() {
       const file = State.droppedFile;
       const wantChip = file?.name ?? "";
@@ -421,9 +507,15 @@ export function buildPrompt(onHeightChange: () => void): ViewHost {
           State.notify();
           onHeightChange();
         };
+        pendingDecide = null;
         for (const m of State.chatHistory) log.append(bubble(m, changed));
         if (thinking) log.append(typingDots());
+        if (!State.chatHistory.length && !thinking) log.append(emptyChat(ask));
+        log.classList.toggle("empty", !State.chatHistory.length && !thinking);
+        face.hidden = !State.chatHistory.length && !thinking;
+        placeFace();
         log.scrollTop = log.scrollHeight;
+        changedCapsules();
       }
 
       // Leaving the chat folds the picker away.
@@ -460,7 +552,7 @@ export function buildPrompt(onHeightChange: () => void): ViewHost {
         ? t(STRINGS.speaking)
         : listening
         ? State.voiceCaption ?? t(STRINGS.listening)
-        : State.voiceProblem ?? t(State.chatHistory.length === 0 ? STRINGS.placeholderFirst : STRINGS.placeholderNext);
+        : State.voiceProblem ?? t(STRINGS.askAnything);
       input.disabled = sending;
       if (State.voiceQuery && !sending && State.view === "prompt") {
         input.value = State.voiceQuery;

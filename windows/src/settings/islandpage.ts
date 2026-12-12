@@ -6,14 +6,14 @@
 import { Bridge, type MailInbox } from "../core/bridge";
 import type { Settings } from "../core/state";
 import { AUTO_CLOSE_CHOICES, CLICK_AWAY, nearestChoice } from "../core/autoclose";
-import { glassStrength, glassVars } from "../core/glass";
+import { capsuleAlpha, glassStrength, glassVars } from "../core/glass";
 import "../views/glass.css";
 import { availablePills, sanitizeDeclared } from "../core/pills";
 import { currentTiles, withServices } from "../core/tiles";
 import { N_, t } from "../i18n/i18n";
 import { clear, h } from "../views/dom";
 import { btn, statusPill, toggle } from "../hub/ui";
-import { DEPTHS, parseDepth, parseMiniPrefs, type IslandDepth } from "../core/islandprefs";
+import { BACKDROPS, BACKDROP_LABELS, DEPTHS, SOFT_BACKDROP_A, parseBackdrop, parseDepth, parseMiniPrefs, type IslandBackdrop, type IslandDepth } from "../core/islandprefs";
 import { tileColor, tileMark, tileName, tilesCard } from "./tilesgrid";
 import { board, islandScene } from "../hub/board";
 import { parseSkin } from "../mochi/skins";
@@ -54,9 +54,32 @@ export const ISLAND_STRINGS = {
   shapeLine: N_("Classic hangs from the top edge. Pill floats as a small capsule and grows when you use it."),
   classic: N_("Classic"),
   pill: N_("Pill"),
+  backdrop: N_("Backdrop"),
+  backdropLine: N_("What sits behind the open island's capsules: nothing, a faint glass, or a solid panel."),
   minisAlive: N_("Let them look around"),
   minisAliveLine: N_("They glance around, blink and hop now and then; still while a game or full-screen app runs, on battery saver or with animations off."),
 };
+
+/**
+ * The Backdrop's preview: the open chat as capsules over the stand-in desktop,
+ * with nothing, a faint glass or the solid panel behind them, in the glass
+ * chosen above (core/glass.ts capsuleAlpha, the island's own numbers).
+ */
+function backdropPreview(backdrop: IslandBackdrop, glass: "clear" | "balanced" | "frosted" | "solid"): HTMLElement {
+  const cap = (cls: string) => h("i", { class: `hub-cap ${cls}` });
+  const scene = h("div", { class: "hub-i-bd-scene", "data-backdrop": backdrop, "data-glass": glass, "aria-hidden": "true" },
+    h("div", { class: "hub-i-desk" }, h("div", { class: "hub-i-desk-win a" }, h("i"), h("i"), h("i")), h("div", { class: "hub-i-desk-sun" })),
+    h("div", { class: "hub-i-bd-panel" }),
+    cap("top"), cap("me"), cap("him"), cap("input"),
+  );
+  if (glass !== "solid") {
+    const v = glassVars("blur", glass);
+    scene.style.setProperty("--glass-rgb", v.rgb);
+    scene.style.setProperty("--cap-a", String(capsuleAlpha("blur", glass)));
+  }
+  scene.style.setProperty("--soft-a", String(SOFT_BACKDROP_A));
+  return scene;
+}
 
 /** A small drawing of each shape for its button: the bar under the edge, or the floating squircle. */
 function shapeIcon(shape: IslandShape): SVGSVGElement {
@@ -204,6 +227,21 @@ export async function islandPage(settings: Settings, save: () => Promise<void> |
       });
       shapeSeg.append(b);
     }
+    // Backdrop (the owner's "Floating capsules", Dec 2026): what sits behind
+    // the open island's capsules, with a preview over the stand-in desktop.
+    const backdrop = parseBackdrop(settings.islandBackdrop);
+    const backdropSeg = h("div", { class: "hub-segmented", role: "radiogroup", "aria-label": t(ISLAND_STRINGS.backdrop) });
+    for (const id of BACKDROPS) {
+      const b = h("button", { class: id === backdrop ? "on" : "", type: "button", role: "radio", "aria-checked": String(id === backdrop), "data-backdrop": id, text: t(BACKDROP_LABELS[id]) });
+      b.addEventListener("click", () => {
+        if (parseBackdrop(settings.islandBackdrop) === id) return;
+        settings.islandBackdrop = id;
+        void save();
+        draw();
+      });
+      backdropSeg.append(b);
+    }
+    const backdropCtl = h("div", { class: "hub-i-backdrop-ctl" }, backdropSeg, backdropPreview(backdrop, solid ? "solid" : strength));
     // Which little Groovys show: tasks on, looks off unless chosen.
     const minis = parseMiniPrefs(settings.islandMinis);
     // A preview of the corner beside them, so each switch shows what it does.
@@ -228,6 +266,7 @@ export async function islandPage(settings: Settings, save: () => Promise<void> |
     glassSlot.append(seg);
     const feel = h("div", { class: "hub-card hub-b-list" },
       feelRow(t(ISLAND_STRINGS.shape), t(ISLAND_STRINGS.shapeLine), shapeSeg),
+      feelRow(t(ISLAND_STRINGS.backdrop), t(ISLAND_STRINGS.backdropLine), backdropCtl),
       feelRow(t(ISLAND_STRINGS.depth), t(ISLAND_STRINGS.depthLine), depthSeg),
       feelRow(t(ISLAND_STRINGS.minis), t(ISLAND_STRINGS.minisLine), minisCtl),
       feelRow(t(ISLAND_STRINGS.opens), settings.openOnHover === false ? t(ISLAND_STRINGS.clickLine) : t(ISLAND_STRINGS.hoverLine), opens),

@@ -73,6 +73,12 @@ pub fn parts() -> Vec<Part> {
     os::parts()
 }
 
+/// The same with each process's id (the peak test's per-role log).
+#[cfg_attr(not(feature = "worktest"), allow(dead_code))]
+pub fn parts_by_pid() -> Vec<(u32, Part)> {
+    os::parts_by_pid()
+}
+
 /// The parts added up by kind, largest first.
 pub fn by_kind(parts: &[Part]) -> Vec<Part> {
     let mut out: Vec<Part> = Vec::new();
@@ -124,6 +130,11 @@ pub fn make_room(loading: &str, extra_mb: f64) {
     let now: f64 = parts.iter().map(|p| p.mb).sum();
     // Each process's share, so the peak test's log shows what a model really costs.
     crate::log::line(format!("memory before {loading}: {}", parts.iter().map(|p| format!("{} {:.0}", p.kind, p.mb)).collect::<Vec<_>>().join(", ")));
+    // Whatever happens next, the webviews' garbage goes before the model's
+    // allocation (webview.rs collect_island_and_wait).
+    if let Some(app) = APP.get() {
+        super::webview::collect_island_and_wait(app, &format!("{loading} loading"));
+    }
     if now <= 0.0 || fits(now, extra_mb) {
         return;
     }
@@ -190,8 +201,19 @@ pub fn trim_tree() {
     os::trim_tree();
 }
 
+/// The same for Groovy's WebView2 processes only (a call starting, webview.rs).
+#[cfg(windows)]
+pub fn trim_webviews() {
+    os::trim_webviews();
+}
+
 pub fn give_back() {
     os::give_back();
+}
+
+/// One process's private working set in MB (Task Manager's Memory column; None off Windows).
+pub fn process_mb(pid: u32) -> Option<f64> {
+    os::private_working_set(pid)
 }
 
 /// Round 4F item 8: a window (Settings, the desktop Groovy) was destroyed.
@@ -230,7 +252,18 @@ fn close_panel(app: &AppHandle, label: &str) {
     } else if let Some(win) = app.get_webview_window(label) {
         let _ = win.close();
     }
+    // The closed page's garbage sits in the renderer it shares with the
+    // island until a collection: one now, once the page is gone.
+    let app = app.clone();
+    let what = format!("{label} closed");
+    let _ = std::thread::Builder::new().name("groovy-panel-collect".into()).spawn(move || {
+        std::thread::sleep(PANEL_GONE);
+        super::webview::collect_island_and_wait(&app, &what);
+    });
 }
+
+/// How long a closed panel's page takes to go from its renderer.
+const PANEL_GONE: Duration = Duration::from_millis(300);
 
 /// At most one extra WebView besides the island: opening `label` closes the
 /// other panel windows (the desktop Groovy goes back into the island).
@@ -367,9 +400,17 @@ mod os {
     }
 
     pub fn trim_tree() {
+        trim_where(|_| true);
+    }
+
+    pub fn trim_webviews() {
+        trim_where(|exe| exe.eq_ignore_ascii_case("msedgewebview2.exe"));
+    }
+
+    fn trim_where(pick: impl Fn(&str) -> bool) {
         use windows::Win32::System::ProcessStatus::EmptyWorkingSet;
         use windows::Win32::System::Threading::{PROCESS_QUERY_INFORMATION, PROCESS_SET_QUOTA};
-        for (pid, _) in tree() {
+        for (pid, _) in tree().into_iter().filter(|(_, exe)| pick(exe)) {
             unsafe {
                 if let Ok(h) = OpenProcess(PROCESS_SET_QUOTA | PROCESS_QUERY_INFORMATION, false, pid) {
                     let _ = EmptyWorkingSet(h);
@@ -380,6 +421,10 @@ mod os {
     }
 
     pub fn parts() -> Vec<Part> {
+        parts_by_pid().into_iter().map(|(_, p)| p).collect()
+    }
+
+    pub fn parts_by_pid() -> Vec<(u32, Part)> {
         let me = std::process::id();
         tree()
             .into_iter()
@@ -389,7 +434,7 @@ mod os {
                     Some(l) => l.to_string(),
                     None => kind_of(&exe, pid == me)?,
                 };
-                Some(Part { kind, mb: private_working_set(pid)? })
+                Some((pid, Part { kind, mb: private_working_set(pid)? }))
             })
             .collect()
     }
@@ -433,7 +478,15 @@ mod os {
         sys.process(pid).map(|p| vec![Part { kind: "groovy".into(), mb: p.memory() as f64 / (1024.0 * 1024.0) }]).unwrap_or_default()
     }
 
+    pub fn parts_by_pid() -> Vec<(u32, Part)> {
+        parts().into_iter().map(|p| (std::process::id(), p)).collect()
+    }
+
     pub fn give_back() {}
+
+    pub(super) fn private_working_set(_pid: u32) -> Option<f64> {
+        None
+    }
 }
 
 #[cfg(test)]

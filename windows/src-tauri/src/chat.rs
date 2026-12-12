@@ -71,6 +71,9 @@ pub struct Chat {
     saved_as: Mutex<Option<i64>>,
     /// This turn was spoken in a voice call: short answers, for the ear.
     spoken: std::sync::atomic::AtomicBool,
+    /// The chat's Stop button (capsules, Dec 2026): wakes the waiting turn,
+    /// which drops its request (lib.rs chat_send).
+    pub stop: tokio::sync::Notify,
 }
 
 /// Added to the system prompt for a voice call turn: light local models
