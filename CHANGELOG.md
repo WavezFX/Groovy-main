@@ -4,7 +4,7 @@ Status words used below: **implemented** (code merged, unit-tested),
 **CI-verified** (built and smoke-tested on a Windows runner), **unverified**
 (written, not exercised end to end yet).
 
-## Unreleased — repository clean-up (9 Dec 2026, branch `groovy-ai-cleanup`)
+## Unreleased — repository clean-up (9–12 Dec 2026, branch `groovy-ai-cleanup`)
 
 No feature removed. What went, one line each with the reason (everything stays in git history):
 
@@ -34,18 +34,19 @@ No feature removed. What went, one line each with the reason (everything stays i
 - TS (knip with the four HTML entries): 4 dead exports removed (`FROST_HAZE`, `easeOutCubic`, `accountPill` and its two strings, `lookPending` and its write-only flag); knip found no unused file or dependency
 - CSS: 8 rules whose classes nothing builds (`.audit-row` x3, `.home-music-ctl`, `.hub-i-face`, `.hub-i-swatch` x2, `.hub-i-gap`, `.hub-w-rule*` x3), the unused `hub-unfold` keyframes and `--cyan/--indigo/--pink` colours
 - i18n: 214 of the Mac catalog's 419 strings (`src/i18n/strings.json`) that no Windows code, test or script names, in all ten languages; `extra.json` was already exact (its test fails on an unused key)
-- Rust/Tauri: 3 registered commands no window's capability allows (refused at run time): `quit_app`, `music_playlist_rename` (with `rename_playlist`), `studio_remove_workspace`; 19 Bridge wrappers nothing calls (`quit`, `musicPlaylistRename`, the 17 `studio*` ones the Studio window bypasses with its own `invoke`) and their 5 types. cargo machete: no unused crate; every other `allow(dead_code)` is per-platform or test-only and stays
-- Kept on purpose: the round briefs with open items (3D, 3J, 3N, 4A, 4B, 4D, 4E, 4F), `HANDOVER.md` (the spec and `docs/LICENSING.md` cite it), the research notes, every script (each is used by CI, `package.json` or a doc), every font and icon the build or packaging lists, the per-platform `allow(dead_code)`s and the router plugin slot.
+- Rust/Tauri: 19 Bridge wrappers nothing calls (`quit`, `musicPlaylistRename`, the 17 `studio*` ones the Studio window bypasses with its own `invoke`) and their 5 types. Three registered commands no window's capability allows (`quit_app`, `music_playlist_rename`, `studio_remove_workspace`) stay for now: removing them means editing `lib.rs`, which the native-UI branch (`groovy-ai-rust-stage1`) is changing. cargo machete: no unused crate; every other `allow(dead_code)` is per-platform, test-only or the router plugin slot (round 4D, open) and stays; every dependency feature is used
+- After merging phase2 (`436e056`, 12 Dec): knip found 3 more (`spring`, `atRest` in `mochi/motion.ts`; `strokePath` and its `StrokeName` type); CSS: the old `.cc` grid with `--nav-w`, and `--dim-5`; i18n: two more Mac strings (`Ask me anything…`, `Continue…`); STATUS.md: eight finished phase2 sections one line each in History (459 to 381 lines). Every earlier removal re-checked against phase2's code: none is used again.
+- Kept on purpose: the round briefs with open items (3D, 3J, 3N, 4A, 4B, 4D, 4E, 4F), `HANDOVER.md` (the spec and `docs/LICENSING.md` cite it), the research notes, every script (each is used by CI, `package.json` or a doc), every font and icon the build or packaging lists, the per-platform `allow(dead_code)`s, the router plugin slot, `isCapsuleView` (kept for its `State` import), the capsule design tokens in `tokens.css` nothing reads yet (`--r-card`, `--s-7`, `--t-display`… a tested scale) and the docs pictures.
 
-| Measure | Before (`36b1dae`) | After |
+| Measure | Before (phase2 `436e056`) | After |
 |---|---|---|
-| Island JS / CSS (`vite build`) | 234,600 / 61,441 B | 234,568 / 61,305 B |
-| Settings JS / CSS | 130,844 / 72,608 B | 130,844 / 71,837 B |
-| All page assets (incl. the ten language chunks) | 3,736,351 B | 3,553,820 B |
-| Translation strings (Mac catalog + Windows) | 419 + 2,195 | 205 + 2,195 |
-| Lines of TS / Rust / CSS (non-blank) | 39,078 / 71,054 / 6,668 | 39,025 / 71,028 / 6,645 |
-| Markdown files / lines | 66 / 6,118 | 44 / 4,233 |
-| `groovy.exe`, Setup, MSI (Windows CI) | 37,110,272 / 11,809,345 / 16,089,088 B | CI_AFTER |
+| Island JS / CSS (`vite build`) | 249,378 / 80,272 B | 249,346 / 80,119 B |
+| Settings JS / CSS | 130,844 / 74,100 B | 130,844 / 73,024 B |
+| All page assets (incl. the ten language chunks) | 3,783,569 B | 3,599,900 B |
+| Translation strings (Mac catalog + Windows) | 419 + 2,203 | 203 + 2,203 |
+| Lines of TS / Rust / CSS (non-blank, `windows/`) | 39,970 / 73,499 / 7,682 | 39,909 / 73,499 / 7,641 |
+| Markdown files / lines | 68 / 7,615 | 45 / 5,251 |
+| `groovy.exe`, Setup, MSI (Windows CI) | 37,133,312 / 11,823,857 / 16,109,568 B (build 48843488335) | CI_AFTER |
 
 ## 0.6.0 — Groovy AI
 
