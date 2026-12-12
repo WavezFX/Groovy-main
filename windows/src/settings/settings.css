@@ -32,7 +32,6 @@
   --warn-ink: #fbc06a;
   --accent: #22c55e;
   --track: rgba(255, 255, 255, 0.2);
-  --nav-w: 196px;
 }
 
 /* Light theme: follows Windows' app mode unless the user picked one
@@ -102,22 +101,6 @@ body.settings-window {
   padding: 0;
 }
 
-/* ── Control Centre layout ── */
-.cc {
-  display: grid;
-  grid-template-columns: var(--nav-w) minmax(0, 1fr);
-  grid-template-rows: auto 1fr;
-  grid-template-areas: "head head" "nav main";
-  max-width: 1080px;
-  margin: 0 auto;
-  min-height: 100vh;
-}
-@media (max-width: 760px) {
-  .cc {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-areas: "head" "nav" "main";
-  }
-}
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; scroll-behavior: auto !important; }
 }
