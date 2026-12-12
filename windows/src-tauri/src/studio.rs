@@ -673,6 +673,13 @@ pub async fn studio_new_project(app: AppHandle, name: String) -> Result<Option<W
 }
 
 #[tauri::command]
+pub fn studio_remove_workspace(window: tauri::Window, id: i64) -> Result<(), String> {
+    studio_only(window.label())?;
+    db::conn()?.execute("DELETE FROM workspaces WHERE id = ?1", [id]).map_err(sql)?;
+    Ok(())
+}
+
+#[tauri::command]
 pub fn studio_list(ws: i64, path: String) -> Result<Vec<Entry>, String> {
     let root = root_of(&*db::conn()?, ws)?;
     list_dir(&root, &path)

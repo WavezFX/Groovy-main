@@ -511,6 +511,11 @@ fn open_file_in_vscode(path: String) -> bool {
     false
 }
 
+#[tauri::command]
+fn quit_app(app: AppHandle) {
+    app.exit(0);
+}
+
 /// Tray → Pause. Paused means paused: the pollers stop talking to the network,
 /// not just the island stopping showing things.
 #[tauri::command]
@@ -1678,6 +1683,7 @@ pub fn run() {
             open_session,
             open_claude_desktop,
             open_file_in_vscode,
+            quit_app,
             hooks_status,
             agent_hooks_status,
             hooks_preview,
@@ -1842,6 +1848,7 @@ pub fn run() {
             music::music_art,
             music::music_playlists,
             music::music_playlist_create,
+            music::music_playlist_rename,
             music::music_playlist_delete,
             music::music_playlist_tracks,
             music::music_playlist_add,
@@ -1979,6 +1986,7 @@ pub fn run() {
             studio::studio_workspaces,
             studio::studio_add_workspace,
             studio::studio_new_project,
+            studio::studio_remove_workspace,
             studio::studio_list,
             studio::studio_read,
             studio::studio_write,

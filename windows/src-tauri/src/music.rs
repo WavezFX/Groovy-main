@@ -295,6 +295,15 @@ pub fn create_playlist(conn: &Connection, name: &str) -> Result<i64, String> {
     Ok(conn.last_insert_rowid())
 }
 
+pub fn rename_playlist(conn: &Connection, id: i64, name: &str) -> Result<(), String> {
+    let name: String = name.trim().chars().filter(|c| !c.is_control()).take(80).collect();
+    if name.is_empty() {
+        return Err("A playlist needs a name.".into());
+    }
+    conn.execute("UPDATE playlists SET name = ?2 WHERE id = ?1", params![id, name]).map_err(sql)?;
+    Ok(())
+}
+
 pub fn delete_playlist(conn: &Connection, id: i64) -> Result<(), String> {
     conn.execute("DELETE FROM playlists WHERE id = ?1", [id]).map_err(sql)?;
     Ok(())
@@ -1133,6 +1142,11 @@ pub fn music_playlist_create(name: String) -> Result<i64, String> {
 }
 
 #[tauri::command]
+pub fn music_playlist_rename(id: i64, name: String) -> Result<(), String> {
+    rename_playlist(&*db::conn()?, id, &name)
+}
+
+#[tauri::command]
 pub fn music_playlist_delete(id: i64) -> Result<(), String> {
     delete_playlist(&*db::conn()?, id)
 }
@@ -1332,6 +1346,7 @@ mod tests {
         assert_eq!(find_playlist(&c, &PlaylistRef::Named("road".into())).unwrap().unwrap().id, p);
         let newer = create_playlist(&c, "Later").unwrap();
         assert_eq!(find_playlist(&c, &PlaylistRef::Latest).unwrap().unwrap().id, newer);
+        rename_playlist(&c, p, "Trip").unwrap();
         delete_playlist(&c, p).unwrap();
         assert_eq!(playlists(&c).unwrap().len(), 1);
     }
