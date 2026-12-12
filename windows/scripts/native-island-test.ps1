@@ -164,11 +164,11 @@ try {
   $faceX = [int]($r.Left + ($r.Right - $r.Left) / 2 - 56 * $k + 21 * $k)
   $faceY = [int]($r.Top + 23 * $k)
   Click-At $faceX $faceY
-  $home = Wait-Log "native home: open" 1 15
+  $homeOpen = Wait-Log "native home: open" 1 15
   Start-Sleep -Seconds 3
   $mbHome, $nHome = Get-Mb $proc.Id
   $hw = Get-Home
-  Write-Host ("native home: {0}, visible {1}, {2},{3} to {4},{5}" -f $home, $hw.visible, $hw.rect.Left, $hw.rect.Top, $hw.rect.Right, $hw.rect.Bottom)
+  Write-Host ("native home: {0}, visible {1}, {2},{3} to {4},{5}" -f $homeOpen, $hw.visible, $hw.rect.Left, $hw.rect.Top, $hw.rect.Right, $hw.rect.Bottom)
   Shot "2-home.png" $hw.rect
   # The cursor rests on a tile: its tooltip if the text is cut, the hover light.
   $hk = ($hw.rect.Right - $hw.rect.Left) / 636.0
