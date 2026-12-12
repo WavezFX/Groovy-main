@@ -2,9 +2,230 @@
 // island's home view — "Up next", the tiles in pages of eight, the page dots
 // and the shared capsule tooltip — drawn without WebView2, behind Settings →
 // Island → "Native island (preview)". What isn't native yet (the chat, the grown
-// cards, Settings) opens the web island on that view.
+// cards, calls, Settings) opens the web island on that view.
 
-pub mod model;
+// The grown cards (Spotify, Mail, This PC…) come next: their rules are here already.
+#[allow(dead_code)]
 pub mod face;
+#[cfg(windows)]
+pub mod facts;
+#[cfg_attr(not(windows), allow(dead_code))]
 pub mod layout;
+#[allow(dead_code)]
+pub mod model;
+#[allow(dead_code)]
 pub mod paint;
+#[cfg(windows)]
+pub mod win;
+
+#[cfg(windows)]
+pub use os::{close, is_open, show};
+
+#[cfg_attr(not(windows), allow(dead_code))]
+/// What a tile opens: its own thing (an app, a site, a folder), Settings'
+/// island page (add), or a view of the web island until that card is native.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Opens {
+    Launch(&'static str, String),
+    Web(&'static str),
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn opens(t: &model::Tile) -> Opens {
+    use model::Kind::*;
+    match t.kind {
+        App => Opens::Launch("app", t.target.clone()),
+        Site => Opens::Launch("site", t.target.clone()),
+        Folder => Opens::Launch("folder", t.target.clone()),
+        Service | Agents => Opens::Web("overview"),
+        Instagram => Opens::Web("home"),
+        Music => Opens::Web("music"),
+        Mail => Opens::Web("mail"),
+        System => Opens::Web("system"),
+        Reminders => Opens::Web("reminders"),
+        Clipboard => Opens::Web("clipboard"),
+        Discord => Opens::Web("discord"),
+        Creative => Opens::Web("creative"),
+    }
+}
+
+/// The nav's and Up next's buttons, as the web island's views they open (None: handled natively).
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn nav_opens(n: usize) -> Option<&'static str> {
+    match n {
+        1 => Some("prompt"),
+        4 => Some("settings"),
+        _ => None,
+    }
+}
+
+#[cfg(windows)]
+mod os {
+    use std::rc::Rc;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    use tauri::{AppHandle, Manager};
+
+    use super::paint::{accent, Backdrop, Look};
+    use super::win::{self, Config, Input};
+    use super::{model, Opens};
+    use crate::i18n::t;
+
+    /// Bumped on every opening: the facts thread of an older one stops.
+    static GENERATION: AtomicU64 = AtomicU64::new(0);
+
+    pub fn is_open() -> bool {
+        win::is_open()
+    }
+
+    pub fn close() {
+        if win::is_open() {
+            GENERATION.fetch_add(1, Ordering::SeqCst);
+            let frames = win::frames();
+            win::close();
+            crate::log::line(format!("native home: folded ({frames} frames drawn while open)"));
+        }
+    }
+
+    /// Local time: (unix ms, the hour, local minus UTC in ms).
+    fn local_now() -> (i64, u32, i64) {
+        use windows::Win32::System::SystemInformation::{GetLocalTime, GetSystemTime};
+        let (l, u) = unsafe { (GetLocalTime(), GetSystemTime()) };
+        let mins = |h: u16, m: u16, d: u16| (d as i64) * 1440 + h as i64 * 60 + m as i64;
+        let mut off = mins(l.wHour, l.wMinute, l.wDay) - mins(u.wHour, u.wMinute, u.wDay);
+        // Across a month's end the days differ by more than one.
+        if off > 1440 {
+            off -= 1440 * ((off + 720) / 1440);
+        } else if off < -1440 {
+            off += 1440 * ((-off + 720) / 1440);
+        }
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64);
+        (now, l.wHour as u32, off * 60_000)
+    }
+
+    /// Opens the native home where the pill is. False: it could not (the web island opens instead).
+    pub fn show(app: &AppHandle) -> bool {
+        if win::is_open() {
+            return true;
+        }
+        let s = app.state::<crate::Shared>().settings.lock().unwrap().clone();
+        let Some((centre, area, scale)) = crate::island::native_spot(app) else { return false };
+        let scale = scale as f32;
+        let (now, hour, offset_ms) = local_now();
+        let next = model::up_next(&model::UpNextInput { now, hour, offset_ms, ..Default::default() });
+        let look = Look { blur: false, backdrop: Backdrop::parse(&s.island_backdrop), accent: accent(&s.groovy_look), palette: crate::native_island::draw::palette(&s.groovy_look) };
+        let tiles = model::tiles_of(&s.island_tiles);
+        let handle = app.clone();
+        let cfg = Config {
+            scale,
+            rtl: crate::i18n::current() == "ar",
+            look,
+            tiles: tiles.clone(),
+            next,
+            actions: vec![t("Dictate"), t("Call"), t("Record")],
+            style: s.island_style.clone(),
+            on_input: Rc::new(move |i| on_input(&handle, &tiles, i)),
+        };
+        // Under the pill, or over it when the pill sits in the lower half of its screen.
+        let (w, h) = ((super::layout::W * scale) as f64, (super::layout::H * scale) as f64);
+        let x = (centre.0 - w / 2.0).clamp(area.0, (area.0 + area.2 - w).max(area.0));
+        let pill_h = crate::native_island::draw::PILL_H as f64 * scale as f64;
+        let y = if centre.1 > area.1 + area.3 / 2.0 { centre.1 + pill_h / 2.0 - h } else { centre.1 - pill_h / 2.0 };
+        let y = y.clamp(area.1, (area.1 + area.3 - h).max(area.1));
+        let busy = crate::native_island::win::busy_tasks();
+        let quick = super::face::Facts { agents_busy: busy, ..Default::default() };
+        if !win::open(cfg, quick, (x.round() as i32, y.round() as i32)) {
+            return false;
+        }
+        // The facts, now and every 5 s while it is open (no thread once it closed).
+        let generation = GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
+        let app = app.clone();
+        let _ = std::thread::Builder::new().name("groovy-native-home".into()).spawn(move || loop {
+            let facts = super::facts::gather(busy);
+            if GENERATION.load(Ordering::SeqCst) != generation {
+                return;
+            }
+            let _ = app.run_on_main_thread(move || win::set_facts(facts));
+            std::thread::sleep(std::time::Duration::from_secs(5));
+            if GENERATION.load(Ordering::SeqCst) != generation {
+                return;
+            }
+        });
+        crate::log::line(format!("native home: open ({} tiles, {} native frames)", model::tiles_of(&s.island_tiles).len(), win::frames()));
+        true
+    }
+
+    fn on_input(app: &AppHandle, tiles: &[model::Tile], input: Input) {
+        let web = |what: &'static str| {
+            close();
+            crate::native_island::open_web_view(app, what);
+        };
+        match input {
+            Input::Tile(i) => match tiles.get(i).map(super::opens) {
+                Some(Opens::Launch(kind, target)) => {
+                    close();
+                    crate::native_island::folded_back(app);
+                    if let Err(e) = crate::island_tiles::island_launch(kind.to_string(), target) {
+                        crate::log::line(format!("native home: could not open a tile: {e}"));
+                    }
+                }
+                Some(Opens::Web(what)) => web(what),
+                None => {}
+            },
+            Input::Add | Input::Nav(2) => {
+                close();
+                crate::native_island::folded_back(app);
+                crate::show_hub(app, Some("island"));
+            }
+            Input::Nav(3) => {
+                close();
+                crate::native_island::folded_back(app);
+                crate::show_hub(app, None);
+            }
+            Input::Nav(n) => {
+                if let Some(what) = super::nav_opens(n) {
+                    web(what);
+                }
+            }
+            Input::Play => {
+                let a = app.clone();
+                tauri::async_runtime::spawn(async move {
+                    crate::spotify::spotify_control(a, "playPause".into(), None).await;
+                });
+            }
+            Input::Action(1) => web("call"),
+            Input::Action(a) => {
+                close();
+                crate::native_island::folded_back(app);
+                let flow = app.state::<std::sync::Arc<crate::flow::Flow>>();
+                crate::flow::live_action(app.clone(), flow, if a == 0 { "dictate".into() } else { "note".into() }, None);
+            }
+            Input::Closed => {
+                close();
+                crate::native_island::folded_back(app);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::model::{tile, Kind};
+    use super::*;
+
+    #[test]
+    fn tiles_open_their_own_thing_or_the_web_islands_card_until_it_is_native() {
+        assert_eq!(opens(&tile(Kind::Site, "https://x.example", "", false)), Opens::Launch("site", "https://x.example".into()));
+        assert_eq!(opens(&tile(Kind::Mail, "", "", false)), Opens::Web("mail"));
+        assert_eq!(opens(&tile(Kind::Agents, "", "", false)), Opens::Web("overview"));
+        // Every card the web island can open from here is one it knows (island/shortcuts.ts NATIVE_OPENS_CARDS).
+        let web = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../src/island/shortcuts.ts")).unwrap();
+        for k in Kind::ALL {
+            if let Opens::Web(v) = opens(&tile(k, if k == Kind::Service { "x" } else { "" }, "", false)) {
+                assert!(web.contains(&format!("\"{v}\"")), "{v} is opened by the web island");
+            }
+        }
+        assert_eq!(nav_opens(1), Some("prompt"));
+        assert_eq!(nav_opens(0), None);
+    }
+}

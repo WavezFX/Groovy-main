@@ -464,6 +464,23 @@ pub async fn spotify_control(app: AppHandle, action: String, value: Option<f64>)
     }
 }
 
+/// The player as last heard, without asking Spotify (the native home, Rust UI stage 2); None when Groovy doesn't follow it.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn known() -> Option<PlayerState> {
+    #[cfg(target_os = "linux")]
+    {
+        linux::known()
+    }
+    #[cfg(windows)]
+    {
+        win::known()
+    }
+    #[cfg(not(any(target_os = "linux", windows)))]
+    {
+        None
+    }
+}
+
 /// Whether Spotify plays now; None when Groovy doesn't follow it.
 pub fn playing() -> Option<bool> {
     #[cfg(windows)]
@@ -879,6 +896,12 @@ mod linux {
         }
         let conn = slot.as_ref()?;
         f(conn).ok()
+    }
+
+    /// The player as last heard (no call to Spotify): the native home's tiles.
+    pub fn known() -> Option<PlayerState> {
+        let s = SHARED.lock().unwrap();
+        s.active.then(|| s.state.clone())
     }
 
     pub fn refresh(out: &Out) -> Option<PlayerState> {
@@ -1885,6 +1908,12 @@ mod win {
     }
 
     // ── Commands ──────────────────────────────────────────────────────────────
+
+    /// The player as last heard (no call to Windows): the native home's tiles.
+    pub fn known() -> Option<PlayerState> {
+        let s = SHARED.lock().unwrap();
+        s.active.then(|| s.state.clone())
+    }
 
     pub fn refresh(app: &AppHandle) -> Option<PlayerState> {
         let generation = {

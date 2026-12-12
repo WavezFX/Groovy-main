@@ -209,8 +209,33 @@ function inTextField(target: EventTarget | null): boolean {
   return el?.tagName === "INPUT" || el?.tagName === "TEXTAREA" || el?.isContentEditable === true;
 }
 
-export function registerShortcutHandlers(host: ShortcutHost, resume: () => void) {
+/** The grown cards the native home opens in the web island until they are native (Rust UI stage 2). */
+export const NATIVE_OPENS_CARDS = ["music", "mail", "system", "reminders", "clipboard", "discord", "creative"] as const;
+
+/**
+ * The native home (Rust UI stage 2) asks for something that is still web:
+ * a grown card ("mail"…), the agents ("overview"), a call ("call") or the
+ * home itself ("home"). Anything else is ignored.
+ */
+export function openFromNative(host: ShortcutHost, what: string, resume: () => void, call: () => void) {
+  resume();
+  if ((NATIVE_OPENS_CARDS as readonly string[]).includes(what)) {
+    State.homeExpanded = what as (typeof NATIVE_OPENS_CARDS)[number];
+    host.alert("home");
+  } else if (what === "overview" || what === "home" || what === "prompt" || what === "settings") {
+    host.alert(what);
+  } else if (what === "call") {
+    call();
+    host.alert("prompt");
+  } else {
+    return;
+  }
+  host.takeKeyboard();
+}
+
+export function registerShortcutHandlers(host: ShortcutHost, resume: () => void, call: () => void = () => {}) {
   void onEvent<string>("shortcut", (action) => runGlobalShortcut(host, action, resume));
+  void onEvent<string>("island-open-view", (what) => openFromNative(host, what, resume, call));
   // The wardrobe shortcut comes as its own event (shortcuts.rs): it opens the
   // wardrobe (mochi/wardrobe.ts, views/wardrobe.ts), or closes it again.
   void onEvent<null>("open-wardrobe", () => {

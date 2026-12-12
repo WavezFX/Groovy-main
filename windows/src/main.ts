@@ -213,7 +213,8 @@ async function main() {
   registerHookHandlers(island);
   registerPhoneLink(island);
   registerIntegrationHandlers(island);
-  registerShortcutHandlers(island, () => setPaused(false));
+  // A call asked for by the native home's Call button: the call code loads only then.
+  registerShortcutHandlers(island, () => setPaused(false), () => void import("./voice/call").then((m) => m.CallControl.toggle()));
   registerVoiceHandlers();
   registerScreenLook();
   // Dictation, calls being recorded, « Hey Groovy » and Groovy's messages (flow/live.rs).

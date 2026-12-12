@@ -4,8 +4,10 @@
 # continue-on-error); the user's settings.json is put back.
 #
 #   1-pill.png, 1-pill-b.png, 1-pill-c.png  the native pill and its minis, a second apart
-#   2-open.png    clicked: the web island built and opened from the pill
-#   3-back.png    folded and asleep again: the web island gone, the pill back
+#   2-home.png    clicked: the native home (stage 2), no WebView2
+#   2-home-hover.png  the cursor on the Mail tile (its light, its tooltip)
+#   3-web-mail.png    the Mail tile: the web island built and opened on its card
+#   4-back.png    folded: 1.5 s later the web island is destroyed, the pill back
 #
 # Prints one table: total private working set (all of Groovy's processes, as
 # docs/GROOVY_SPEC.md section 8 counts) at 30 s and at 120 s (no growth at
@@ -77,6 +79,13 @@ function Get-Pill {
   if ($h -ne [System.IntPtr]::Zero) { [NativeWin]::GetWindowRect($h, [ref]$r) | Out-Null }
   return @{ visible = $visible; rect = $r }
 }
+function Get-Home {
+  $h = [NativeWin]::FindWindowW("GroovyNativeHome", "Groovy")
+  $r = New-Object NativeWin+RECT
+  $visible = ($h -ne [System.IntPtr]::Zero) -and [NativeWin]::IsWindowVisible($h)
+  if ($h -ne [System.IntPtr]::Zero) { [NativeWin]::GetWindowRect($h, [ref]$r) | Out-Null }
+  return @{ visible = $visible; rect = $r }
+}
 function Shot([string]$name, $r) {
   $x = [math]::Max(0, $r.Left - 40); $y = [math]::Max(0, $r.Top); $w = [math]::Max(200, ($r.Right - $r.Left) + 80); $h = [math]::Max(80, ($r.Bottom - $r.Top) + 40)
   $bmp = New-Object System.Drawing.Bitmap $w, $h
@@ -116,6 +125,12 @@ try {
   $s["hatchDone"] = $true
   $s["openOnHover"] = $false
   $s["islandShape"] = "pill"
+  # Stage 2: a full first page of tiles and a second page, on the soft backdrop.
+  $s["islandBackdrop"] = "soft"
+  $s["islandTiles"] = @{ preset = "custom"; tiles = @(
+    @{ kind = "music" }, @{ kind = "reminders" }, @{ kind = "mail" }, @{ kind = "system" },
+    @{ kind = "discord" }, @{ kind = "instagram" }, @{ kind = "creative" }, @{ kind = "clipboard" },
+    @{ kind = "site"; target = "https://github.com"; label = "GitHub" }, @{ kind = "agents" }) }
   $s["pillDefault"] = $true
   $s["autoCloseInterval"] = 0
   $s.Remove("islandPosition")
@@ -143,27 +158,57 @@ try {
   $mb120, $n120 = Get-Mb $proc.Id
   $rows += "| native pill, 3 look minis alive | $mb30 ($n30 proc) | $mb120 ($n120 proc) | $cpu |"
 
-  # Click Groovy's face: the web island is built and opens; the pill steps aside once it drew.
+  # Stage 2: a click on Groovy's face opens the native home (no WebView2).
   $r = $pill.rect
   $k = ($r.Bottom - $r.Top) / 46.0
   $faceX = [int]($r.Left + ($r.Right - $r.Left) / 2 - 56 * $k + 21 * $k)
-  Click-At $faceX ([int]($r.Top + 23 * $k))
+  $faceY = [int]($r.Top + 23 * $k)
+  Click-At $faceX $faceY
+  $home = Wait-Log "native home: open" 1 15
+  Start-Sleep -Seconds 3
+  $mbHome, $nHome = Get-Mb $proc.Id
+  $hw = Get-Home
+  Write-Host ("native home: {0}, visible {1}, {2},{3} to {4},{5}" -f $home, $hw.visible, $hw.rect.Left, $hw.rect.Top, $hw.rect.Right, $hw.rect.Bottom)
+  Shot "2-home.png" $hw.rect
+  # The cursor rests on a tile: its tooltip if the text is cut, the hover light.
+  $hk = ($hw.rect.Right - $hw.rect.Left) / 636.0
+  [System.Windows.Forms.Cursor]::Position = New-Object System.Drawing.Point ([int]($hw.rect.Left + 486 * $hk)), ([int]($hw.rect.Top + 90 * $hk))
+  Start-Sleep -Seconds 2
+  Shot "2-home-hover.png" $hw.rect
+  # Away from it: it folds back to the pill at once (700 ms), nothing kept.
+  [System.Windows.Forms.Cursor]::Position = New-Object System.Drawing.Point ($screen.Width - 40), ($screen.Height - 80)
+  $folded = Wait-Log "native home: folded" 1 10
+  Start-Sleep -Seconds 10
+  $mbAfterHome, $nAfterHome = Get-Mb $proc.Id
+  Write-Host "native home folded: $folded; native pill visible: $((Get-Pill).visible)"
+  $rows += "| native home open (no WebView2) | $mbHome ($nHome proc) | | |"
+  $rows += "| pill again, 10 s after the home folded | $mbAfterHome ($nAfterHome proc) | | |"
+
+  # The grown cards aren't native yet: the Mail tile opens the web island on its card.
+  Click-At $faceX $faceY
+  Wait-Log "native home: open" 2 15 | Out-Null
+  Start-Sleep -Seconds 1
+  $hw = Get-Home
+  $hk = ($hw.rect.Right - $hw.rect.Left) / 636.0
+  Click-At ([int]($hw.rect.Left + 492 * $hk)) ([int]($hw.rect.Top + 88 * $hk))
   $opened = Wait-Log "native island: web island open" 1 30
   Start-Sleep -Seconds 4
   $mbOpen, $nOpen = Get-Mb $proc.Id
-  Write-Host "web island opened: $opened; native pill visible: $((Get-Pill).visible)"
+  Write-Host "web island opened from the home: $opened; native pill visible: $((Get-Pill).visible)"
   $island = @{ Left = $screen.Width / 2 - 360; Top = 0; Right = $screen.Width / 2 + 360; Bottom = 420 }
-  Shot "2-open.png" $island
-  # Away from it: it folds, sleeps, the web island is destroyed and the pill is back.
+  Shot "3-web-mail.png" $island
+  # Away from it: it folds, and 1.5 s later its WebView2 is destroyed and the pill is back.
   [System.Windows.Forms.Cursor]::Position = New-Object System.Drawing.Point ($screen.Width - 40), ($screen.Height - 80)
   Click-At ($screen.Width - 60) ($screen.Height - 120)
+  $t0 = Get-Date
   $back = Wait-Log "native island: web island closed" 1 $SleepWithin
+  $took = [math]::Round(((Get-Date) - $t0).TotalSeconds, 1)
   Start-Sleep -Seconds 10
   $mbBack, $nBack = Get-Mb $proc.Id
-  Write-Host "back to the pill: $back; native pill visible: $((Get-Pill).visible)"
-  Shot "3-back.png" (Get-Pill).rect
-  $rows += "| web island opened from the pill | $mbOpen ($nOpen proc) | | |"
-  $rows += "| pill again, 10 s after the handoff back | $mbBack ($nBack proc) | | |"
+  Write-Host "back to the pill: $back after $took s; native pill visible: $((Get-Pill).visible)"
+  Shot "4-back.png" (Get-Pill).rect
+  $rows += "| web island opened from the home (Mail card) | $mbOpen ($nOpen proc) | | |"
+  $rows += "| pill again, 10 s after the web island folded ($took s to hand back) | $mbBack ($nBack proc) | | |"
 }
 finally {
   Stop-Groovy
@@ -172,4 +217,4 @@ finally {
 "| Native island (stage 1) | MB at 30 s | MB at 120 s | CPU % (30 s) |"
 "|---|---|---|---|"
 $rows | ForEach-Object { $_ }
-if (Test-Path $log) { Select-String -Path $log -Pattern "native island|island: (waking|awake|asleep)" | Select-Object -First 30 | ForEach-Object { "log: " + $_.Line } }
+if (Test-Path $log) { Select-String -Path $log -Pattern "native (island|home)|island: (waking|awake|asleep|not sleeping|falling)" | Select-Object -First 40 | ForEach-Object { "log: " + $_.Line } }

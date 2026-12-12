@@ -76,6 +76,19 @@ pub struct Inbox {
 }
 
 static INBOXES: Mutex<Vec<Inbox>> = Mutex::new(Vec::new());
+
+/// The connected accounts as last checked (the native home's Mail tile): the
+/// unread count and the newest unread's sender and subject. None: no account.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn unread_summary() -> Option<(u32, Option<(String, String)>)> {
+    let inboxes = INBOXES.lock().unwrap();
+    if inboxes.is_empty() {
+        return None;
+    }
+    let unread = inboxes.iter().map(|i| i.unread).sum();
+    let top = inboxes.iter().flat_map(|i| i.messages.iter()).filter(|m| m.unread).max_by_key(|m| m.at).map(|m| (m.from.clone(), m.subject.clone()));
+    Some((unread, top))
+}
 static TOKENS: Mutex<Option<HashMap<i64, oauth::Tokens>>> = Mutex::new(None);
 
 fn secret_key(id: i64) -> String {

@@ -141,7 +141,7 @@ thread_local! {
     static STATE: RefCell<Option<State>> = const { RefCell::new(None) };
 }
 
-fn dib(w: u32, h: u32) -> BITMAPINFO {
+pub(super) fn dib(w: u32, h: u32) -> BITMAPINFO {
     BITMAPINFO {
         bmiHeader: BITMAPINFOHEADER {
             biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
@@ -156,7 +156,7 @@ fn dib(w: u32, h: u32) -> BITMAPINFO {
     }
 }
 
-unsafe fn section(w: u32, h: u32) -> Option<(HDC, HBITMAP, *mut u8)> {
+pub(super) unsafe fn section(w: u32, h: u32) -> Option<(HDC, HBITMAP, *mut u8)> {
     let dc = CreateCompatibleDC(None);
     let mut bits: *mut std::ffi::c_void = std::ptr::null_mut();
     let Ok(bitmap) = CreateDIBSection(Some(dc), &dib(w, h), DIB_RGB_COLORS, &mut bits, None, 0) else {
@@ -201,7 +201,7 @@ struct BlurBehind {
 
 /// DWM composes the window with its pixels' alpha: blur-behind on, with an
 /// empty region, so nothing is blurred by it (the accent policy blurs).
-unsafe fn per_pixel_alpha(hwnd: HWND) {
+pub(super) unsafe fn per_pixel_alpha(hwnd: HWND) {
     let Ok(dwm) = LoadLibraryW(w!("dwmapi.dll")) else { return };
     let Some(f) = GetProcAddress(dwm, cstr!("DwmEnableBlurBehindWindow")) else { return };
     let f: unsafe extern "system" fn(HWND, *const BlurBehind) -> i32 = std::mem::transmute(f);
@@ -212,7 +212,7 @@ unsafe fn per_pixel_alpha(hwnd: HWND) {
 }
 
 /// Windows' "Animation effects" (Settings → Accessibility → Visual effects): off means still.
-fn animations_on() -> bool {
+pub(super) fn animations_on() -> bool {
     let mut on = windows::core::BOOL(1);
     let ok = unsafe { SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, Some(&mut on as *mut _ as *mut _), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0)) };
     ok.is_err() || on.as_bool()
@@ -484,6 +484,11 @@ pub fn notice(text: &str, tint: &str, seconds: u64) {
 }
 
 /// How many frames have been drawn since the window was made.
+/// The agents at work (their task minis): the native home's Agents tile.
+pub fn busy_tasks() -> usize {
+    STATE.with(|s| s.try_borrow().ok().and_then(|b| b.as_ref().map(|s| s.tasks.ordered().len())).unwrap_or(0))
+}
+
 pub fn frames() -> u64 {
     STATE.with(|s| s.borrow().as_ref().map_or(0, |s| s.frames))
 }

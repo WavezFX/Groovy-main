@@ -186,6 +186,11 @@ fn on_input(app: &AppHandle, input: win::Input) {
 #[cfg(windows)]
 fn open(app: &AppHandle, why: &str) {
     crate::log::line(format!("native island: opened by {why}"));
+    // Stage 2: the home is native; a mini (an agent's task) still opens the web island's card.
+    if *PHASE.lock().unwrap() == Phase::Folded && !why.contains("mini") && home::show(app) {
+        win::show(false);
+        return;
+    }
     // Once: a second click while it builds must not close it again.
     if *PHASE.lock().unwrap() == Phase::Folded {
         crate::island_sleep::keep_for_wake("shortcut", "\"toggleIsland\"");
@@ -209,6 +214,11 @@ pub fn start(app: &AppHandle) -> bool {
     app.listen_any("settings-changed", move |_| {
         let h = handle.clone();
         let _ = handle.run_on_main_thread(move || {
+            // The native home is built from the settings: it folds, the next opening has the new ones.
+            if home::is_open() {
+                home::close();
+                win::show(true);
+            }
             win::restyle(&config(&h));
             place(&h);
         });
@@ -260,6 +270,8 @@ pub fn away(app: &AppHandle, away: bool) {
 #[cfg(windows)]
 pub fn open_web(app: &AppHandle, since: Instant) {
     use tauri::Manager;
+    // The web island takes over from the native home (an agent asks, a card, the chat).
+    let _ = app.run_on_main_thread(home::close);
     // Called for: the island comes back from "Hide until I call Groovy".
     crate::island::come_back(app);
     if advance(Event::Open) != Step::Build {
@@ -298,6 +310,32 @@ pub fn open_web(app: &AppHandle, since: Instant) {
             }
         }
     });
+}
+
+/// The native home folded (the cursor left, Esc, or it opened an app): the pill is back.
+#[cfg(windows)]
+pub fn folded_back(app: &AppHandle) {
+    let h = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        place(&h);
+        win::show(true);
+    });
+}
+
+/// The native home asks for something that is still web (a grown card, the
+/// chat, a call): the web island opens on it, built if it isn't there.
+#[cfg(windows)]
+pub fn open_web_view(app: &AppHandle, what: &str) {
+    use tauri::Emitter;
+    crate::log::line(format!("native home: opens the web island's {what}"));
+    folded_back(app);
+    let payload = serde_json::to_string(what).unwrap_or_default();
+    if *PHASE.lock().unwrap() == Phase::Open {
+        let _ = app.emit_to(crate::island::WINDOW_LABEL, "island-open-view", what);
+        return;
+    }
+    crate::island_sleep::keep_for_wake("island-open-view", &payload);
+    crate::island_sleep::wake_up(app, "the native home");
 }
 
 /// The web island's page is drawing: the pill steps aside, what was kept goes now.

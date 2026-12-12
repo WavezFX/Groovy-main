@@ -65,6 +65,7 @@ pub const ISLAND_EVENTS: &[&str] = &[
     "runtime-state",
     "screen-changed",
     "settings-changed",
+    "island-open-view",
     "shortcut",
     "sounds-changed",
     "spotify",
@@ -114,6 +115,7 @@ pub fn held(event: &str) -> Held {
 pub const NATIVE_OPENERS: &[&str] = &[
     "hook",
     "mail-notification",
+    "island-open-view",
     "open-wardrobe",
     "reminder",
     "screen-look-ask",
