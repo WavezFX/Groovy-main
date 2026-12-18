@@ -551,9 +551,11 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
             SetCapture(hwnd);
         }
         WM_LBUTTONUP => {
+            // The press is read before ReleaseCapture: it sends WM_CAPTURECHANGED at once, which clears it.
+            let pressed = with(|s| std::mem::take(&mut s.pressed)).unwrap_or(false);
             let _ = ReleaseCapture();
             input = with(|s| {
-                if !std::mem::take(&mut s.pressed) {
+                if !pressed {
                     return None;
                 }
                 let (x, y) = at();
