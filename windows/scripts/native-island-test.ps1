@@ -6,7 +6,8 @@
 #   1-pill.png, 1-pill-b.png, 1-pill-c.png  the native pill and its minis, a second apart
 #   2-home.png    clicked: the native home (stage 2), no WebView2
 #   2-home-hover.png  the cursor on the Mail tile (its light, its tooltip)
-#   3-web-mail.png    the Mail tile: the web island built and opened on its card
+#   2-card.png    the Mail tile grown into its native card
+#   3-web-mail.png    the card's Open: the web island built and opened on its full card
 #   4-back.png    folded: 1.5 s later the web island is destroyed, the pill back
 #
 # Prints one table: total private working set (all of Groovy's processes, as
@@ -195,6 +196,12 @@ try {
   $hw = Get-Home
   $hk = ($hw.rect.Right - $hw.rect.Left) / 636.0
   Click-At ([int]($hw.rect.Left + 492 * $hk)) ([int]($hw.rect.Top + 88 * $hk))
+  # The Mail tile grows into its native card; its Open button takes the web island's full card.
+  Start-Sleep -Seconds 1
+  $mbCard, $nCard = Get-Mb $proc.Id
+  Shot "2-card.png" $hw.rect
+  $rows += "| native home with the Mail card grown | $mbCard ($nCard proc) | | |"
+  Click-At ([int]($hw.rect.Left + 296 * $hk)) ([int]($hw.rect.Top + 193 * $hk))
   $opened = Wait-Log "native island: web island open" 1 30
   Start-Sleep -Seconds 4
   $mbOpen, $nOpen = Get-Mb $proc.Id
