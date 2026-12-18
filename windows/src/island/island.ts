@@ -357,6 +357,7 @@ export class Island {
   private noticeTimer: number | null = null;
 
   /** The badge and the live strip while Groovy listens (views/livebar.ts). */
+  private topCap: HTMLElement | null = null;
   private liveBar = buildLiveBar({ setStrip: (on) => this.setLiveStrip(on) });
   /** The strip instead of the badge, for what is listening now. */
   private liveStrip = false;
@@ -397,6 +398,17 @@ export class Island {
     }
     document.body.classList.toggle("live-on", view !== null);
     this.liveBar.el.classList.toggle("in-compact", State.mode === "compact");
+    // Open, the badge ("Talking with Groovy 1:23") takes the model chip's place
+    // in the top bar instead of floating over it; folded or as the strip it
+    // stays on the island itself.
+    const inBar = !!view && State.mode === "expanded" && !this.liveStrip;
+    const home = inBar ? this.header.el.querySelector<HTMLElement>(".live-home") : this.islandEl;
+    if (home && this.liveBar.el.parentElement !== home) {
+      this.liveBar.el.remove();
+      home.append(this.liveBar.el);
+    }
+    this.liveBar.el.classList.toggle("in-bar", inBar);
+    this.header.el.classList.toggle("live-in-bar", inBar);
   }
 
   /**
@@ -626,6 +638,7 @@ export class Island {
     // The chat's model chip lives in the top bar's capsule.
     const chip = this.views.get("prompt")?.headerItem;
     if (chip) this.header.el.querySelector(".header-slot")?.append(chip);
+    this.topCap = this.header.el.querySelector<HTMLElement>(".top-cap");
     this.viewsEl = h("div", { id: "views" });
     for (const v of this.views.values()) this.viewsEl.append(v.el);
     this.contentEl = h("div", { id: "content" }, this.header.el, this.viewsEl);
@@ -1956,13 +1969,12 @@ export class Island {
     // spends most of its life in. Geometry still has to finish retracting.
     const settling =
       this.width.animating || this.height.animating || this.radius.animating || this.radiusY.animating;
-    // Capsules once a capsule view is open and still (capsules.ts).
-    // Not during a voice call: the panel stays and the window keeps its plain
-    // shape, so the call's webview is as small as before (cloud call gate).
-    const calling = State.voiceCall || State.callState !== "idle";
+    // Capsules once a capsule view is open and still (capsules.ts), calls
+    // included: the cloud call measured ~59 MB with the late collection fixed,
+    // so the panel no longer comes back for a call (owner's photo 15).
     // On from the first frame of the opening, measured against where it is going.
     const goal = this.goal.w > 0 ? this.goal : { w: this.width.value, h: this.height.value };
-    this.caps.update(State.mode === "expanded" && CAPSULE_VIEWS.has(State.view) && !this.uploadActive && !calling, settling, goal.w, goal.h, State.mode !== "expanded");
+    this.caps.update(State.mode === "expanded" && CAPSULE_VIEWS.has(State.view) && !this.uploadActive, settling, goal.w, goal.h, State.mode !== "expanded");
     const moving = settling ||
       !this.botCx.settled || !this.botCy.settled || !this.botSize.settled ||
       greetingActive || this.engine.moving || UploadSeq.isActive || viewAnimating;
@@ -2177,7 +2189,9 @@ export class Island {
     // While the drop sequence owns the body its buttons are painted on the canvas
     // underneath, so only the header may keep taking clicks up here.
     this.contentEl.style.pointerEvents = live && !this.uploadActive ? "auto" : "none";
-    this.header.el.style.pointerEvents = live ? "auto" : "none";
+    // Only the top bar takes clicks: beside it the conversation scrolls on under the bar.
+    this.header.el.style.pointerEvents = "none";
+    if (this.topCap) this.topCap.style.pointerEvents = live ? "auto" : "none";
     this.greetingCanvas.style.display = greetingActive ? "block" : "none";
 
     // Leaving the greeting, however it ends, lets its sound fade out.
