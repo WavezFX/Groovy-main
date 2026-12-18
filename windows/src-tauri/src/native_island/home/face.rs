@@ -78,6 +78,12 @@ pub struct Facts {
     pub creative: Option<(String, String)>,
     /// A service's name and colour, by its id.
     pub services: Vec<(String, String, u32)>,
+    /// The grown cards' lists: unread mail (from, subject), reminders (text, due ms), clipboard items.
+    pub mail_list: Vec<(String, String)>,
+    pub reminders: Vec<(String, i64)>,
+    pub clips: Vec<String>,
+    /// Groovy's own memory, all its processes (This PC's card).
+    pub groovy_mb: Option<f64>,
 }
 
 fn initial(name: &str) -> Icon {

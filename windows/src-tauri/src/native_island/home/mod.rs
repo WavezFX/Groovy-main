@@ -17,6 +17,8 @@ pub mod model;
 pub mod paint;
 #[allow(dead_code)]
 pub mod a11y;
+#[allow(dead_code)]
+pub mod card;
 #[cfg(windows)]
 pub mod win;
 
@@ -145,6 +147,7 @@ mod os {
             actions: vec![t("Dictate"), t("Call"), t("Record")],
             style: s.island_style.clone(),
             muted: !s.sound_enabled,
+            offset_ms,
             on_input: Rc::new(move |i| on_input(&handle, &tiles, i)),
         };
         // Under the pill, or over it when the pill sits in the lower half of its screen.
@@ -210,6 +213,12 @@ mod os {
                 if let Some(what) = super::nav_opens(n) {
                     web(what);
                 }
+            }
+            Input::Spotify(action) => {
+                let a = app.clone();
+                tauri::async_runtime::spawn(async move {
+                    crate::spotify::spotify_control(a, action.into(), None).await;
+                });
             }
             Input::Play => {
                 let a = app.clone();

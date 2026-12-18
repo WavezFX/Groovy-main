@@ -168,6 +168,19 @@ pub struct Scene<'a> {
     pub tooltip: Option<usize>,
     /// Groovy's sounds are off: the nav's speaker is crossed out.
     pub muted: bool,
+    /// A tile grown into its card: the card and the page cell it grew from.
+    pub grown: Option<(&'a super::card::Card, usize)>,
+}
+
+/// Where this page's cells are drawn: their own spots, or beside a grown card.
+pub fn spots(cells: usize, grown: Option<(super::model::Grown, usize)>, rtl: bool) -> Vec<(usize, Rect)> {
+    match grown {
+        None => (0..cells.min(super::model::CELLS)).map(|i| (i, layout::cell(i, rtl))).collect(),
+        Some((kind, from)) => {
+            let others: Vec<usize> = (0..cells).filter(|&i| i != from).collect();
+            super::card::beside(kind, &others, rtl)
+        }
+    }
 }
 
 /// Nav icons (Segoe MDL2 Assets): home, chat, add, settings, sound.
@@ -202,8 +215,8 @@ pub fn action_widths(text: &mut dyn Text, actions: &[String], scale: f32) -> Vec
     actions.iter().map(|a| text.run(a, Font::Button, 0, false).w as f32 / scale + 24.0).collect()
 }
 
-/// Draws the home. Returns Up next's buttons as laid out (logical px), for the hit test.
-pub fn paint(c: &mut Canvas, s: &Scene, text: &mut dyn Text) -> Vec<Rect> {
+/// Draws the home. Returns Up next's buttons and a grown card's buttons as laid out (logical px), for the hit test.
+pub fn paint(c: &mut Canvas, s: &Scene, text: &mut dyn Text) -> (Vec<Rect>, Vec<Rect>) {
     c.clear();
     let k = s.scale;
     let look = s.look;
@@ -263,9 +276,16 @@ pub fn paint(c: &mut Canvas, s: &Scene, text: &mut dyn Text) -> Vec<Rect> {
         centred(c, &m, rr, if i == 2 { RECORD } else { FG1 });
     }
 
+    // A grown tile's card.
+    let mut card_buttons = Vec::new();
+    if let Some((card, _)) = s.grown {
+        let p = super::card::panel(card.kind, s.rtl);
+        capsule(c, sc(p, k), rc, cap, edge);
+        card_buttons = super::card::paint(c, card, p, k, s.rtl, s.hover, text);
+    }
     // The tiles.
-    for (i, f) in s.cells.iter().enumerate().take(super::model::CELLS) {
-        let r = layout::cell(i, s.rtl);
+    for (i, r) in spots(s.cells.len(), s.grown.map(|(card, from)| (card.kind, from)), s.rtl) {
+        let Some(f) = s.cells.get(i) else { continue };
         let rr = sc(r, k);
         if s.add == Some(i) {
             c.squircle_rim(rr, rc, rc, EDGE);
@@ -327,7 +347,8 @@ pub fn paint(c: &mut Canvas, s: &Scene, text: &mut dyn Text) -> Vec<Rect> {
             let t2 = (!f.sub.is_empty()).then(|| text.run(&f.sub, Font::Sub, ((layout::W - 40.0) * k) as u32, s.rtl));
             let wide = t1.w.max(t2.as_ref().map_or(0, |m| m.w)) as f32 / k + 2.0 * 10.0;
             let tall = 8.0 + Font::Title.line() + if t2.is_some() { Font::Sub.line() } else { 0.0 } + 8.0;
-            let tip = layout::tooltip(layout::cell(i, s.rtl), wide, tall);
+            let at = spots(s.cells.len(), s.grown.map(|(card, from)| (card.kind, from)), s.rtl).into_iter().find(|x| x.0 == i).map_or(layout::cell(i, s.rtl), |x| x.1);
+            let tip = layout::tooltip(at, wide, tall);
             capsule(c, sc(tip, k), 12.0 * k, Rgba::rgb8(20, 22, 28, 0.96), EDGE);
             put(c, &t1, (tip.x + 10.0) * k, (tip.y + 8.0) * k, (tip.w - 20.0) * k, s.rtl, FG1);
             if let Some(t2) = t2 {
@@ -335,7 +356,7 @@ pub fn paint(c: &mut Canvas, s: &Scene, text: &mut dyn Text) -> Vec<Rect> {
             }
         }
     }
-    buttons
+    (buttons, card_buttons)
 }
 
 /// A stand-in for the platform's text: each character a box of roughly its
@@ -387,10 +408,10 @@ mod tests {
         let cells = scene_cells();
         let actions = ["Dictate".to_string(), "Call".into(), "Record".into()];
         let look = Look { blur: true, backdrop, accent: accent("night"), palette: draw::palette("night") };
-        let s = Scene { scale, rtl, look, face: Pose::default(), next: &next, actions: &actions, cells: &cells, add: Some(7), page: 0, pages: 2, hover, tooltip: None, muted: false };
+        let s = Scene { scale, rtl, look, face: Pose::default(), next: &next, actions: &actions, cells: &cells, add: Some(7), page: 0, pages: 2, hover, tooltip: None, muted: false, grown: None };
         let mut c = Canvas::new((layout::W * scale) as u32, (layout::H * scale) as u32);
         let mut text = BoxText { scale };
-        let b = paint(&mut c, &s, &mut text);
+        let (b, _) = paint(&mut c, &s, &mut text);
         (c, b)
     }
 

@@ -27,6 +27,21 @@ pub fn next_reminder() -> Option<(String, i64)> {
     list.into_iter().filter(|t| !t.done && t.due_at.is_some()).min_by_key(|t| t.due_at).map(|t| (t.text, t.due_at.unwrap_or(0) * 1000))
 }
 
+/// Undone reminders with a time, soonest first: text and due, unix ms.
+fn reminders() -> Vec<(String, i64)> {
+    let mut v: Vec<(String, i64)> = crate::tasks::task_list(false).unwrap_or_default().into_iter().filter(|t| !t.done).filter_map(|t| t.due_at.map(|d| (t.text, d * 1000))).collect();
+    v.sort_by_key(|r| r.1);
+    v.truncate(5);
+    v
+}
+
+/// The clipboard items, newest first, on one line each (only kept while the switch is on).
+fn clips() -> Vec<String> {
+    let mut v: Vec<_> = crate::clipboard::clipboard_history();
+    v.sort_by_key(|e| -e.at);
+    v.into_iter().take(5).map(|e| e.text.split_whitespace().collect::<Vec<_>>().join(" ")).collect()
+}
+
 /// Everything the tiles show now. `agents_busy`: the agents at work (the pill's task minis).
 pub fn gather(agents_busy: usize) -> Facts {
     let player = crate::spotify::known();
@@ -36,6 +51,11 @@ pub fn gather(agents_busy: usize) -> Facts {
         inboxes: crate::mail::unread_summary(),
         agents_busy,
         reminder: next_reminder().map(|r| r.0),
+        mail_list: crate::mail::unread_list(5),
+        reminders: reminders(),
+        clip: clips().into_iter().next(),
+        clips: clips(),
+        groovy_mb: Some(crate::resources::ceiling::parts().iter().map(|p| p.mb).sum()),
         system: system(),
         ..Facts::default()
     }

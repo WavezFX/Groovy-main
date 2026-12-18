@@ -42,6 +42,8 @@ pub enum Input {
     Add,
     /// The music tile's play / pause.
     Play,
+    /// The Spotify card's previous / next.
+    Spotify(&'static str),
     /// The nav: 1 chat, 2 add, 3 settings, 4 sound (0 is the home itself).
     Nav(usize),
     /// Up next's buttons: 0 Dictate, 1 Call, 2 Record.
@@ -59,6 +61,8 @@ pub struct Config {
     pub actions: Vec<String>,
     pub style: String,
     pub muted: bool,
+    /// Local time minus UTC (the cards' clocks).
+    pub offset_ms: i64,
     pub on_input: Rc<dyn Fn(Input)>,
 }
 
@@ -181,6 +185,9 @@ struct State {
     hover: Hit,
     tooltip: Option<usize>,
     buttons: Vec<Rect>,
+    /// A tile grown into its card: its kind and the page cell it grew from; the card's buttons.
+    grown: Option<(super::model::Grown, usize)>,
+    card_buttons: Vec<Rect>,
     region: Option<(usize, usize, Option<usize>)>,
     tracking: bool,
     pressed: bool,
@@ -330,6 +337,8 @@ pub fn open(cfg: Config, facts: Facts, pos: (i32, i32)) -> bool {
             hover: Hit::Outside,
             tooltip: None,
             buttons: Vec::new(),
+            grown: None,
+            card_buttons: Vec::new(),
             region: None,
             tracking: false,
             pressed: false,
@@ -393,6 +402,7 @@ unsafe fn track(s: &mut State) {
 
 unsafe fn render(s: &mut State) {
     let (faces, idx, pages) = s.page_cells();
+    let card = s.grown.map(|(kind, _)| super::card::card(kind, &s.facts, s.cfg.offset_ms));
     let add = idx.iter().position(|i| i.is_none());
     let scene = Scene {
         scale: s.cfg.scale,
@@ -408,8 +418,9 @@ unsafe fn render(s: &mut State) {
         hover: s.hover,
         tooltip: s.tooltip,
         muted: s.cfg.muted,
+        grown: card.as_ref().zip(s.grown).map(|(c, (_, from))| (c, from)),
     };
-    s.buttons = paint::paint(&mut s.canvas, &scene, &mut s.text);
+    (s.buttons, s.card_buttons) = paint::paint(&mut s.canvas, &scene, &mut s.text);
     // The screen reader's tree follows what is drawn (only once one has asked).
     let tree = a11y_tree(s);
     if let Some(events) = s.adapter.as_mut().and_then(|a| a.update_if_active(|| tree)) {
@@ -417,11 +428,19 @@ unsafe fn render(s: &mut State) {
     }
     std::ptr::copy_nonoverlapping(s.canvas.px.as_ptr(), s.bits, s.canvas.px.len());
     // The window (its blur and the mouse) is cut to what is drawn.
-    let key = (faces.len(), pages, s.tooltip);
+    let key = (faces.len() + if s.grown.is_some() { 100 } else { 0 }, pages, s.tooltip);
     if s.region != Some(key) {
         let k = s.cfg.scale;
         let mut parts = match s.cfg.look.backdrop {
-            paint::Backdrop::None => layout::capsules(faces.len(), pages, s.cfg.rtl),
+            paint::Backdrop::None => match s.grown {
+                None => layout::capsules(faces.len(), pages, s.cfg.rtl),
+                Some((kind, from)) => {
+                    let mut v = vec![layout::nav(), layout::up_next(), super::card::panel(kind, s.cfg.rtl)];
+                    v.extend(paint::spots(faces.len(), Some((kind, from)), s.cfg.rtl).into_iter().map(|x| x.1));
+                    v.extend(layout::dots(pages));
+                    v
+                }
+            },
             _ => vec![Rect { x: 0.0, y: 0.0, w: layout::W, h: layout::H }],
         };
         if let Some(t) = s.tooltip {
@@ -451,9 +470,20 @@ unsafe fn render(s: &mut State) {
 
 fn hit_at(s: &State, x: f32, y: f32) -> (Hit, Vec<Option<usize>>) {
     let (faces, idx, pages) = s.page_cells();
-    let k = s.cfg.scale;
+    let (x, y) = (x / s.cfg.scale, y / s.cfg.scale);
     let music = faces.iter().position(|f| f.playing.is_some());
-    (layout::hit(x / k, y / k, faces.len(), pages, music, &s.buttons, s.cfg.rtl), idx)
+    if let Some((kind, from)) = s.grown {
+        if let Some(h) = super::card::hit(super::card::panel(kind, s.cfg.rtl), &s.card_buttons, x, y) {
+            return (h, idx);
+        }
+        for (i, r) in paint::spots(faces.len(), Some((kind, from)), s.cfg.rtl) {
+            if r.contains(x, y) {
+                return (if music == Some(i) && layout::play_button(r).contains(x, y) { Hit::Play(i) } else { Hit::Cell(i) }, idx);
+            }
+        }
+        return (layout::hit(x, y, 0, pages, None, &s.buttons, s.cfg.rtl), idx);
+    }
+    (layout::hit(x, y, faces.len(), pages, music, &s.buttons, s.cfg.rtl), idx)
 }
 
 /// Whether a cell's title or line is cut (its tooltip has something to add).
@@ -469,6 +499,7 @@ fn turn(s: &mut State, to: i64) {
     let (page, _) = turn_page(s.page, pages, to, false);
     if page != s.page {
         s.page = page;
+        s.grown = None;
         s.tooltip = None;
         s.region = None;
         unsafe { render(s) };
@@ -618,6 +649,32 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
 fn act(s: &mut State, h: Hit) -> Option<Input> {
     let (_, idx, _) = s.page_cells();
     match h {
+        // A card's button.
+        Hit::Action(n) if n >= 100 => {
+            let (kind, from) = s.grown?;
+            let card = super::card::card(kind, &s.facts, s.cfg.offset_ms);
+            match card.buttons.get(n - 100)?.1 {
+                super::card::Do::Fold => {
+                    s.grown = None;
+                    s.region = None;
+                    unsafe { render(s) };
+                    None
+                }
+                super::card::Do::PlayPause => Some(Input::Play),
+                super::card::Do::Previous => Some(Input::Spotify("previous")),
+                super::card::Do::Next => Some(Input::Spotify("next")),
+                super::card::Do::OpenWeb => idx.get(from).copied().flatten().map(Input::Tile),
+            }
+        }
+        // A tile that grows does so here; tapped again it folds.
+        Hit::Cell(i) if idx.get(i).copied().flatten().and_then(|t| super::model::grows_to(s.cfg.tiles[t].kind)).is_some() => {
+            let kind = super::model::grows_to(s.cfg.tiles[idx[i]?].kind)?;
+            s.grown = if s.grown.map(|g| g.1) == Some(i) { None } else { Some((kind, i)) };
+            s.tooltip = None;
+            s.region = None;
+            unsafe { render(s) };
+            None
+        }
         Hit::Cell(i) => match idx.get(i).copied() {
             Some(Some(t)) => Some(Input::Tile(t)),
             Some(None) => Some(Input::Add),

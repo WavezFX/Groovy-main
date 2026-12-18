@@ -77,6 +77,15 @@ pub struct Inbox {
 
 static INBOXES: Mutex<Vec<Inbox>> = Mutex::new(Vec::new());
 
+/// The newest unread messages across the accounts (the native home's Mail card): sender, subject.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn unread_list(n: usize) -> Vec<(String, String)> {
+    let inboxes = INBOXES.lock().unwrap();
+    let mut v: Vec<&Message> = inboxes.iter().flat_map(|i| i.messages.iter()).filter(|m| m.unread).collect();
+    v.sort_by_key(|m| -m.at);
+    v.into_iter().take(n).map(|m| (m.from.clone(), m.subject.clone())).collect()
+}
+
 /// The connected accounts as last checked (the native home's Mail tile): the
 /// unread count and the newest unread's sender and subject. None: no account.
 #[cfg_attr(not(windows), allow(dead_code))]
