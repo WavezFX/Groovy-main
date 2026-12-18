@@ -78,6 +78,23 @@ pub struct Chat {
 
 /// Added to the system prompt for a voice call turn: light local models
 /// answer quickly, and every answer is easy to listen to.
+/// What Groovy can and can't do, in every chat and call prompt: small local
+/// models (Qwen3-1.7B) otherwise make up abilities ("I can make changes live").
+/// The actions are the ones the app runs itself before any model is asked
+/// (music.rs, tools.rs). English like the rest of the prompt; the answer
+/// follows the user's language.
+pub const ABILITIES_NOTE: &str = "What you can really do: talk and write here. When the user asks plainly, the app itself can play or pause music, open apps, folders and websites, search the web in their browser, switch windows, set the volume, set reminders and to-dos, tell the battery, memory and new emails, and use the clipboard. \
+You can't change your own app, its look, its settings or its code, and you can't do anything else on the computer. \
+If asked for something you can't do, say \"I can't do that yet\" (in the user's language); never pretend or invent an ability.";
+
+/// The same for « Hey Groovy » (okgroovy/brain.rs), whose actions are its tools.
+pub const TOOLS_ABILITIES_NOTE: &str = "You act only through your tools. You can't change your own app, its look, its settings or its code. \
+If asked for something no tool does, say \"I can't do that yet\" (in the user's language); never pretend or invent an ability.";
+
+/// The same for an Instant voice call (calls.rs: OpenAI Realtime, Gemini Live), which has no tools.
+pub const TALK_ONLY_NOTE: &str = "In this call you can only talk: you can't act on the computer, and you can't change your own app, its settings or its code. \
+If asked for something you can't do, say \"I can't do that yet\" (in the user's language); never pretend or invent an ability.";
+
 pub const VOICE_RULE: &str = "This is a spoken voice call: reply in 1-2 sentences unless asked for more, in plain words (no lists, headings, markdown or emoji).";
 
 #[derive(Default, Clone)]
@@ -203,7 +220,7 @@ fn system_prompt_for(assistant: &str, first_name: Option<&str>, web_search: bool
     };
     format!(
         "{opening} {abilities} \
-Use light Markdown when it helps: short paragraphs, bullet lists, **bold**, `inline code` and fenced code blocks. Avoid tables and big headings: the chat window is small."
+Use light Markdown when it helps: short paragraphs, bullet lists, **bold**, `inline code` and fenced code blocks. Avoid tables and big headings: the chat window is small.\n\n{ABILITIES_NOTE}"
     )
 }
 
@@ -687,6 +704,37 @@ mod tests {
         assert!(p.starts_with("You are Groovy, a personal AI assistant living at the top of the user's screen."));
         assert!(!p.contains("web search"));
         assert!(p.contains("no web access"));
+    }
+
+    #[test]
+    fn every_chat_and_call_prompt_says_what_he_can_and_cant_do() {
+        let says = |p: &str, what: &str| {
+            assert!(p.contains("I can't do that yet"), "{what}: no \"I can't do that yet\"");
+            assert!(p.contains("can't change your own app"), "{what}: may claim to change his own app");
+            assert!(p.contains("never pretend or invent an ability"), "{what}: may invent abilities");
+        };
+        // The chat, typed and on a call, every brain (local, cloud, subscriptions: all use system_prompt).
+        let chat = Chat::default();
+        says(&chat.system_prompt(false), "chat");
+        says(&chat.system_prompt(true), "chat with web search (Claude)");
+        chat.set_spoken(true);
+        says(&chat.system_prompt(false), "voice call");
+        let prefs = AssistantPrefs { name: "Mochi".into(), language: "German".into(), ..Default::default() };
+        chat.set_instructions(&prefs.name, instructions(&prefs));
+        says(&chat.system_prompt(false), "renamed, another language");
+        // "Test my voice setup".
+        says(&system_prompt_for("Groovy", Some("Louis"), false), "probe");
+        // « Hey Groovy » with its tools, and an Instant voice call (OpenAI / Gemini).
+        says(&crate::okgroovy::brain::system_prompt("[]"), "Hey Groovy");
+        says(&crate::calls::talk_instructions("Groovy"), "Instant voice");
+        // The chat's list matches what the app really runs itself.
+        for a in ["music", "open apps", "reminders", "clipboard"] {
+            assert!(ABILITIES_NOTE.contains(a), "{a}");
+        }
+        // Short: small local models have little context.
+        for n in [ABILITIES_NOTE, TOOLS_ABILITIES_NOTE, TALK_ONLY_NOTE] {
+            assert!(n.split_whitespace().count() <= 110, "{n}");
+        }
     }
 
     #[test]
