@@ -67,6 +67,15 @@ const runFrames = () => {
   }
 };
 
+// The minis' turns are random: a seeded generator makes every run the same
+// (a few in a hundred real-random runs drew more frames than "mostly still").
+let seed = 0x9e3779b9;
+Math.random = () => {
+  seed = (seed + 0x6d2b79f5) >>> 0;
+  let x = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+  x = (x + Math.imul(x ^ (x >>> 7), 61 | x)) ^ x;
+  return ((x ^ (x >>> 14)) >>> 0) / 4294967296;
+};
 const minibots = await import("../src/mochi/minibots.ts");
 const { createMiniBot, tickMiniBots, miniBotsMoving, redrawQuietMinis, syncMiniBotStates, pruneMiniBots } = minibots;
 
