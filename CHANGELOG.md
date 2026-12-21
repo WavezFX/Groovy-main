@@ -36,6 +36,7 @@ No feature removed. What went, one line each with the reason (everything stays i
 - i18n: 214 of the Mac catalog's 419 strings (`src/i18n/strings.json`) that no Windows code, test or script names, in all ten languages; `extra.json` was already exact (its test fails on an unused key)
 - Rust/Tauri: 19 Bridge wrappers nothing calls (`quit`, `musicPlaylistRename`, the 17 `studio*` ones the Studio window bypasses with its own `invoke`) and their 5 types. Three registered commands no window's capability allows (`quit_app`, `music_playlist_rename`, `studio_remove_workspace`) stay for now: removing them means editing `lib.rs`, which the native-UI branch (`groovy-ai-rust-stage1`) is changing. cargo machete: no unused crate; every other `allow(dead_code)` is per-platform, test-only or the router plugin slot (round 4D, open) and stays; every dependency feature is used
 - After merging phase2 (`436e056`, 12 Dec): knip found 3 more (`spring`, `atRest` in `mochi/motion.ts`; `strokePath` and its `StrokeName` type); CSS: the old `.cc` grid with `--nav-w`, and `--dim-5`; i18n: two more Mac strings (`Ask me anything…`, `Continue…`); STATUS.md: eight finished phase2 sections one line each in History (459 to 381 lines). Every earlier removal re-checked against phase2's code: none is used again.
+- Fixed on the way: the minis' `spread()` (`core/minilife.ts`) could loop forever (about 1 % of due times, a float rounding), which hung CI's front-end tests; `tests/minis.test.mjs` now seeds its random turns.
 - Kept on purpose: the round briefs with open items (3D, 3J, 3N, 4A, 4B, 4D, 4E, 4F), `HANDOVER.md` (the spec and `docs/LICENSING.md` cite it), the research notes, every script (each is used by CI, `package.json` or a doc), every font and icon the build or packaging lists, the per-platform `allow(dead_code)`s, the router plugin slot, `isCapsuleView` (kept for its `State` import), the capsule design tokens in `tokens.css` nothing reads yet (`--r-card`, `--s-7`, `--t-display`… a tested scale) and the docs pictures.
 
 | Measure | Before (phase2 `436e056`) | After |
@@ -46,7 +47,7 @@ No feature removed. What went, one line each with the reason (everything stays i
 | Translation strings (Mac catalog + Windows) | 419 + 2,203 | 203 + 2,203 |
 | Lines of TS / Rust / CSS (non-blank, `windows/`) | 39,970 / 73,499 / 7,682 | 39,909 / 73,499 / 7,641 |
 | Markdown files / lines | 68 / 7,615 | 45 / 5,251 |
-| `groovy.exe`, Setup, MSI (Windows CI) | 37,133,312 / 11,823,857 / 16,109,568 B (build 48843488335) | CI_AFTER |
+| `groovy.exe`, Setup, MSI (Windows CI) | 37,133,312 / 11,823,857 / 16,109,568 B (build 48843488335) | 36,944,896 / 11,759,273 / 16,023,552 B (build 48961135141) |
 
 ## 0.6.0 — Groovy AI
 
