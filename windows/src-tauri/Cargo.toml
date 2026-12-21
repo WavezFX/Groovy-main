@@ -93,6 +93,8 @@ notify = { version = "8", default-features = false }
 # Rust UI (docs/plan/RUST_UI_MIGRATION.md): the native island's names and roles for
 # screen readers through UI Automation (the tree is built in accesskit, pure Rust, above). MIT OR Apache-2.0.
 accesskit_windows = "0.35"
+# Direct2D's points (the native chat's text origins): the `windows` crate's own numerics, already compiled with it. MIT OR Apache-2.0.
+windows-numerics = "0.2"
 keyring = { version = "3", features = ["windows-native"] }
 # The island's file drop reads paths straight from WebView2 (webview_drop.rs).
 # Same versions as wry, so nothing new is compiled.
@@ -105,6 +107,14 @@ windows = { version = "0.61", features = [
   "Win32_Foundation",
   # The glass island's rounded window region (glass.rs).
   "Win32_Graphics_Gdi",
+  # The native chat (Rust UI stage 3): DirectWrite text drawn with Direct2D
+  # onto its pixels, loaded only while it is open; the system RichEdit as its field.
+  "Win32_Graphics_Direct2D",
+  "Win32_Graphics_Direct2D_Common",
+  "Win32_Graphics_DirectWrite",
+  "Win32_Graphics_Dxgi_Common",
+  "Win32_UI_Controls",
+  "Win32_UI_Controls_RichEdit",
   # The screen buddy's picture: Windows' own JPEG encoder (screen/shrink.rs).
   "Win32_Graphics_Imaging",
   "Win32_Security",

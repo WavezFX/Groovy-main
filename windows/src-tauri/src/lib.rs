@@ -679,6 +679,19 @@ async fn chat_send(
     context: Option<ChatContext>,
     spoken: Option<bool>,
 ) -> Result<ChatReply, String> {
+    chat_turn(&app, &shared, &chat, query, context, spoken).await
+}
+
+/// One chat turn, for the web chat (chat_send) and the native one (native_island::chat).
+pub(crate) async fn chat_turn(
+    app: &AppHandle,
+    shared: &Shared,
+    chat: &Chat,
+    query: String,
+    context: Option<ChatContext>,
+    spoken: Option<bool>,
+) -> Result<ChatReply, String> {
+    let app = app.clone();
     let settings = shared.settings.lock().unwrap().clone();
     chat.set_spoken(spoken.unwrap_or(false));
     // Round 4C item 4: "next" and "clear that" about the marks, at once.
@@ -694,7 +707,7 @@ async fn chat_send(
     // Stop (the chat's Send button while it answers): the request is dropped,
     // so a cloud call or a local model's stream ends at once.
     let mut reply = tokio::select! {
-        r = chat::send(&app, &chat, &settings, query, context) => r,
+        r = chat::send(&app, chat, &settings, query, context) => r,
         _ = chat.stop.notified() => Err(STOPPED.to_string()),
     };
     // Round 4C item 3: a picture of the screen goes with one message at most.

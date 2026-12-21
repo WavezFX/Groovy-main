@@ -11,6 +11,7 @@
 // the pill comes back (`Handoff`). Events that ask for the user open it the
 // same way, and are delivered once its page has drawn.
 
+pub mod chat;
 pub mod draw;
 pub mod home;
 pub mod life;
@@ -186,6 +187,9 @@ fn on_input(app: &AppHandle, input: win::Input) {
 #[cfg(windows)]
 fn open(app: &AppHandle, why: &str) {
     crate::log::line(format!("native island: opened by {why}"));
+    if chat::is_open() {
+        return;
+    }
     // Stage 2: the home is native; a mini (an agent's task) still opens the web island's card.
     if *PHASE.lock().unwrap() == Phase::Folded && !why.contains("mini") && home::show(app) {
         win::show(false);
@@ -277,7 +281,10 @@ pub fn away(app: &AppHandle, away: bool) {
 pub fn open_web(app: &AppHandle, since: Instant) {
     use tauri::Manager;
     // The web island takes over from the native home (an agent asks, a card, the chat).
-    let _ = app.run_on_main_thread(home::close);
+    let _ = app.run_on_main_thread(|| {
+        home::close();
+        chat::close();
+    });
     // Called for: the island comes back from "Hide until I call Groovy".
     crate::island::come_back(app);
     if advance(Event::Open) != Step::Build {

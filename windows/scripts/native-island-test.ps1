@@ -230,6 +230,89 @@ try {
   Shot "4-back.png" (Get-Pill).rect
   $rows += "| web island opened from the home (Mail card) | $mbOpen ($nOpen proc) | | |"
   $rows += "| pill again, 10 s after the web island folded ($took s to hand back) | $mbBack ($nBack proc) | | |"
+
+  # Stage 3: the home's Ask opens the native chat (DirectWrite text, RichEdit field).
+  function Open-Chat {
+    $p = Get-Pill
+    $k2 = ($p.rect.Bottom - $p.rect.Top) / 46.0
+    Click-At ([int]($p.rect.Left + ($p.rect.Right - $p.rect.Left) / 2 - 56 * $k2 + 21 * $k2)) ([int]($p.rect.Top + 23 * $k2))
+    Start-Sleep -Seconds 2
+    $h2 = Get-Home
+    $k3 = ($h2.rect.Right - $h2.rect.Left) / 636.0
+    Click-At ([int]($h2.rect.Left + 285.6 * $k3)) ([int]($h2.rect.Top + 23 * $k3))
+  }
+  function Get-Chat {
+    $h = [NativeWin]::FindWindowW("GroovyNativeChat", "Groovy")
+    $r = New-Object NativeWin+RECT
+    if ($h -ne [System.IntPtr]::Zero) { [NativeWin]::GetWindowRect($h, [ref]$r) | Out-Null }
+    return @{ handle = $h; rect = $r }
+  }
+  function Uia-Names($h) {
+    try {
+      $el = [System.Windows.Automation.AutomationElement]::FromHandle($h)
+      $all = $el.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
+      return (@($all | ForEach-Object { $_.Current.ControlType.ProgrammaticName.Replace("ControlType.", "") + ":" + $_.Current.Name }) -join " | ")
+    } catch { return "UI Automation: $($_.Exception.Message)" }
+  }
+  Open-Chat
+  $chatOpen = Wait-Log "native chat: open" 1 15
+  Start-Sleep -Seconds 3
+  $c = Get-Chat
+  $mbChat, $nChat = Get-Mb $proc.Id
+  Shot "5-chat-empty.png" $c.rect
+  $c0 = Get-CpuSeconds $proc.Id; $t0 = Get-Date
+  Start-Sleep -Seconds 10
+  $cpuChat = [math]::Round(100.0 * ((Get-CpuSeconds $proc.Id) - $c0) / (((Get-Date) - $t0).TotalSeconds * [Environment]::ProcessorCount), 3)
+  Write-Host "native chat: $chatOpen; UI Automation: $(Uia-Names $c.handle)"
+  # Typed into the RichEdit field, Enter sends: the same Rust chat as the web chat answers (no AI on the runner: its error capsule).
+  $ck = ($c.rect.Right - $c.rect.Left) / 440.0
+  Click-At ([int]($c.rect.Left + 200 * $ck)) ([int]($c.rect.Top + 508 * $ck))
+  Start-Sleep -Milliseconds 500
+  [System.Windows.Forms.SendKeys]::SendWait("Hello Groovy, what time is it?{ENTER}")
+  Start-Sleep -Seconds 8
+  $mbReply, $nReply = Get-Mb $proc.Id
+  Shot "5-chat-reply.png" $c.rect
+  $rows += "| native chat open, empty (DirectWrite + RichEdit, no WebView2) | $mbChat ($nChat proc) | | $cpuChat |"
+  $rows += "| native chat after one turn | $mbReply ($nReply proc) | | |"
+  [System.Windows.Forms.SendKeys]::SendWait("{ESC}")
+  $closed = Wait-Log "native chat: closed" 1 10
+  Start-Sleep -Seconds 10
+  $mbAfterChat, $nAfterChat = Get-Mb $proc.Id
+  $rows += "| pill again, 10 s after the chat closed ($closed) | $mbAfterChat ($nAfterChat proc) | | |"
+  if (Test-Path $log) { Select-String -Path $log -Pattern "native chat|native island: (web|opened)|island: falling" | Select-Object -First 20 | ForEach-Object { "log: " + $_.Line } | Write-Host }
+  Stop-Groovy
+
+  # Every chat state at once (the ci build's GROOVY_CHAT_DEMO=demo): Markdown, a code block, a
+  # tool's question, an error, an answer streaming; then the model picker.
+  foreach ($mode in @("demo", "web")) {
+    Remove-Item $log -Force -ErrorAction SilentlyContinue
+    $env:GROOVY_SLEEP_TEST = "1"; $env:GROOVY_CHAT_DEMO = $mode
+    $proc = Start-Process -FilePath $Exe -PassThru
+    Remove-Item Env:GROOVY_SLEEP_TEST; Remove-Item Env:GROOVY_CHAT_DEMO
+    Wait-Log "native island: on" 1 40 | Out-Null
+    Start-Sleep -Seconds 8
+    Open-Chat
+    if ($mode -eq "demo") {
+      Wait-Log "native chat: open" 1 15 | Out-Null
+      Start-Sleep -Seconds 3
+      $c = Get-Chat
+      $mbDemo, $nDemo = Get-Mb $proc.Id
+      Shot "6-chat-states.png" $c.rect
+      $ck = ($c.rect.Right - $c.rect.Left) / 440.0
+      Click-At ([int]($c.rect.Left + 60 * $ck)) ([int]($c.rect.Top + 29 * $ck))
+      Start-Sleep -Seconds 4
+      Shot "6-chat-picker.png" $c.rect
+      Write-Host "native chat (every state): UI Automation: $(Uia-Names $c.handle)"
+      $rows += "| native chat open with every state (Markdown, code, approval, error, streaming) | $mbDemo ($nDemo proc) | | |"
+    } else {
+      $webChat = Wait-Log "native island: web island open" 1 30
+      Start-Sleep -Seconds 5
+      $mbWeb, $nWeb = Get-Mb $proc.Id
+      Shot "6-web-chat.png" @{ Left = $screen.Width / 2 - 360; Top = 0; Right = $screen.Width / 2 + 360; Bottom = 560 }
+      $rows += "| web chat open, for comparison ($webChat) | $mbWeb ($nWeb proc) | | |"
+    }
+    Stop-Groovy
+  }
 }
 finally {
   Stop-Groovy
@@ -238,4 +321,4 @@ finally {
 "| Native island (stage 1) | MB at 30 s | MB at 120 s | CPU % (30 s) |"
 "|---|---|---|---|"
 $rows | ForEach-Object { $_ }
-if (Test-Path $log) { Select-String -Path $log -Pattern "native (island|home)|island: (waking|awake|asleep|not sleeping|falling)" | Select-Object -First 40 | ForEach-Object { "log: " + $_.Line } }
+if (Test-Path $log) { Select-String -Path $log -Pattern "native (island|home|chat)|island: (waking|awake|asleep|not sleeping|falling)" | Select-Object -First 40 | ForEach-Object { "log: " + $_.Line } }

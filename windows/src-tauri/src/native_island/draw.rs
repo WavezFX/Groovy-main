@@ -111,11 +111,13 @@ pub struct Canvas {
     pub w: u32,
     pub h: u32,
     pub px: Vec<u8>,
+    /// Painting stays inside this box (x0, y0, x1, y1) when set (the chat's scrolled area).
+    pub clip: Option<(u32, u32, u32, u32)>,
 }
 
 impl Canvas {
     pub fn new(w: u32, h: u32) -> Canvas {
-        Canvas { w, h, px: vec![0; (w * h * 4) as usize] }
+        Canvas { w, h, px: vec![0; (w * h * 4) as usize], clip: None }
     }
 
     pub fn clear(&mut self) {
@@ -131,7 +133,7 @@ impl Canvas {
     /// Source-over of `c` at `coverage` (0..1) onto one pixel.
     fn blend(&mut self, x: u32, y: u32, c: Rgba, coverage: f32) {
         let k = (coverage * c.3).clamp(0.0, 1.0);
-        if k <= 0.0 {
+        if k <= 0.0 || self.clip.is_some_and(|(x0, y0, x1, y1)| x < x0 || y < y0 || x >= x1 || y >= y1) {
             return;
         }
         let i = ((y * self.w + x) * 4) as usize;

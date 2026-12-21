@@ -132,7 +132,7 @@ pub fn rgb(c: u32) -> Rgba {
 
 impl Look {
     /// --cap-bg: the glass tint over Windows' blur, solid without it, a light step on the Solid panel.
-    fn cap(&self) -> Rgba {
+    pub(crate) fn cap(&self) -> Rgba {
         match (self.backdrop, self.blur) {
             (Backdrop::Solid, _) => SURFACE_2,
             (_, true) => Rgba::rgb8(20, 22, 28, 0.62),
@@ -140,7 +140,7 @@ impl Look {
         }
     }
 
-    fn edge(&self) -> Rgba {
+    pub(crate) fn edge(&self) -> Rgba {
         match (self.backdrop, self.blur) {
             (Backdrop::Solid, _) => Rgba(1.0, 1.0, 1.0, 0.05),
             (_, true) => EDGE,

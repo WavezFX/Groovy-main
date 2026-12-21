@@ -83,6 +83,9 @@ mod os {
     static GENERATION: AtomicU64 = AtomicU64::new(0);
     /// The settings the open home was built from (look, glass, backdrop, tiles, language).
     static BUILT_FROM: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+    /// The home's last place: x, y, w, h (physical px), its scale, opened upwards, the work area.
+    type Place = (f64, f64, f64, f64, f32, bool, (f64, f64, f64, f64));
+    static PLACE: std::sync::Mutex<Option<Place>> = std::sync::Mutex::new(None);
 
     fn key(s: &crate::settings::Settings) -> String {
         format!("{}|{}|{}|{}|{}", s.groovy_look, s.island_style, s.island_backdrop, s.island_tiles, crate::i18n::current())
@@ -162,6 +165,8 @@ mod os {
         if !win::open(cfg, quick, (x.round() as i32, y.round() as i32)) {
             return false;
         }
+        // Where the chat opens if Ask is pressed: in the home's place, grown down (or up, over a low pill).
+        *PLACE.lock().unwrap() = Some((x, y, w, h, scale, centre.1 > area.1 + area.3 / 2.0, area));
         // The facts, now and every 5 s while it is open (no thread once it closed).
         let generation = GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
         let app = app.clone();
@@ -211,6 +216,20 @@ mod os {
                 next.sound_enabled = !next.sound_enabled;
                 win::set_muted(!next.sound_enabled);
                 crate::save_settings(app.clone(), shared, next);
+            }
+            Input::Nav(1) => {
+                // Stage 3: the chat is native too.
+                let place = *PLACE.lock().unwrap();
+                close();
+                let opened = place.is_some_and(|(x, y, w, h, scale, up, area)| {
+                    let (cw, ch) = ((crate::native_island::chat::layout::W * scale) as f64, (crate::native_island::chat::layout::H * scale) as f64);
+                    let cx = (x + (w - cw) / 2.0).clamp(area.0, (area.0 + area.2 - cw).max(area.0));
+                    let cy = (if up { y + h - ch } else { y }).clamp(area.1, (area.1 + area.3 - ch).max(area.1));
+                    crate::native_island::chat::open(app, (cx.round() as i32, cy.round() as i32), scale)
+                });
+                if !opened {
+                    crate::native_island::open_web_view(app, "prompt");
+                }
             }
             Input::Nav(n) => {
                 if let Some(what) = super::nav_opens(n) {
