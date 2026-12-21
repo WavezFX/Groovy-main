@@ -136,6 +136,7 @@ mod os {
         let next = model::up_next(&model::UpNextInput { now, hour, offset_ms, reminder, ..Default::default() });
         let look = Look { blur: false, backdrop: Backdrop::parse(&s.island_backdrop), accent: accent(&s.groovy_look), palette: crate::native_island::draw::palette(&s.groovy_look) };
         let tiles = model::tiles_of(&s.island_tiles);
+        let cfg_kinds: Vec<model::Kind> = tiles.iter().map(|t| t.kind).collect();
         *BUILT_FROM.lock().unwrap() = key(&s);
         let handle = app.clone();
         let cfg = Config {
@@ -164,8 +165,10 @@ mod os {
         // The facts, now and every 5 s while it is open (no thread once it closed).
         let generation = GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
         let app = app.clone();
+        let kinds: Vec<model::Kind> = cfg_kinds;
+        let instagram_on = s.instagram.on;
         let _ = std::thread::Builder::new().name("groovy-native-home".into()).spawn(move || loop {
-            let facts = super::facts::gather(busy);
+            let facts = super::facts::gather(busy, &kinds, instagram_on);
             if GENERATION.load(Ordering::SeqCst) != generation {
                 return;
             }

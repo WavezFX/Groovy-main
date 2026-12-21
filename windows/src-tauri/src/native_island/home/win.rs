@@ -216,6 +216,8 @@ fn a11y_code(t: super::a11y::Target) -> usize {
         Action(i) => 0x200 + i,
         Cell(i) => 0x300 + i,
         Dot(p) => 0x400 + p,
+        // A card's button is Hit::Action(100 + i), as a click on it.
+        CardButton(i) => 0x200 + 100 + i,
     }
 }
 
@@ -257,6 +259,11 @@ impl accesskit::ActivationHandler for Initial {
 fn a11y_tree(s: &State) -> accesskit::TreeUpdate {
     let (faces, idx, pages) = s.page_cells();
     let add = idx.iter().position(|i| i.is_none());
+    let card = s.grown.map(|(kind, _)| {
+        let c = super::card::card(kind, &s.facts, s.cfg.offset_ms);
+        let buttons: Vec<(String, Rect)> = c.buttons.iter().map(|b| b.0.clone()).zip(s.card_buttons.iter().copied()).collect();
+        (c, super::card::panel(kind, s.cfg.rtl), buttons)
+    });
     super::a11y::tree(&super::a11y::View {
         scale: s.cfg.scale,
         rtl: s.cfg.rtl,
@@ -268,6 +275,12 @@ fn a11y_tree(s: &State) -> accesskit::TreeUpdate {
         add,
         page: s.page.min(pages - 1),
         pages,
+        card: card.as_ref().map(|(c, panel, buttons)| super::a11y::GrownView {
+            title: &c.title,
+            text: c.rows.iter().map(|r| if r.detail.is_empty() { r.text.clone() } else { format!("{}, {}", r.text, r.detail) }).collect::<Vec<_>>().join(". "),
+            panel: *panel,
+            buttons,
+        }),
     })
 }
 

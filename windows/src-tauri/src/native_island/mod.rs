@@ -201,7 +201,7 @@ fn open(app: &AppHandle, why: &str) {
 /// Makes and shows the pill. Main thread (Tauri's setup). False: use the web island.
 #[cfg(windows)]
 pub fn start(app: &AppHandle) -> bool {
-    use tauri::{Listener, Manager};
+    use tauri::Listener;
     let scale = crate::island::native_spot(app).map_or(1.0, |(_, _, s)| s) as f32;
     if !win::create(config(app), scale) {
         crate::log::line("native island: the window could not be made, using the web island".to_string());
@@ -236,6 +236,12 @@ pub fn start(app: &AppHandle) -> bool {
         }
         crate::log::line(format!("native island: notice shown on the pill ({seconds} s)"));
         let _ = handle.run_on_main_thread(move || win::notice(&text, &tint, seconds));
+        // Seen in full on the pill: it no longer waits for the web island.
+        let payload = event.payload().to_string();
+        let _ = std::thread::Builder::new().name("groovy-notice-seen".into()).spawn(move || {
+            std::thread::sleep(std::time::Duration::from_secs(seconds));
+            crate::island_sleep::forget_kept("island-notice", &payload);
+        });
     });
     // The agents' work: their minis on the pill (the events also wait for the web island).
     let handle = app.clone();

@@ -26,6 +26,13 @@ pub fn cell_id(i: usize) -> NodeId {
     NodeId(30 + i as u64)
 }
 
+/// A grown card (its capsule) and its buttons.
+pub const CARD: NodeId = NodeId(3);
+
+pub fn card_button_id(i: usize) -> NodeId {
+    NodeId(60 + i as u64)
+}
+
 pub fn dot_id(p: usize) -> NodeId {
     NodeId(100 + p as u64)
 }
@@ -37,6 +44,8 @@ pub enum Target {
     Action(usize),
     Cell(usize),
     Dot(usize),
+    /// A grown card's button.
+    CardButton(usize),
 }
 
 pub fn target(id: NodeId) -> Option<Target> {
@@ -44,6 +53,7 @@ pub fn target(id: NodeId) -> Option<Target> {
         10..=14 => Some(Target::Nav(id.0 as usize - 10)),
         20..=22 => Some(Target::Action(id.0 as usize - 20)),
         30..=37 => Some(Target::Cell(id.0 as usize - 30)),
+        60..=69 => Some(Target::CardButton(id.0 as usize - 60)),
         100..=199 => Some(Target::Dot(id.0 as usize - 100)),
         _ => None,
     }
@@ -72,6 +82,15 @@ pub struct View<'a> {
     pub add: Option<usize>,
     pub page: usize,
     pub pages: usize,
+    /// A grown card: its title, its rows read out, its panel and buttons (labels, logical px).
+    pub card: Option<GrownView<'a>>,
+}
+
+pub struct GrownView<'a> {
+    pub title: &'a str,
+    pub text: String,
+    pub panel: Rect,
+    pub buttons: &'a [(String, Rect)],
 }
 
 /// The whole tree, every time (small: at most 30 nodes).
@@ -119,6 +138,19 @@ pub fn tree(v: &View) -> TreeUpdate {
             kids.push(dot_id(p));
         }
     }
+    if let Some(c) = &v.card {
+        let mut n = Node::new(Role::Group);
+        n.set_label(if c.text.is_empty() { c.title.to_string() } else { format!("{}: {}", c.title, c.text) });
+        n.set_bounds(bounds(c.panel, k));
+        let mut card_kids = Vec::new();
+        for (i, (label, r)) in c.buttons.iter().enumerate().take(10) {
+            nodes.push((card_button_id(i), button(label.clone(), *r, k)));
+            card_kids.push(card_button_id(i));
+        }
+        n.set_children(card_kids);
+        nodes.push((CARD, n));
+        kids.push(CARD);
+    }
     let mut root = Node::new(Role::Window);
     root.set_label("Groovy".to_string());
     root.set_bounds(bounds(Rect { x: 0.0, y: 0.0, w: layout::W, h: layout::H }, k));
@@ -138,7 +170,7 @@ mod tests {
         let cells = vec![face(&tile(Kind::Music, "", "", false), &Facts::default()), face(&tile(Kind::System, "", "", false), &Facts::default()), add_face()];
         let actions = vec!["Dictate".to_string(), "Call".into(), "Record".into()];
         let buttons = layout::actions(&[60.0, 44.0, 62.0], false);
-        let v = View { scale: 1.5, rtl: false, muted: false, next: ("UP NEXT", "Good morning", "Nothing urgent."), actions: &actions, buttons: &buttons, cells: &cells, add: Some(2), page: 1, pages: 3 };
+        let v = View { scale: 1.5, rtl: false, muted: false, next: ("UP NEXT", "Good morning", "Nothing urgent."), actions: &actions, buttons: &buttons, cells: &cells, add: Some(2), page: 1, pages: 3, card: None };
         let u = tree(&v);
         let by = |id: NodeId| &u.nodes.iter().find(|(i, _)| *i == id).unwrap().1;
         assert_eq!(by(nav_id(1)).label(), Some("Ask"));
@@ -154,9 +186,27 @@ mod tests {
         assert!((b.x0 - (c.x * 1.5) as f64).abs() < 0.01, "device px");
         for (id, n) in &u.nodes {
             assert!(n.label().is_some_and(|l| !l.is_empty()), "{id:?} has a name");
-            if *id != ROOT && *id != NEXT {
+            if *id != ROOT && *id != NEXT && *id != CARD {
                 assert_eq!(target(*id).is_some(), true, "{id:?} acts");
             }
         }
+    }
+
+    #[test]
+    fn a_grown_cards_buttons_are_in_the_tree_and_act() {
+        let f = Facts { mail_list: vec![("Sam".into(), "Lunch?".into())], ..Facts::default() };
+        let card = super::super::card::card(super::super::model::Grown::Mail, &f, 0);
+        let panel = super::super::card::panel(card.kind, false);
+        let rects = super::super::card::buttons(panel, &vec![60.0; card.buttons.len()], false);
+        let buttons: Vec<(String, Rect)> = card.buttons.iter().map(|b| b.0.clone()).zip(rects).collect();
+        let text = card.rows.iter().map(|r| format!("{} {}", r.text, r.detail)).collect::<Vec<_>>().join(". ");
+        let v = View { scale: 1.0, rtl: false, muted: false, next: ("", "", ""), actions: &[], buttons: &[], cells: &[], add: None, page: 0, pages: 1, card: Some(GrownView { title: &card.title, text, panel, buttons: &buttons }) };
+        let u = tree(&v);
+        let by = |id: NodeId| &u.nodes.iter().find(|(i, _)| *i == id).unwrap().1;
+        assert!(by(CARD).label().unwrap().contains("Lunch?"), "the card reads its rows");
+        assert_eq!(by(CARD).children().len(), buttons.len());
+        assert_eq!(by(card_button_id(0)).label(), Some(buttons[0].0.as_str()));
+        assert_eq!(target(card_button_id(1)), Some(Target::CardButton(1)));
+        assert!(by(ROOT).children().contains(&CARD));
     }
 }

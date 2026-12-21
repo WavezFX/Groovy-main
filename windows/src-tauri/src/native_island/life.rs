@@ -267,14 +267,12 @@ impl Clock {
         Clock { due: Vec::new(), paused: true, timer_at: None, rng: Rng::new(seed) }
     }
 
-    pub fn len(&self) -> usize {
-        self.due.len()
-    }
-
+    #[cfg(test)]
     pub fn armed(&self) -> bool {
         self.timer_at.is_some()
     }
 
+    #[cfg(test)]
     pub fn due_of(&self, key: &str) -> Option<f64> {
         self.due.iter().find(|d| d.0 == key).map(|d| d.1)
     }

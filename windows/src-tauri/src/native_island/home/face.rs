@@ -238,6 +238,70 @@ pub fn spoken(face: &Face) -> String {
     if face.sub.is_empty() { face.title.clone() } else { format!("{}, {}", face.title, face.sub) }
 }
 
+#[cfg_attr(not(windows), allow(dead_code))]
+/// The Discord tile's face (core/discord.ts discordFace), from discord.rs's state.
+pub fn discord_face(s: &crate::discord::State) -> (String, String) {
+    let title = "Discord".to_string();
+    let note = s.notes.first().map(|n| format!("{}: {}", n.title, n.body));
+    let (title, sub) = if !s.set_up {
+        (title, t("Set up in Settings → Discord"))
+    } else if !s.authorised || s.status == "needs-auth" {
+        (title, t("Connect in Settings → Discord"))
+    } else if s.status == "not-running" {
+        (title, note.unwrap_or_else(|| t("Discord isn't open.")))
+    } else if s.status == "bad-client-id" {
+        (title, if s.message.is_empty() { t("Set up in Settings → Discord") } else { s.message.clone() })
+    } else if s.status == "refused" {
+        (title, if s.message.is_empty() { t("Discord refused voice control.") } else { s.message.clone() })
+    } else if let Some(ch) = &s.channel {
+        let who: Vec<&str> = s.members.iter().filter(|m| m.speaking && !m.me).map(|m| m.name.as_str()).collect();
+        let sub = if s.deaf {
+            t("Deafened")
+        } else if s.mute {
+            t("Muted")
+        } else if !who.is_empty() {
+            tf("Speaking: {names}.", &[("names", &who.join(", "))])
+        } else {
+            tf("{n} in the call", &[("n", &s.members.len().to_string())])
+        };
+        (if ch.name.is_empty() { title } else { format!("\u{1F50A} {}", ch.name) }, sub)
+    } else {
+        (title, note.unwrap_or_else(|| t("Not in a call")))
+    };
+    if s.unread > 0 && s.set_up {
+        let n = tf("{n} new", &[("n", &s.unread.to_string())]);
+        return (title, format!("{n} \u{b7} {sub}"));
+    }
+    (title, sub)
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+/// The Instagram tile's face (instagram/store.ts instagramFace): the newest DM.
+pub fn instagram_face(on: bool, newest: Option<(String, String)>) -> (String, String) {
+    match (on, newest) {
+        (false, _) => ("Instagram".into(), t("Turn on Instagram in Settings")),
+        (true, None) => ("Instagram".into(), t("New messages pop up here")),
+        (true, Some((who, preview))) => (who, if preview.is_empty() { t("Sent you a message") } else { preview }),
+    }
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+/// The creative tile's face (core/creative.ts creativeFace).
+pub fn creative_face(s: &crate::creative::Snapshot, ago: impl Fn(i64) -> String) -> (String, String) {
+    let title = t("Creative apps");
+    let installed: Vec<&str> = s.apps.iter().filter(|a| a.installed).map(|a| a.name.as_str()).collect();
+    if installed.is_empty() {
+        return (title, t("No creative apps found"));
+    }
+    if let Some(w) = s.exports.iter().find(|e| e.writing) {
+        return (title, tf("Rendering {name}…", &[("name", &w.name)]));
+    }
+    if let Some(last) = s.exports.first() {
+        return (title, format!("{} \u{b7} {}", last.name, ago(last.at)));
+    }
+    (title, installed.into_iter().take(3).collect::<Vec<_>>().join(", "))
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::model::tile;
@@ -282,5 +346,39 @@ mod tests {
         let linear = face(&tile(Kind::Service, "integration_linear", "", false), &f);
         assert_eq!((linear.icon, linear.color, linear.title.as_str()), (Icon::Letter('L'), 0x5E6AD2, "Linear"));
         assert_eq!(spoken(&mail), "Mail · 3 unread, Sam Carter: Slides");
+    }
+
+    #[test]
+    fn discord_instagram_and_creative_tiles_say_what_their_web_tiles_say() {
+        let mut s = crate::discord::State::default();
+        assert_eq!(discord_face(&s).1, t("Set up in Settings → Discord"));
+        s.set_up = true;
+        assert_eq!(discord_face(&s).1, t("Connect in Settings → Discord"));
+        s.authorised = true;
+        s.status = "ready".into();
+        assert_eq!(discord_face(&s), ("Discord".to_string(), t("Not in a call")));
+        s.channel = Some(crate::discord::Channel { id: "1".into(), name: "Lounge".into(), guild_id: None });
+        s.members = vec![
+            crate::discord::Member { name: "Sam".into(), speaking: true, ..Default::default() },
+            crate::discord::Member { name: "Me".into(), speaking: true, me: true, ..Default::default() },
+        ];
+        assert_eq!(discord_face(&s), ("\u{1F50A} Lounge".to_string(), "Speaking: Sam.".to_string()));
+        s.unread = 2;
+        assert_eq!(discord_face(&s).1, "2 new \u{b7} Speaking: Sam.");
+
+        assert_eq!(instagram_face(false, Some(("a".into(), "b".into()))).1, t("Turn on Instagram in Settings"));
+        assert_eq!(instagram_face(true, None), ("Instagram".to_string(), t("New messages pop up here")));
+        assert_eq!(instagram_face(true, Some(("Sam".into(), String::new()))), ("Sam".to_string(), t("Sent you a message")));
+
+        let mut c = crate::creative::Snapshot::default();
+        assert_eq!(creative_face(&c, |_| String::new()).1, t("No creative apps found"));
+        for n in ["Blender", "Resolve", "OBS", "Krita"] {
+            c.apps.push(crate::creative::App { name: n.into(), installed: true, ..Default::default() });
+        }
+        assert_eq!(creative_face(&c, |_| String::new()).1, "Blender, Resolve, OBS");
+        c.exports.push(crate::creative::Item { name: "clip.mp4".into(), at: 5, ..Default::default() });
+        assert_eq!(creative_face(&c, |_| "2 min ago".into()).1, "clip.mp4 \u{b7} 2 min ago");
+        c.exports[0].writing = true;
+        assert_eq!(creative_face(&c, |_| String::new()).1, "Rendering clip.mp4…");
     }
 }

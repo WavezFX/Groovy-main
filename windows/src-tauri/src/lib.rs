@@ -2137,6 +2137,15 @@ pub fn run() {
         .build(context())
         .expect("error while building Groovy")
         .run(|app, event| {
+            // The native island destroys the folded web island, often the last
+            // webview window: Tauri would end the app then. Only an explicit
+            // exit (Quit: a code) ends it.
+            if let tauri::RunEvent::ExitRequested { code: None, api, .. } = &event {
+                if native_island::active() {
+                    api.prevent_exit();
+                    return;
+                }
+            }
             // Withdraw the phone link's announcement on the local network before the process ends.
             if let tauri::RunEvent::Exit = event {
                 phone_link::stop_on_exit(app);

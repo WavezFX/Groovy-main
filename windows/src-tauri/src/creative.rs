@@ -489,7 +489,7 @@ pub fn parse(t: &str, defs: &[AppDef]) -> Option<Ask> {
     app_named(defs, app).map(|d| Ask::Open(d.id.clone()))
 }
 
-fn ago(at: i64) -> String {
+pub(crate) fn ago(at: i64) -> String {
     let m = ((secs(SystemTime::now()) - at).max(0) / 60) as u64;
     match m {
         0 => t("just now"),

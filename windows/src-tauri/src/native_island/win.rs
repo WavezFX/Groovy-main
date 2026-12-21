@@ -89,9 +89,12 @@ const REST_RETRY_MS: u32 = 30_000;
 
 struct Gdi {
     dc: HDC,
+    // Selected into `dc` for the window's life (never freed apart from it).
+    #[allow(dead_code)]
     bitmap: HBITMAP,
     bits: *mut u8,
     text_dc: HDC,
+    #[allow(dead_code)]
     text_bitmap: HBITMAP,
     text_bits: *mut u8,
     text_size: (u32, u32),

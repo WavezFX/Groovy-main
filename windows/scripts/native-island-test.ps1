@@ -28,6 +28,8 @@ $Exe = (Resolve-Path $Exe).Path
 New-Item -ItemType Directory -Force $OutDir | Out-Null
 Add-Type -AssemblyName System.Drawing
 Add-Type -AssemblyName System.Windows.Forms
+Add-Type -AssemblyName UIAutomationClient
+Add-Type -AssemblyName UIAutomationTypes
 Add-Type @"
 using System.Runtime.InteropServices;
 public static class NativeWin {
@@ -201,6 +203,14 @@ try {
   $mbCard, $nCard = Get-Mb $proc.Id
   Shot "2-card.png" $hw.rect
   $rows += "| native home with the Mail card grown | $mbCard ($nCard proc) | | |"
+  # A screen reader finds the card's buttons (AccessKit's UI Automation tree).
+  try {
+    $hh = [NativeWin]::FindWindowW("GroovyNativeHome", "Groovy")
+    $el = [System.Windows.Automation.AutomationElement]::FromHandle($hh)
+    $cond = New-Object System.Windows.Automation.PropertyCondition ([System.Windows.Automation.AutomationElement]::ControlTypeProperty), ([System.Windows.Automation.ControlType]::Button)
+    $names = @($el.FindAll([System.Windows.Automation.TreeScope]::Descendants, $cond) | ForEach-Object { $_.Current.Name })
+    Write-Host ("UI Automation buttons on the home with the Mail card: {0}" -f ($names -join " | "))
+  } catch { Write-Host "UI Automation: $($_.Exception.Message)" }
   Click-At ([int]($hw.rect.Left + 296 * $hk)) ([int]($hw.rect.Top + 193 * $hk))
   $opened = Wait-Log "native island: web island open" 1 30
   Start-Sleep -Seconds 4

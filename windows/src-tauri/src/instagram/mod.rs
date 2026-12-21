@@ -106,6 +106,11 @@ pub fn take(id: u32, app: &str, app_id: &str, title: &str, body: &str) -> Option
     Some(dm)
 }
 
+/// The newest DM seen this run: who sent it and its start (the native home's tile).
+pub fn newest() -> Option<(String, String)> {
+    RECENT.lock().unwrap().last.as_ref().map(|(d, _)| (d.sender.clone(), d.preview.clone()))
+}
+
 /// Who sent the newest DM, while "reply" still means them.
 pub fn last_sender() -> Option<String> {
     let r = RECENT.lock().unwrap();

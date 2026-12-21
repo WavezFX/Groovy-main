@@ -204,6 +204,14 @@ impl Queue {
     pub fn take(&mut self) -> Vec<(String, String)> {
         std::mem::take(&mut self.items)
     }
+
+    #[cfg_attr(not(windows), allow(dead_code))]
+    /// Drops one kept `event` with this payload (a notice the native pill already showed in full).
+    pub fn forget(&mut self, event: &str, payload: &str) {
+        if let Some(i) = self.items.iter().position(|(n, p)| n == event && p == payload) {
+            self.items.remove(i);
+        }
+    }
 }
 
 /// Why the island may not sleep right now.
@@ -378,6 +386,13 @@ pub fn start_asleep() {
 #[cfg(windows)]
 pub fn keep_for_wake(event: &str, payload: &str) {
     QUEUE.lock().unwrap().push_as(event, payload, Held::Hold);
+}
+
+/// A notice the native pill showed for all its seconds: the web island
+/// doesn't show it again (it held the folded web island up to ~30 s).
+#[cfg(windows)]
+pub fn forget_kept(event: &str, payload: &str) {
+    QUEUE.lock().unwrap().forget(event, payload);
 }
 
 /// The native island's web island has drawn its page: deliver what was kept.
@@ -1059,6 +1074,12 @@ mod tests {
         assert!(!q.push_as("island-notice", "1", super::Held::Hold));
         assert!(!q.push_as("island-notice", "2", super::Held::Hold));
         assert_eq!(q.take().len(), 2);
+        // A notice the pill showed in full no longer waits (it held the folded web island ~30 s).
+        q.push_as("island-notice", "1", super::Held::Hold);
+        q.push_as("hook", "1", super::Held::Ring);
+        q.push_as("island-notice", "2", super::Held::Hold);
+        q.forget("island-notice", "1");
+        assert_eq!(q.take(), vec![("hook".to_string(), "1".to_string()), ("island-notice".to_string(), "2".to_string())]);
     }
 
     #[test]

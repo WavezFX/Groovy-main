@@ -163,14 +163,6 @@ impl Canvas {
         self.paint((r.x - 1.0, r.y - 1.0, r.x + r.w + 1.0, r.y + r.h + 1.0), c, |px, py| (0.5 - rect_sdf(r, rt, rb, px, py)).clamp(0.0, 1.0));
     }
 
-    /// A one-pixel line just inside the rounded rectangle's edge.
-    pub fn rounded_rim(&mut self, r: Rect, rt: f32, rb: f32, c: Rgba) {
-        self.paint((r.x - 1.0, r.y - 1.0, r.x + r.w + 1.0, r.y + r.h + 1.0), c, |px, py| {
-            let d = rect_sdf(r, rt, rb, px, py);
-            (0.5 - d).clamp(0.0, 1.0) - (0.5 - (d + 1.0)).clamp(0.0, 1.0)
-        });
-    }
-
     /// A squircle (squircle.rs: four corners `rx` wide and `ry` tall, continuous curvature).
     pub fn squircle(&mut self, r: Rect, rx: f32, ry: f32, c: Rgba) {
         self.paint((r.x - 1.0, r.y - 1.0, r.x + r.w + 1.0, r.y + r.h + 1.0), c, |px, py| {

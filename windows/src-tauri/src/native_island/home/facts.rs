@@ -4,6 +4,9 @@
 // takes a fifth of a second.
 
 use super::face::Facts;
+use super::model::Kind;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 /// The PC's CPU and memory use in % (the This PC tile).
 fn system() -> Option<(u32, u32)> {
@@ -42,9 +45,25 @@ fn clips() -> Vec<String> {
     v.into_iter().take(5).map(|e| e.text.split_whitespace().collect::<Vec<_>>().join(" ")).collect()
 }
 
-/// Everything the tiles show now. `agents_busy`: the agents at work (the pill's task minis).
-pub fn gather(agents_busy: usize) -> Facts {
+/// The creative scan walks folders: at most every 20 s (the web tile's COMPACT_EVERY_MS).
+fn creative() -> (String, String) {
+    static LAST: Mutex<Option<(Instant, (String, String))>> = Mutex::new(None);
+    let mut last = LAST.lock().unwrap();
+    if let Some((at, face)) = last.as_ref() {
+        if at.elapsed() < Duration::from_secs(20) {
+            return face.clone();
+        }
+    }
+    let face = super::face::creative_face(&crate::creative::snapshot(), crate::creative::ago);
+    *last = Some((Instant::now(), face.clone()));
+    face
+}
+
+/// Everything the tiles show now. `agents_busy`: the agents at work (the pill's
+/// task minis); `kinds`: the tiles on the home (the costly facts only for theirs).
+pub fn gather(agents_busy: usize, kinds: &[Kind], instagram_on: bool) -> Facts {
     let player = crate::spotify::known();
+    let has = |k: Kind| kinds.contains(&k);
     Facts {
         track: player.as_ref().and_then(|p| p.track.as_ref().map(|t| (t.title.clone(), t.artist.clone(), p.playing))),
         spotify_installed: player.as_ref().is_some_and(|p| p.installed || p.running) || crate::spotify::spotify_installed(),
@@ -57,6 +76,10 @@ pub fn gather(agents_busy: usize) -> Facts {
         clips: clips(),
         groovy_mb: Some(crate::resources::ceiling::parts().iter().map(|p| p.mb).sum()),
         system: system(),
+        // The web tile renews discord.rs's lease while it shows (discordWatch): the same here.
+        discord: has(Kind::Discord).then(|| super::face::discord_face(&tauri::async_runtime::block_on(crate::discord::discord_watch()))),
+        instagram: has(Kind::Instagram).then(|| super::face::instagram_face(instagram_on, crate::instagram::newest())),
+        creative: has(Kind::Creative).then(creative),
         ..Facts::default()
     }
 }

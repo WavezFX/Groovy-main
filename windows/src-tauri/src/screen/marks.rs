@@ -129,17 +129,6 @@ pub fn point_of(m: &Mark) -> (i32, i32) {
     }
 }
 
-/// The desktop area the marks need (with a margin), to size the overlay.
-pub fn bounds(marks: &[Mark]) -> Option<(i32, i32, i32, i32)> {
-    let mut it = marks.iter();
-    let first = it.next()?;
-    let mut b = (first.x.min(first.x2), first.y.min(first.y2), first.x.max(first.x2), first.y.max(first.y2));
-    for m in it {
-        b = (b.0.min(m.x.min(m.x2)), b.1.min(m.y.min(m.y2)), b.2.max(m.x.max(m.x2)), b.3.max(m.y.max(m.y2)));
-    }
-    Some((b.0 - 60, b.1 - 60, b.2 + 60 + 400, b.3 + 60))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
