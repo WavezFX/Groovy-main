@@ -112,6 +112,10 @@ pub enum Ctl {
     Choice { key: String, options: Vec<(Value, String)>, at: usize },
     /// A button: what it does is `Act::Press(id)`, the glue's.
     Button { id: String, label: String, primary: bool },
+    /// A line of text, typed into the system's RichEdit while it is edited (win.rs); Enter
+    /// writes it as `Act::Set(key, text)`. A secret is masked as it is typed and never read
+    /// back: `value` is then empty and `stored` says whether one is kept.
+    Field { key: String, value: String, hint: String, secret: bool, stored: bool },
     None,
 }
 
@@ -153,6 +157,8 @@ pub struct Facts {
     pub accounts: Value,
     /// A sign-out pressed once, waiting for the second press.
     pub sign_out: Option<String>,
+    /// Brains: each missing tool's install (install_row's `st`), by plan id.
+    pub install: Value,
     /// Permissions: tools_list and the newest of tools_log (their JSON); the log's Clear pressed once.
     pub tools: Value,
     pub log: Value,
@@ -183,6 +189,11 @@ fn opts(list: &[(&str, &str)]) -> Vec<(Value, String)> {
 
 fn button(id: &str, label: &str, primary: bool) -> Ctl {
     Ctl::Button { id: id.to_string(), label: t(label), primary }
+}
+
+/// A secret's field (an API key, a token): masked, stored through `secret_set` as `secret:<id>`.
+fn secret(id: &str, stored: bool, hint: &str) -> Ctl {
+    Ctl::Field { key: format!("secret:{id}"), value: String::new(), hint: if stored { t("Saved — type to replace") } else { t(hint) }, secret: true, stored }
 }
 
 /// core/autoclose.ts's AUTO_CLOSE_CHOICES (CLICK_AWAY = -1).
@@ -670,17 +681,40 @@ fn saved_order(s: &Value) -> Vec<String> {
     s["assistant"]["brainOrder"].as_array().map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect()).unwrap_or_default()
 }
 
+/// A tool not on this PC: its install steps and Install and sign in, then each step as it runs.
+/// `st`: {"steps": [..] | null while asked, "node": true when Node.js can't be installed here,
+/// "state": brain_install_state's answer while it runs, "error": why it stopped}.
+fn install_row(id: &str, tool: &str, st: &Value) -> (String, Ctl) {
+    let state = &st["state"];
+    if state["running"] == true {
+        let (n, m) = (state["step"].as_u64().unwrap_or(1).to_string(), state["steps"].as_u64().unwrap_or(1).to_string());
+        let what = if state["kind"] == "node" {
+            tf("Installing Node.js, which {tool} needs (step {n} of {m})…", &[("tool", tool), ("n", &n), ("m", &m)])
+        } else {
+            tf("Installing {tool} (step {n} of {m})…", &[("tool", tool), ("n", &n), ("m", &m)])
+        };
+        let line = state["line"].as_str().filter(|l| !l.is_empty()).map(|l| format!("\n{l}")).unwrap_or_default();
+        return (format!("{what}{line}"), Ctl::None);
+    }
+    if let Some(e) = st["error"].as_str() {
+        return (tf("The install didn't finish: {error}", &[("error", e)]), button(&format!("install:{id}"), "Try again", false));
+    }
+    if st["node"] == true {
+        return (tf("{tool} needs Node.js, and Groovy can't install it on this PC. Install Node.js LTS from nodejs.org, then press Sign in again.", &[("tool", tool)]), button("nodejs", "Open nodejs.org", false));
+    }
+    let steps = st["steps"].as_array().map(|l| l.iter().filter_map(Value::as_str).collect::<Vec<_>>().join("\n")).unwrap_or_default();
+    let missing = tf("{tool} isn't on this PC yet. To sign in, Groovy installs it with its maker's official installer:", &[("tool", tool)]);
+    (format!("{missing}\n{steps}\n{}", t("Windows may ask for your permission.")), button(&format!("install:{id}"), "Install and sign in", true))
+}
+
 /// AI → Brains: keys, subscriptions and their sign-in, the Auto order, switching and the brain per job.
 fn brains(s: &Value, f: &Facts) -> Vec<Card> {
     let keyed = KEYED
         .iter()
         .map(|(id, name, line)| {
             let has = f.keys[*id] == true;
-            Row {
-                name: format!("{name} · {}", if has { t("Connected") } else { t("Not set up") }),
-                detail: Some(t(line)),
-                ctl: button(&format!("web:brains"), if has { "Manage" } else { "Add key" }, false),
-            }
+            // The key is typed here (masked) and stored as the web's secretField stores it.
+            Row { name: format!("{name} · {}", if has { t("Connected") } else { t("Not set up") }), detail: Some(t(line)), ctl: secret(&format!("{id}-api-key"), has, "API key") }
         })
         .collect();
     let plans = PLANS
@@ -700,8 +734,8 @@ fn brains(s: &Value, f: &Facts) -> Vec<Card> {
                     (format!("{who}{plan}"), button(&format!("signout:{id}"), if sure { "Sign out?" } else { "Sign out" }, sure))
                 }
                 Some(a) if a["installed"] == true => (t(line), button(&format!("signin:{id}"), "Sign in", true)),
-                // Installing first takes the user's yes and its steps: the web page does it.
-                Some(_) => (tf("{tool} isn't on this PC yet. To sign in, Groovy installs it with its maker's official installer:", &[("tool", tool)]), button("web:brains", "Install and sign in", false)),
+                // Installing first, with the user's yes (signin.ts's askToInstall / followInstall).
+                Some(_) => install_row(id, tool, &f.install[*id]),
             };
             Row { name: t(name), detail: Some(detail), ctl }
         })
@@ -1137,7 +1171,8 @@ pub fn act_of(ctl: &Ctl, pick: Option<usize>) -> Option<Act> {
             options.get(i).map(|(v, _)| Act::Set(key.clone(), v.clone()))
         }
         Ctl::Button { id, .. } => Some(Act::Press(id.clone())),
-        Ctl::None => None,
+        // A field is edited in the window (win.rs), which then sends its Set.
+        Ctl::Field { .. } | Ctl::None => None,
     }
 }
 
@@ -1285,7 +1320,22 @@ mod tests {
         assert_eq!(p.cards[1].rows[0].detail.as_deref(), Some("Signed in as me@example.com · Max"));
         assert_eq!(press(&p.cards[1].rows[0]), "signout:claude-code");
         assert_eq!(press(&p.cards[1].rows[1]), "signin:codex");
-        assert_eq!(press(&p.cards[1].rows[2]), "web:brains");
+        // A tool not on this PC: its steps asked first, then Install and sign in (the user's yes).
+        assert_eq!(press(&p.cards[1].rows[2]), "install:gemini-cli");
+        f.install = json!({ "gemini-cli": { "steps": ["npm install -g @google/gemini-cli"] } });
+        let p = page("brains", &s, &f).unwrap();
+        assert!(p.cards[1].rows[2].detail.as_deref().unwrap().contains("\nnpm install -g @google/gemini-cli\n"));
+        f.install = json!({ "gemini-cli": { "state": { "running": true, "step": 2, "steps": 3, "kind": "node", "line": "Downloading…" } } });
+        let p = page("brains", &s, &f).unwrap();
+        assert_eq!(p.cards[1].rows[2].ctl, Ctl::None, "nothing to press while it installs");
+        assert!(p.cards[1].rows[2].detail.as_deref().unwrap().starts_with("Installing Node.js, which Gemini CLI needs (step 2 of 3)…\nDownloading…"));
+        f.install = json!({ "gemini-cli": { "error": "winget failed" } });
+        assert_eq!(press(&page("brains", &s, &f).unwrap().cards[1].rows[2]), "install:gemini-cli");
+        f.install = json!({ "gemini-cli": { "node": true } });
+        assert_eq!(press(&page("brains", &s, &f).unwrap().cards[1].rows[2]), "nodejs");
+        // A key is typed here, masked, and never read back.
+        assert!(matches!(&p.cards[0].rows[0].ctl, Ctl::Field { key, secret: true, stored: true, value, .. } if key == "secret:anthropic-api-key" && value.is_empty()));
+        assert!(matches!(&p.cards[0].rows[1].ctl, Ctl::Field { secret: true, stored: false, .. }));
         f.sign_out = Some("claude-code".into());
         let p = page("brains", &s, &f).unwrap();
         assert!(matches!(&p.cards[1].rows[0].ctl, Ctl::Button { label, primary: true, .. } if label == "Sign out?"));

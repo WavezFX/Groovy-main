@@ -653,7 +653,7 @@ unsafe extern "system" fn edit_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam
 }
 
 /// Messages after which RichEdit may have drawn into the field.
-fn repaints(msg: u32) -> bool {
+pub(crate) fn repaints(msg: u32) -> bool {
     const WM_IME_COMPOSITION: u32 = 0x010F;
     const WM_IME_ENDCOMPOSITION: u32 = 0x010E;
     const WM_SETFOCUS: u32 = 0x0007;
@@ -668,7 +668,7 @@ fn repaints(msg: u32) -> bool {
 /// pixels' alpha: a zero alpha *adds* the field's colour to what is behind
 /// the window, so the field showed lighter than the bar around it (the
 /// first call shot). Its pixels are read back and made opaque.
-unsafe fn opaque(hwnd: HWND) {
+pub(crate) unsafe fn opaque(hwnd: HWND) {
     let mut rc = RECT::default();
     if GetClientRect(hwnd, &mut rc).is_err() || rc.right <= 0 || rc.bottom <= 0 {
         return;

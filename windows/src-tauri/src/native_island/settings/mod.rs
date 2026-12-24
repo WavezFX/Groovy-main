@@ -38,6 +38,77 @@ mod os {
     /// and a sign-out pressed once.
     static ACCOUNTS: std::sync::Mutex<Option<serde_json::Value>> = std::sync::Mutex::new(None);
     static SIGN_OUT: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+    /// Each missing tool's install (model::install_row's `st`), by plan id.
+    static INSTALL: std::sync::Mutex<Option<serde_json::Value>> = std::sync::Mutex::new(None);
+
+    fn install_put(id: &str, f: impl FnOnce(&mut serde_json::Value)) {
+        let mut g = INSTALL.lock().unwrap();
+        let v = g.get_or_insert_with(|| serde_json::json!({}));
+        f(&mut v[id]);
+    }
+
+    /// The install's steps, asked once for each tool not on this PC (signin.ts's askToInstall).
+    fn install_plans(list: &serde_json::Value) {
+        for a in list.as_array().into_iter().flatten() {
+            let Some(id) = a["id"].as_str() else { continue };
+            let known = INSTALL.lock().unwrap().as_ref().is_some_and(|v| !v[id].is_null());
+            if a["installed"] == true || known {
+                continue;
+            }
+            match tauri::async_runtime::block_on(crate::brains::signin::brain_install_plan(id.to_string())) {
+                Ok(steps) => install_put(id, |v| v["steps"] = serde_json::json!(steps)),
+                Err(e) if e.contains("node") => install_put(id, |v| v["node"] = serde_json::json!(true)),
+                Err(e) => install_put(id, |v| v["error"] = serde_json::json!(e)),
+            }
+        }
+    }
+
+    /// Installs the tool (with the user's yes, just given), following each step every second,
+    /// then starts its sign-in (signin.ts's followInstall).
+    fn install(app: &AppHandle, id: String) {
+        install_put(&id, |v| {
+            v["error"] = serde_json::Value::Null;
+            v["state"] = serde_json::json!({"running": true, "step": 1, "steps": v["steps"].as_array().map(|l| l.len()).unwrap_or(1), "kind": "", "line": ""});
+        });
+        redraw(app);
+        let app = app.clone();
+        let _ = std::thread::Builder::new().name("groovy-settings-install".into()).spawn(move || {
+            if let Err(e) = tauri::async_runtime::block_on(crate::brains::signin::brain_install(id.clone())) {
+                install_put(&id, |v| {
+                    v["state"] = serde_json::Value::Null;
+                    v["error"] = serde_json::json!(e);
+                });
+            } else {
+                for _ in 0..1800 {
+                    let st = crate::brains::signin::brain_install_state(id.clone()).ok().and_then(|s| serde_json::to_value(s).ok()).unwrap_or_default();
+                    let running = st["running"] == true;
+                    let done = st["done"] == true;
+                    let error = st["error"].clone();
+                    install_put(&id, |v| v["state"] = if running { st } else { serde_json::Value::Null });
+                    if !running {
+                        if done {
+                            crate::log::line(format!("native settings: {id} installed; its sign-in starts"));
+                            install_put(&id, |v| *v = serde_json::Value::Null);
+                            if tauri::async_runtime::block_on(crate::brains::signin::brain_sign_in(id.clone())).is_ok() {
+                                read_accounts(&app, Some(id.clone()));
+                            }
+                        } else {
+                            install_put(&id, |v| v["error"] = if error.is_null() { serde_json::json!("?") } else { error });
+                        }
+                        break;
+                    }
+                    let a = app.clone();
+                    let _ = app.run_on_main_thread(move || {
+                        if win::page_id() == Some("brains") {
+                            redraw(&a);
+                        }
+                    });
+                    std::thread::sleep(std::time::Duration::from_secs(1));
+                }
+            }
+            read_accounts(&app, None);
+        });
+    }
     const KEY_IDS: [(&str, &str); 4] = [("anthropic", "anthropic-api-key"), ("google", "google-api-key"), ("openai", "openai-api-key"), ("openrouter", "openrouter-api-key")];
 
     /// Reads the accounts again in the background; the page is drawn again when they come.
@@ -51,6 +122,7 @@ mod os {
                 let list = tauri::async_runtime::block_on(crate::brains::signin::brain_accounts());
                 let json = serde_json::to_value(list).unwrap_or_default();
                 let busy = follow.as_ref().is_some_and(|id| json.as_array().into_iter().flatten().any(|a| a["id"] == id.as_str() && a["signingIn"] == true));
+                install_plans(&json);
                 *ACCOUNTS.lock().unwrap() = Some(json);
                 let a = app.clone();
                 let _ = app.run_on_main_thread(move || {
@@ -169,6 +241,7 @@ mod os {
             f.keys = serde_json::Value::Object(KEY_IDS.iter().map(|(id, key)| (id.to_string(), serde_json::json!(crate::secrets::present(key)))).collect());
             f.accounts = ACCOUNTS.lock().unwrap().clone().unwrap_or(serde_json::Value::Null);
             f.sign_out = SIGN_OUT.lock().unwrap().clone();
+            f.install = INSTALL.lock().unwrap().clone().unwrap_or_default();
             return f;
         }
         if !quick {
@@ -297,6 +370,18 @@ mod os {
                 crate::flow::flow_set_prefs(app.clone(), flow, prefs);
                 redraw(app);
             }
+            Act::Set(key, value) if key.starts_with("secret:") => {
+                // A key typed in: stored as the web's secretField stores it (secret_set: the
+                // system's credential store), never logged, never kept here.
+                let id = key.trim_start_matches("secret:").to_string();
+                let text = value.as_str().unwrap_or("").to_string();
+                drop(value);
+                match crate::secret_set(app.clone(), id.clone(), text) {
+                    Ok(()) => crate::log::line(format!("native settings: {id} stored")),
+                    Err(e) => crate::log::line(format!("native settings: {id} not stored: {e}")),
+                }
+                redraw(app);
+            }
             Act::Set(key, value) => {
                 let key = key.as_str();
                 let mut json = settings_json(app);
@@ -343,6 +428,7 @@ mod os {
                     web(app, page);
                 }
                 "releases" => crate::platform::open_url(RELEASES),
+                "nodejs" => crate::platform::open_url("https://nodejs.org/en/download"),
                 "feedback" => {
                     // The same pre-filled report as the web page's (no system details beyond the version).
                     let body = format!("Groovy {}\n\nWhat happened:\n", env!("CARGO_PKG_VERSION")).replace('\n', "%0A").replace(' ', "%20");
@@ -492,6 +578,8 @@ mod os {
                                 Err(e) => crate::log::line(format!("native settings: sign-in for {id} didn't start: {e}")),
                             }
                         });
+                    } else if let Some(id) = other.strip_prefix("install:") {
+                        install(app, id.to_string());
                     } else if let Some(id) = other.strip_prefix("cancel:") {
                         let _ = crate::brains::signin::brain_sign_in_cancel(id.to_string());
                         read_accounts(app, None);

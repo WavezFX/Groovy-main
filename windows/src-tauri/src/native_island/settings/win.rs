@@ -16,18 +16,23 @@ use windows::Win32::Graphics::Gdi::{
     BeginPaint, BitBlt, CreatePolygonRgn, DeleteDC, DeleteObject, EndPaint, GetDC, ReleaseDC, SetWindowRgn, HBITMAP, HDC, HGDIOBJ, PAINTSTRUCT, SRCCOPY,
     WINDING,
 };
+use windows::Win32::Foundation::{COLORREF, FreeLibrary, HMODULE};
+use windows::Win32::System::LibraryLoader::LoadLibraryW;
+use windows::Win32::UI::Controls::RichEdit::{CFM_COLOR, CFM_FACE, CFM_SIZE, CHARFORMAT2W, EM_SETBKGNDCOLOR, EM_SETCHARFORMAT, MSFTEDIT_CLASS, SCF_ALL};
+use windows::Win32::UI::Controls::EM_SETCUEBANNER;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyState, ReleaseCapture, SetCapture, SetFocus, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT, VK_DOWN, VK_END, VK_ESCAPE, VK_HOME, VK_LEFT, VK_NEXT,
     VK_PRIOR, VK_RETURN, VK_RIGHT, VK_SHIFT, VK_SPACE, VK_TAB, VK_UP,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, LoadCursorW, PostMessageW, RegisterClassW, SendMessageW, SetForegroundWindow, SetWindowPos,
-    SetWindowTextW, ShowWindow, HTCAPTION, IDC_ARROW, SWP_NOACTIVATE, SWP_NOMOVE, SW_SHOW, WA_INACTIVE, WM_ACTIVATE, WM_CAPTURECHANGED,
+    CallWindowProcW, CreateWindowExW, DefWindowProcW, DestroyWindow, GetWindowTextLengthW, GetWindowTextW, LoadCursorW, PostMessageW, RegisterClassW, SendMessageW,
+    SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, SetWindowTextW, ShowWindow, GWLP_WNDPROC, HTCAPTION, WINDOW_EX_STYLE, WINDOW_STYLE, WM_CHAR, WNDPROC,
+    WS_CHILD, WS_VISIBLE, IDC_ARROW, SWP_NOACTIVATE, SWP_NOMOVE, SW_SHOW, WA_INACTIVE, WM_ACTIVATE, WM_CAPTURECHANGED,
     WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCLBUTTONDOWN, WM_PAINT, WNDCLASSW, WS_EX_APPWINDOW,
     WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 
-use super::model::{act_of, Act, Page};
+use super::model::{act_of, Act, Ctl, Page};
 use super::view::{self, Frame, Mode, Target};
 use crate::native_island::draw::Canvas;
 use crate::native_island::home::paint::Look;
@@ -37,6 +42,35 @@ const WM_MOUSELEAVE: u32 = 0x02A3;
 const WM_GETOBJECT: u32 = 0x003D;
 /// A screen reader's click (wparam: the item) or focus (lparam 1), posted from AccessKit's thread.
 const WM_A11Y: u32 = 0x8000 + 44;
+/// The field being typed in ends (wparam: what ended it, `Done`).
+const WM_FIELD_DONE: u32 = 0x8000 + 45;
+const WM_KILLFOCUS: u32 = 0x0008;
+const ES_AUTOHSCROLL: u32 = 0x0080;
+const ES_PASSWORD: u32 = 0x0020;
+const EM_SETPASSWORDCHAR: u32 = 0x00CC;
+const EM_SETSEL: u32 = 0x00B1;
+const EM_LIMITTEXT: u32 = 0x00C5;
+
+/// How typing in a field ended.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Done {
+    /// Esc: nothing is written.
+    Cancel = 0,
+    /// Enter: written.
+    Enter = 1,
+    /// Tab: written, and the keyboard moves on.
+    Tab = 2,
+    /// The keyboard went elsewhere (a click): a plain field is written, a secret is not.
+    Away = 3,
+}
+
+/// The RichEdit typed in, over its field's capsule: made when the field is used, gone when it ends.
+struct Edit {
+    hwnd: HWND,
+    item: usize,
+    key: String,
+    secret: bool,
+}
 
 pub struct Config {
     pub scale: f32,
@@ -65,9 +99,13 @@ struct State {
     tracking: bool,
     frames: u64,
     adapter: Option<accesskit_windows::Adapter>,
+    edit: Option<Edit>,
+    /// Msftedit.dll, loaded on the first field typed in and freed with the window.
+    msftedit: HMODULE,
 }
 
 thread_local! {
+    static EDIT_PROC: RefCell<WNDPROC> = const { RefCell::new(None) };
     static STATE: RefCell<Option<State>> = const { RefCell::new(None) };
     static EVENTS: RefCell<Vec<accesskit_windows::QueuedEvents>> = const { RefCell::new(Vec::new()) };
 }
@@ -186,6 +224,8 @@ pub fn open(cfg: Config, mode: Mode, page: Page, nav: &'static str, pos: (i32, i
             tracking: false,
             frames: 0,
             adapter: Some(accesskit_windows::Adapter::new(accesskit_windows::HWND(hwnd.0), true, Actions(hwnd.0 as isize))),
+            edit: None,
+            msftedit: HMODULE::default(),
         };
         STATE.with(|s| *s.borrow_mut() = Some(state));
         with(|s| {
@@ -209,6 +249,9 @@ pub fn show(page: Page, nav: &'static str) {
 
 unsafe fn replace(s: &mut State, page: Page, nav: &'static str) {
     let same = s.page.id == page.id;
+    if !same {
+        end_edit(s, Done::Cancel);
+    }
     // The keyboard stays on the same stop (a changed choice keeps its place).
     let stop = s.focus.and_then(|f| s.frame.stops.iter().position(|&i| i == f));
     s.page = page;
@@ -231,8 +274,45 @@ unsafe fn replace(s: &mut State, page: Page, nav: &'static str) {
         let _ = SetWindowPos(s.hwnd, None, 0, 0, w as i32, h as i32, SWP_NOACTIVATE | SWP_NOMOVE);
         region(s);
     }
+    // The same page drawn again (a sign-in's progress): typing goes on in its field, moved to where it is now.
+    if let Some(key) = s.edit.as_ref().map(|e| e.key.clone()) {
+        match field_item(s, &key) {
+            Some(i) => {
+                s.focus = Some(i);
+                if let Some(e) = s.edit.as_mut() {
+                    e.item = i;
+                }
+                place_edit(s);
+            }
+            None => {
+                end_edit(s, Done::Cancel);
+            }
+        }
+    }
     title(s);
     render(s);
+}
+
+/// The item of the field writing `key`, if the page has it.
+fn field_item(s: &State, key: &str) -> Option<usize> {
+    s.frame.items.iter().position(|it| match it.target {
+        Target::Ctl(ci, ri, _) => matches!(s.page.cards.get(ci).and_then(|c| c.rows.get(ri)).map(|r| &r.ctl), Some(Ctl::Field { key: k, .. }) if k == key),
+        _ => false,
+    })
+}
+
+/// Where the RichEdit sits: inside its field's capsule, as the page is scrolled.
+unsafe fn edit_rect(s: &State, i: usize) -> (i32, i32, i32, i32) {
+    let k = s.cfg.scale;
+    let r = view::on_screen(&s.frame, &s.frame.items[i], s.scroll);
+    (((r.x + 9.0) * k).round() as i32, ((r.y + 6.0) * k).round() as i32, ((r.w - 18.0) * k).round() as i32, ((r.h - 11.0) * k).round() as i32)
+}
+
+unsafe fn place_edit(s: &State) {
+    if let Some(e) = &s.edit {
+        let (x, y, w, h) = edit_rect(s, e.item);
+        let _ = SetWindowPos(e.hwnd, None, x, y, w, h, SWP_NOACTIVATE);
+    }
 }
 
 /// Closes the window: its pixels and fonts go.
@@ -241,13 +321,18 @@ pub fn close() {
     if let Ok(mut g) = SHOWN.lock() {
         *g = None;
     }
-    if let Some(s) = gone {
+    if let Some(mut s) = gone {
         unsafe {
+            end_edit(&mut s, Done::Cancel);
             let _ = DestroyWindow(s.hwnd);
             let _ = DeleteObject(HGDIOBJ(s.bitmap.0));
             let _ = DeleteDC(s.dc);
+            let lib = s.msftedit;
+            drop(s);
+            if !lib.is_invalid() {
+                let _ = FreeLibrary(lib);
+            }
         }
-        drop(s);
     }
 }
 
@@ -293,13 +378,144 @@ unsafe fn track(s: &mut State) {
     s.tracking = true;
 }
 
-/// What using item `i` does.
-fn act(s: &State, i: usize) -> Option<Act> {
+/// What using item `i` does (a field: typing in it begins).
+unsafe fn act(s: &mut State, i: usize) -> Option<Act> {
     match s.frame.items.get(i)?.target {
         Target::Close => Some(Act::Close),
         Target::Nav(n) => view::nav_id(n).map(Act::Go),
-        Target::Ctl(ci, ri, opt) => act_of(&s.page.cards.get(ci)?.rows.get(ri)?.ctl, opt),
+        Target::Ctl(ci, ri, opt) => {
+            let ctl = s.page.cards.get(ci)?.rows.get(ri)?.ctl.clone();
+            if let Ctl::Field { key, value, hint, secret, .. } = ctl {
+                begin_edit(s, i, key, &value, &hint, secret);
+                return None;
+            }
+            act_of(&ctl, opt)
+        }
     }
+}
+
+/// Puts the system's RichEdit over field `i`, its text selected (a secret starts empty, masked).
+unsafe fn begin_edit(s: &mut State, i: usize, key: String, value: &str, hint: &str, secret: bool) {
+    if s.edit.as_ref().is_some_and(|e| e.item == i) {
+        return;
+    }
+    end_edit(s, Done::Away);
+    s.focus = Some(i);
+    s.scroll = view::reveal(&s.frame, i, s.scroll);
+    render(s);
+    if s.msftedit.is_invalid() {
+        s.msftedit = LoadLibraryW(w!("Msftedit.dll")).unwrap_or_default();
+    }
+    let (x, y, w, h) = edit_rect(s, i);
+    let mut style = WS_CHILD | WS_VISIBLE | WINDOW_STYLE(ES_AUTOHSCROLL);
+    if secret {
+        style |= WINDOW_STYLE(ES_PASSWORD);
+    }
+    let Ok(edit) = CreateWindowExW(
+        WINDOW_EX_STYLE(0),
+        MSFTEDIT_CLASS,
+        w!(""),
+        style,
+        x,
+        y,
+        w,
+        h,
+        Some(s.hwnd),
+        None,
+        None,
+        None,
+    ) else {
+        return;
+    };
+    // The capsule's colour as it shows (a child window can't be see-through), white text, the UI font.
+    let back: u32 = if s.cfg.look.backdrop == crate::native_island::home::paint::Backdrop::Solid { 0x0013_1210 } else { 0x0010_0E0D };
+    SendMessageW(edit, EM_SETBKGNDCOLOR, Some(WPARAM(0)), Some(LPARAM(back as isize)));
+    let mut cf = CHARFORMAT2W::default();
+    cf.Base.cbSize = std::mem::size_of::<CHARFORMAT2W>() as u32;
+    cf.Base.dwMask = CFM_COLOR | CFM_FACE | CFM_SIZE;
+    cf.Base.crTextColor = COLORREF(0x00F8F6F5);
+    cf.Base.yHeight = 195;
+    for (n, c) in "Segoe UI".encode_utf16().enumerate() {
+        cf.Base.szFaceName[n] = c;
+    }
+    SendMessageW(edit, EM_SETCHARFORMAT, Some(WPARAM(SCF_ALL as usize)), Some(LPARAM(&cf as *const _ as isize)));
+    SendMessageW(edit, EM_LIMITTEXT, Some(WPARAM(2000)), Some(LPARAM(0)));
+    if secret {
+        SendMessageW(edit, EM_SETPASSWORDCHAR, Some(WPARAM('•' as usize)), Some(LPARAM(0)));
+    } else if !value.is_empty() {
+        let v: Vec<u16> = value.encode_utf16().chain(std::iter::once(0)).collect();
+        let _ = SetWindowTextW(edit, windows::core::PCWSTR(v.as_ptr()));
+        SendMessageW(edit, EM_SETSEL, Some(WPARAM(0)), Some(LPARAM(-1)));
+    }
+    let cue: Vec<u16> = hint.encode_utf16().chain(std::iter::once(0)).collect();
+    SendMessageW(edit, EM_SETCUEBANNER, Some(WPARAM(1)), Some(LPARAM(cue.as_ptr() as isize)));
+    let old = SetWindowLongPtrW(edit, GWLP_WNDPROC, field_proc as *const () as usize as isize);
+    EDIT_PROC.with(|p| *p.borrow_mut() = std::mem::transmute::<isize, WNDPROC>(old));
+    s.edit = Some(Edit { hwnd: edit, item: i, key, secret });
+    let _ = SetFocus(Some(edit));
+    crate::native_island::chat::win::opaque(edit);
+}
+
+/// Ends typing: the field's text as its Set (unless cancelled, or a secret left by a click), the RichEdit gone.
+unsafe fn end_edit(s: &mut State, how: Done) -> Option<Act> {
+    let e = s.edit.take()?;
+    let n = GetWindowTextLengthW(e.hwnd).max(0) as usize;
+    let mut buf = vec![0u16; n + 1];
+    let got = GetWindowTextW(e.hwnd, &mut buf).max(0) as usize;
+    let text = String::from_utf16_lossy(&buf[..got]).trim().to_string();
+    // A secret's characters don't stay in memory here: the buffer and the control are wiped.
+    buf.iter_mut().for_each(|c| *c = 0);
+    if e.secret {
+        let _ = SetWindowTextW(e.hwnd, w!(""));
+    }
+    let _ = DestroyWindow(e.hwnd);
+    if foreground(s.hwnd) {
+        let _ = SetFocus(Some(s.hwnd));
+    }
+    render(s);
+    let write = match how {
+        Done::Cancel => false,
+        Done::Away => !e.secret,
+        Done::Enter | Done::Tab => true,
+    };
+    // An empty secret writes nothing (removing one is its own button).
+    (write && !(e.secret && text.is_empty())).then(|| Act::Set(e.key, serde_json::Value::String(text)))
+}
+
+/// Whether the keyboard is in the Settings window (not gone to another app).
+unsafe fn foreground(hwnd: HWND) -> bool {
+    windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow() == hwnd
+}
+
+/// The field's keys: Enter writes it, Tab writes and moves on, Esc leaves it as it was.
+unsafe extern "system" fn field_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    let parent = windows::Win32::UI::WindowsAndMessaging::GetParent(hwnd).unwrap_or_default();
+    let done = |how: Done| {
+        let _ = PostMessageW(Some(parent), WM_FIELD_DONE, WPARAM(how as usize), LPARAM(hwnd.0 as isize));
+    };
+    match msg {
+        WM_KEYDOWN if wparam.0 as u16 == VK_RETURN.0 => {
+            done(Done::Enter);
+            return LRESULT(0);
+        }
+        WM_KEYDOWN if wparam.0 as u16 == VK_ESCAPE.0 => {
+            done(Done::Cancel);
+            return LRESULT(0);
+        }
+        WM_KEYDOWN if wparam.0 as u16 == VK_TAB.0 => {
+            done(Done::Tab);
+            return LRESULT(0);
+        }
+        WM_CHAR if matches!(wparam.0, 0x0D | 0x1B | 0x09) => return LRESULT(0),
+        WM_KILLFOCUS => done(Done::Away),
+        _ => {}
+    }
+    let old = EDIT_PROC.with(|p| *p.borrow());
+    let r = CallWindowProcW(old, hwnd, msg, wparam, lparam);
+    if crate::native_island::chat::win::repaints(msg) {
+        crate::native_island::chat::win::opaque(hwnd);
+    }
+    r
 }
 
 unsafe fn set_focus(s: &mut State, i: Option<usize>) {
@@ -364,7 +580,8 @@ unsafe fn key(s: &mut State, vk: u16) -> Option<Act> {
 
 unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     let at = || ((lparam.0 & 0xffff) as i16 as f32, ((lparam.0 >> 16) & 0xffff) as i16 as f32);
-    let mut out: Option<Act> = None;
+    // What was done, in order (a field left by a click is written before the click's own act).
+    let mut out: Vec<Act> = Vec::new();
     match msg {
         WM_ERASEBKGND => return LRESULT(1),
         // Windows' blur filled the window's corners (glass.rs): our own glass from now on.
@@ -386,7 +603,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
         WM_ACTIVATE => {
             // The quick settings go when the keyboard goes elsewhere (a click away).
             if (wparam.0 & 0xffff) as u32 == WA_INACTIVE && open_mode() == Some(Mode::Quick) {
-                out = Some(Act::Close);
+                out.push(Act::Close);
             } else {
                 return DefWindowProcW(hwnd, msg, wparam, lparam);
             }
@@ -410,9 +627,43 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
                 }
             });
         }
+        WM_FIELD_DONE => {
+            let how = match wparam.0 {
+                1 => Done::Enter,
+                2 => Done::Tab,
+                3 => Done::Away,
+                _ => Done::Cancel,
+            };
+            out.extend(
+                with(|s| {
+                // A stale end (the RichEdit before this one, losing the keyboard as it went) is ignored.
+                if s.edit.as_ref().map(|e| e.hwnd.0 as isize) != Some(lparam.0) {
+                    return None;
+                }
+                let item = s.edit.as_ref().map(|e| e.item);
+                let a = end_edit(s, how);
+                if how == Done::Tab {
+                    let shift = GetKeyState(VK_SHIFT.0 as i32) < 0;
+                    let stops = &s.frame.stops;
+                    if let Some(at) = item.and_then(|i| stops.iter().position(|&x| x == i)) {
+                        let n = stops.len();
+                        let next = stops[if shift { (at + n - 1) % n } else { (at + 1) % n }];
+                        set_focus(s, Some(next));
+                    }
+                } else if how != Done::Away {
+                    s.focus = item;
+                    render(s);
+                }
+                a
+            })
+            .flatten(),
+            );
+        }
         WM_MOUSEWHEEL => {
             let delta = ((wparam.0 >> 16) & 0xffff) as i16 as f32;
             with(|s| {
+                // The field would stay where it was: typing ends (written, as a click away).
+                out.extend(end_edit(s, Done::Away));
                 let next = (s.scroll - delta / 120.0 * 48.0).clamp(0.0, s.frame.max_scroll());
                 if next != s.scroll {
                     s.scroll = next;
@@ -440,33 +691,43 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
         WM_LBUTTONUP => {
             let _ = ReleaseCapture();
             let (x, y) = at();
-            out = with(|s| {
-                let pressed = s.pressed.take()?;
-                let h = view::hit(&s.frame, s.scroll, x / s.cfg.scale, y / s.cfg.scale)?;
-                if h != pressed {
-                    return None;
+            if let Some(acts) = with(|s| {
+                let mut acts = Vec::new();
+                let pressed = s.pressed.take();
+                let h = view::hit(&s.frame, s.scroll, x / s.cfg.scale, y / s.cfg.scale);
+                // A click anywhere but the field being typed in ends it.
+                if s.edit.as_ref().is_some_and(|e| Some(e.item) != h) {
+                    acts.extend(end_edit(s, Done::Away));
                 }
-                s.focus = Some(h);
-                act(s, h)
-            })
-            .flatten();
+                if let (Some(p), Some(h)) = (pressed, h) {
+                    if p == h {
+                        s.focus = Some(h);
+                        acts.extend(act(s, h));
+                    }
+                }
+                acts
+            }) {
+                out.extend(acts);
+            }
         }
         WM_CAPTURECHANGED => {
             with(|s| s.pressed = None);
         }
         WM_A11Y => {
-            out = with(|s| {
-                if lparam.0 == 1 {
-                    set_focus(s, Some(wparam.0).filter(|i| *i < s.frame.items.len()));
-                    None
-                } else {
-                    act(s, wparam.0)
-                }
-            })
-            .flatten();
+            out.extend(
+                with(|s| {
+                    if lparam.0 == 1 {
+                        set_focus(s, Some(wparam.0).filter(|i| *i < s.frame.items.len()));
+                        None
+                    } else {
+                        act(s, wparam.0)
+                    }
+                })
+                .flatten(),
+            );
         }
         WM_KEYDOWN => {
-            out = with(|s| key(s, wparam.0 as u16)).flatten();
+            out.extend(with(|s| key(s, wparam.0 as u16)).flatten());
         }
         WM_GETOBJECT => {
             let mut initial = Initial(None);
@@ -485,7 +746,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
         _ => return DefWindowProcW(hwnd, msg, wparam, lparam),
     }
     raise_events();
-    if let Some(a) = out {
+    for a in out {
         // With the state released: the act may close the window or show another page.
         let cb = STATE.with(|st| st.try_borrow().ok().and_then(|b| b.as_ref().map(|s| s.cfg.on_act.clone())));
         if let Some(cb) = cb {

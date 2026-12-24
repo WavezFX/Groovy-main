@@ -25,6 +25,8 @@ const PAD: f32 = 12.0;
 const CARD_PAD: f32 = 14.0;
 const CHIP_H: f32 = 26.0;
 const TOGGLE: (f32, f32) = (36.0, 20.0);
+/// A text field's height.
+pub const FIELD_H: f32 = 30.0;
 /// Most a quick settings window grows to before it scrolls.
 const QUICK_MAX_H: f32 = 420.0;
 
@@ -52,6 +54,8 @@ pub enum Target {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Fill {
+    /// A text field's capsule (the RichEdit sits in it while it is edited).
+    Field,
     Chip,
     ChipOn,
     Primary,
@@ -193,6 +197,8 @@ pub fn layout(mode: Mode, page: &Page, nav: &str, text: &mut dyn Text, k: f32, r
                     (ws.iter().sum::<f32>() + 4.0 * ws.len().saturating_sub(1) as f32, ws)
                 }
                 Ctl::Button { label, .. } => (width(text, label, Font::Button, k) + 24.0, vec![]),
+                // A field is as wide as the card, under its words.
+                Ctl::Field { .. } => (inner, vec![]),
                 Ctl::None => (0.0, vec![]),
             };
             let below = ctl_w > inner * 0.5;
@@ -205,7 +211,8 @@ pub fn layout(mode: Mode, page: &Page, nav: &str, text: &mut dyn Text, k: f32, r
                 ty += 17.0;
             }
             if let Some(d) = &row.detail {
-                for line in wrap(text, d, Font::Sub, words_w, 4, k) {
+                // Each line of it (an install's steps, a list) wrapped on its own.
+                for line in d.split('\n').flat_map(|para| wrap(text, para, Font::Sub, words_w, 4, k)).take(10) {
                     f.words.push(Words { s: line, font: Font::Sub, r: Rect { x: x0 + CARD_PAD, y: ty, w: words_w, h: 14.0 }, ink: Ink::Fg4, scroll: true, centre: false });
                     ty += 14.0;
                 }
@@ -243,6 +250,21 @@ pub fn layout(mode: Mode, page: &Page, nav: &str, text: &mut dyn Text, k: f32, r
                     let j = push(&mut f, Item { target: Target::Ctl(ci, ri, None), r, rad: 13.0, fill: Some(if *primary { Fill::Primary } else { Fill::Chip }), scroll: true, label: label.clone() });
                     stops.push(j);
                     f.words.push(Words { s: label.clone(), font: Font::Button, r, ink: if *primary { Ink::Dark } else { Ink::Fg1 }, scroll: true, centre: true });
+                    bottom = bottom.max(r.y + r.h);
+                }
+                Ctl::Field { value, hint, secret, stored, .. } => {
+                    let r = Rect { x: x0 + CARD_PAD, y: ty + 4.0, w: inner, h: FIELD_H };
+                    let j = push(&mut f, Item { target: Target::Ctl(ci, ri, None), r, rad: 10.0, fill: Some(Fill::Field), scroll: true, label: row.name.clone() });
+                    stops.push(j);
+                    // What it holds (a secret only that one is kept), else its hint.
+                    let (s, ink) = if *secret && *stored {
+                        ("••••••••".to_string(), Ink::Fg2)
+                    } else if !value.is_empty() {
+                        (value.clone(), Ink::Fg1)
+                    } else {
+                        (hint.clone(), Ink::Fg4)
+                    };
+                    f.words.push(Words { s, font: Font::Title, r: Rect { x: r.x + 10.0, y: r.y + 7.0, w: r.w - 20.0, h: 16.0 }, ink, scroll: true, centre: false });
                     bottom = bottom.max(r.y + r.h);
                 }
                 Ctl::None => {}
@@ -341,6 +363,10 @@ pub fn paint(c: &mut Canvas, f: &Frame, look: &Look, k: f32, rtl: bool, scroll: 
             let r = sc(on_screen(f, it, scroll), k);
             let lit = hover == Some(i);
             match it.fill {
+                Some(Fill::Field) => {
+                    c.squircle(r, it.rad * k, it.rad * k, Rgba(0.0, 0.0, 0.0, if lit { 0.34 } else { 0.28 }));
+                    c.squircle_rim(r, it.rad * k, it.rad * k, Rgba(1.0, 1.0, 1.0, if lit { 0.2 } else { 0.12 }));
+                }
                 None => {
                     if lit {
                         c.squircle(r, it.rad * k, it.rad * k, Rgba(1.0, 1.0, 1.0, 0.06));
@@ -450,6 +476,16 @@ pub fn tree(page: &Page, f: &Frame, k: f32, scroll: f32, focus: Option<usize>) -
                     n.set_toggled(if opt == Some(*at) { Toggled::True } else { Toggled::False });
                     n
                 }
+                Ctl::Field { value, secret, .. } => {
+                    let mut n = Node::new(if *secret { Role::PasswordInput } else { Role::TextInput });
+                    if !*secret {
+                        n.set_value(value.clone());
+                    }
+                    if let Some(d) = &page.cards[ci].rows[ri].detail {
+                        n.set_description(d.clone());
+                    }
+                    n
+                }
                 _ => Node::new(Role::Button),
             },
         };
@@ -527,6 +563,7 @@ mod tests {
             keys: serde_json::json!({ "anthropic": true }),
             accounts: serde_json::json!([{ "id": "claude-code", "installed": true, "signedIn": true, "account": "me@example.com" }, { "id": "codex", "installed": true }, { "id": "gemini-cli" }]),
             sign_out: None,
+            install: serde_json::json!({ "gemini-cli": { "steps": ["Node.js LTS (winget install OpenJS.NodeJS.LTS)", "npm install -g @google/gemini-cli"] } }),
             tools: serde_json::json!([{ "id": "open_url", "label": "Open web pages", "description": "", "permission": "allow", "default": "allow" }, { "id": "close_app", "label": "Close apps", "description": "", "permission": "ask", "default": "allow", "alwaysAsks": true }]),
             log: serde_json::json!([{ "tool": "open_url", "args": "https://example.com", "outcome": "done", "at": 1 }]),
             clear_log: false,
