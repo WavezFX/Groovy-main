@@ -78,7 +78,7 @@ pub const HIDDEN: &[NavPage] = &[
 ];
 
 /// The pages drawn natively so far; the others open the web Settings on that page.
-pub const NATIVE: &[&str] = &["island", "general", "sounds", "about", "quick"];
+pub const NATIVE: &[&str] = &["island", "general", "sounds", "about", "quick", "speaking", "listening"];
 
 pub fn is_native(page: &str) -> bool {
     NATIVE.contains(&page)
@@ -144,6 +144,10 @@ pub struct Facts {
     pub ai_line: String,
     pub voice_line: String,
     pub wake_on: bool,
+    /// Voice pages: flow_status, tts_status and okgroovy_status as the web gets them (their JSON).
+    pub flow: Value,
+    pub tts: Value,
+    pub ok: Value,
 }
 
 fn row(name: &str, detail: Option<&str>, ctl: Ctl) -> Row {
@@ -198,6 +202,8 @@ pub fn page(id: &str, s: &Value, f: &Facts) -> Option<Page> {
         "sounds" => sounds(s),
         "about" => about(f),
         "quick" => quick(s, f),
+        "speaking" => speaking(s, f),
+        "listening" => listening(s, f),
         _ => return None,
     };
     Some(Page { id: def.id, title: t(def.title), subtitle: t(def.subtitle), cards })
@@ -361,6 +367,142 @@ fn about(f: &Facts) -> Vec<Card> {
     ]
 }
 
+// ── Voice (hub/pages/voice.ts) ────────────────────────────────────────────────
+// Flow's prefs are edited as the settings' "_flow" member (the glue puts them
+// there and saves them with flow_set_prefs, as the web's ctx.setPrefs does).
+
+fn prefs(s: &Value) -> &Value {
+    &s["_flow"]
+}
+
+/// Voice → Speaking: his voice, delivery, the microphone, how answers are spoken.
+fn speaking(s: &Value, f: &Facts) -> Vec<Card> {
+    let p = prefs(s);
+    let kokoro = f.tts["offlineVoice"] == "kokoro" || f.tts["offlineVoice"].is_null() && p["offlineVoice"] == "kokoro";
+    let (her, him) = if kokoro { (t("Heart"), t("Michael")) } else { ("Ivy".to_string(), "Leo".to_string()) };
+    let voices = vec![(json!("fish"), "Fish Audio".to_string()), (json!("female"), her), (json!("male"), him), (json!("system"), t("Windows"))];
+    let ready = |m: &Value| m["state"] == "ready";
+    let offline_ready = if kokoro { ready(&f.tts["kokoro"]) } else { ready(&f.tts["light"]) };
+    let offline_line = if offline_ready {
+        "Used when Fish Audio can't answer"
+    } else if kokoro {
+        "Kokoro isn't downloaded yet"
+    } else {
+        "The light voice isn't downloaded yet"
+    };
+    let usage = if f.tts["fishKey"] == true { tf("About £{gbp} this month", &[("gbp", &format!("{:.2}", f.tts["monthGbp"].as_f64().unwrap_or(0.0)))]) } else { t("No key yet") };
+    let speaks = match f.tts["speaking"].as_str() {
+        Some("fish") => t("Groovy speaks with Fish Audio."),
+        Some("kokoro") => t("Groovy speaks with Kokoro, offline."),
+        _ => t("Groovy speaks with Windows' own voice."),
+    };
+    let mut mics = vec![(json!(""), t("System default"))];
+    for m in f.flow["mics"].as_array().into_iter().flatten() {
+        if let Some(n) = m["name"].as_str() {
+            mics.push((json!(n), n.to_string()));
+        }
+    }
+    if let Some(m) = p["mic"].as_str().filter(|m| !m.is_empty() && !mics.iter().any(|(v, _)| v == m)) {
+        mics.push((json!(m), m.to_string()));
+    }
+    let recognition = if p["cloudSpeech"] == true { "Cloud first · small offline model as backup" } else { "On this PC only" };
+    let mut answers = vec![
+        row(
+            "Where his voice is made",
+            Some("On this PC needs no network. A cloud voice uses your own key, with this PC's voice as the backup."),
+            choice(s, "/_flow/voiceMode", opts(&[("local", "On this PC"), ("cloud", "Cloud voice")])),
+        ),
+        row("Groovy answers out loud", None, choice(s, "/_flow/voiceOutput", vec![(json!("system"), t("System voice")), (json!("elevenlabs"), "ElevenLabs".into()), (json!("off"), t("Text only"))])),
+    ];
+    if p["voiceOutput"] == "elevenlabs" {
+        answers.push(row("Voice", None, choice(s, "/_flow/voiceGender", opts(&[("female", "Female"), ("male", "Male")]))));
+        answers.push(row("ElevenLabs key", None, button("web:speaking", "Manage", false)));
+    }
+    vec![
+        Card {
+            title: Some(t("Voice")),
+            rows: vec![
+                Row { name: t("Hear how Groovy sounds"), detail: Some(speaks), ctl: Ctl::None },
+                row("Voice", None, choice(s, "voice", voices)),
+                row("Play the test phrase", None, button("voice-test", "Play the test phrase", true)),
+            ],
+        },
+        Card {
+            title: Some(t("Delivery")),
+            rows: vec![
+                row("Speed", None, choice(s, "speed", SPEEDS.iter().map(|v| (json!(v), format!("{v:.2}×"))).collect())),
+                row("Offline voice", Some(offline_line), choice(s, "/_flow/offlineVoice", opts(&[("light", "Light voice (smaller, faster)"), ("kokoro", "Kokoro (richer, uses more memory)")]))),
+                Row { name: t("Fish Audio account"), detail: Some(usage), ctl: button("web:speaking", "Manage", false) },
+            ],
+        },
+        Card {
+            title: Some(t("Listening")),
+            rows: vec![
+                row("Microphone", Some("The one Groovy listens to"), choice(s, "/_flow/mic", mics)),
+                row("Speech recognition", Some(recognition), button("web:dictation", "Change", false)),
+            ],
+        },
+        Card { title: Some(t("Answers")), rows: answers },
+    ]
+}
+
+/// The speed's steps (the web's slider runs 0.5 to 2).
+pub const SPEEDS: [f64; 5] = [0.75, 1.0, 1.25, 1.5, 2.0];
+
+/// Voice → Listening & calls: « Hey Groovy », the check, privacy.
+fn listening(s: &Value, f: &Facts) -> Vec<Card> {
+    let ok = &f.ok;
+    let mark = |good: bool, text: String| Row { name: format!("{} {text}", if good { "✓" } else { "✗" }), detail: None, ctl: Ctl::None };
+    let mic = ok["mic"].as_str().filter(|m| !m.is_empty()).map(str::to_string).unwrap_or_else(|| t("the default microphone"));
+    let parakeet = f.flow["models"]["parakeet"]["state"] == "ready";
+    let on = ok["on"] == true;
+    let name = s["assistant"]["name"].as_str().unwrap_or("Groovy");
+    let mut main = vec![
+        row("Listen for « Hey Groovy »", Some("The microphone stays open; only what follows « Hey Groovy » goes further."), toggle(s, "/_flow/voice")),
+        Row {
+            name: t("Parakeet, on your computer"),
+            detail: Some(if parakeet { t("Speech model ready") } else { t("Speech model not downloaded") }),
+            ctl: if parakeet { Ctl::None } else { button("web:listening", "Download", true) },
+        },
+    ];
+    if name != "Groovy" && !name.is_empty() {
+        main.push(Row { name: t("Also wake to his name"), detail: Some(tf("Say “{name}” or “Hey {name}” as well as « Hey Groovy ».", &[("name", name)])), ctl: toggle(s, "/wakeToName") });
+    }
+    vec![
+        Card { title: Some(t("Listening")), rows: main },
+        Card {
+            title: Some(t("Check")),
+            rows: vec![
+                mark(on, if on { if ok["listening"] == true { t("« Hey Groovy » is on and listening") } else { t("« Hey Groovy » is on, not listening yet") } } else { t("« Hey Groovy » is off") }),
+                mark(
+                    ok["micError"].is_null() && !mic.is_empty(),
+                    match ok["micError"].as_str() {
+                        Some(e) => tf("Microphone “{mic}” didn't open: {error}", &[("mic", &mic), ("error", e)]),
+                        None => tf("Listening to “{mic}”", &[("mic", &mic)]),
+                    },
+                ),
+                mark(ok["speech"] == true, if ok["speech"] == true { t("Speech model ready") } else { t("Speech model not downloaded") }),
+                mark(
+                    ok["ai"].is_string(),
+                    match ok["ai"].as_str() {
+                        Some(a) => tf("AI: {name}", &[("name", a)]),
+                        None => t("No AI: music, volume, the time, timers and opening apps still work"),
+                    },
+                ),
+                row("Test Hey Groovy", Some("Shows each step of the next « Hey Groovy »."), button("ok-test", "Test Hey Groovy", false)),
+            ],
+        },
+        Card {
+            title: Some(t("Privacy")),
+            rows: vec![
+                row("Your voice never leaves this computer: Parakeet turns it into text here. What follows « Hey Groovy » is answered by the local model; it goes to Anthropic only if you chose Claude as the brain, and to ElevenLabs only if you picked it for the answers.", None, Ctl::None),
+                row("An email is never sent by Groovy: your mail app opens with it written, and you send it.", None, Ctl::None),
+            ],
+        },
+        Card { title: Some(t("Calls and recognition")), rows: vec![row("Calls and recognition", None, button("web:listening", "Open in the full Settings", false))] },
+    ]
+}
+
 /// The island's quick settings (views/views.ts's buildSettings).
 fn quick(s: &Value, f: &Facts) -> Vec<Card> {
     let closes = AUTO_CLOSE.iter().map(|c| (json!(c), if *c == 0.0 { t("When I leave") } else if *c < 0.0 { t("Click away") } else { format!("{c} s") })).collect();
@@ -394,6 +536,25 @@ pub fn get(s: &Value, key: &str) -> Value {
             let v = s["soundVolume"].as_f64().unwrap_or(0.1);
             json!(VOLUMES.iter().map(|(x, _)| *x).min_by(|a, b| (a - v).abs().total_cmp(&(b - v).abs())).unwrap_or(0.1))
         }
+        // The voice card: Fish Audio, his offline voice (her or him), or Windows' (voice.ts's cards).
+        "voice" => {
+            let p = &s["_flow"];
+            json!(if p["voicePick"] == "system" {
+                "system"
+            } else if p["voiceMode"] == "cloud" && (p["voicePick"] == "fish" || p["voicePick"].as_str().is_none_or(str::is_empty)) {
+                "fish"
+            } else if p["voiceGender"] == "male" {
+                "male"
+            } else {
+                "female"
+            })
+        }
+        "speed" => {
+            let v = s["_flow"]["voiceSpeed"].as_f64().filter(|v| *v > 0.0).unwrap_or(1.0);
+            json!(SPEEDS.iter().copied().min_by(|a, b| (a - v).abs().total_cmp(&(b - v).abs())).unwrap_or(1.0))
+        }
+        "/_flow/voiceMode" => json!(if s["_flow"]["voiceMode"] == "cloud" { "cloud" } else { "local" }),
+        "/_flow/offlineVoice" => json!(if s["_flow"]["offlineVoice"] == "kokoro" { "kokoro" } else { "light" }),
         "/autoCloseInterval" => json!(nearest_close(s["autoCloseInterval"].as_f64().unwrap_or(0.0))),
         // Defaults as the web reads them (`!== false`).
         "/keepVisible" | "/quietDuringGames" | "/openOnHover" => json!(s.pointer(key).and_then(Value::as_bool) != Some(false)),
@@ -424,6 +585,33 @@ pub fn set(s: &mut Value, key: &str, v: Value) -> bool {
             }
         }
         "volume" => s["soundVolume"] = v,
+        "speed" => s["_flow"]["voiceSpeed"] = v,
+        "voice" => {
+            let p = &mut s["_flow"];
+            match v.as_str() {
+                Some("fish") => {
+                    p["voicePick"] = json!("fish");
+                    p["voiceMode"] = json!("cloud");
+                }
+                Some("system") => {
+                    p["voicePick"] = json!("system");
+                    p["voiceMode"] = json!("local");
+                }
+                Some(g) => {
+                    p["voicePick"] = json!("kokoro");
+                    p["voiceGender"] = json!(g);
+                    p["voiceMode"] = json!("local");
+                }
+                None => return false,
+            }
+        }
+        "/_flow/voiceOutput" => {
+            // ElevenLabs is a cloud voice (voice.ts).
+            if v == "elevenlabs" {
+                s["_flow"]["voiceMode"] = json!("cloud");
+            }
+            s["_flow"]["voiceOutput"] = v;
+        }
         _ => {
             let Some(slot) = pointer_slot(s, key) else { return false };
             *slot = v;
@@ -474,7 +662,9 @@ mod tests {
     use crate::settings::Settings;
 
     fn defaults() -> Value {
-        serde_json::to_value(Settings::default()).unwrap()
+        let mut s = serde_json::to_value(Settings::default()).unwrap();
+        s["_flow"] = serde_json::to_value(crate::flow::store::Prefs::default()).unwrap();
+        s
     }
 
     #[test]
@@ -551,6 +741,29 @@ mod tests {
     }
 
     #[test]
+    fn the_voice_cards_write_flow_prefs_as_the_web_does() {
+        let mut s = defaults();
+        assert!(set(&mut s, "voice", json!("fish")));
+        assert_eq!((s["_flow"]["voicePick"].as_str(), s["_flow"]["voiceMode"].as_str()), (Some("fish"), Some("cloud")));
+        assert_eq!(get(&s, "voice"), json!("fish"));
+        assert!(set(&mut s, "voice", json!("male")));
+        assert_eq!((s["_flow"]["voicePick"].as_str(), s["_flow"]["voiceGender"].as_str(), s["_flow"]["voiceMode"].as_str()), (Some("kokoro"), Some("male"), Some("local")));
+        assert!(set(&mut s, "voice", json!("system")));
+        assert_eq!(get(&s, "voice"), json!("system"));
+        assert!(set(&mut s, "/_flow/voiceOutput", json!("elevenlabs")));
+        assert_eq!(s["_flow"]["voiceMode"], "cloud");
+        assert!(set(&mut s, "speed", json!(1.25)));
+        assert!(set(&mut s, "/_flow/mic", json!("Microphone (USB Audio)")));
+        assert!(set(&mut s, "/_flow/voice", json!(true)));
+        let p: crate::flow::store::Prefs = serde_json::from_value(s["_flow"].clone()).unwrap();
+        assert_eq!(p.voice_speed, 1.25f32);
+        assert_eq!(p.mic, "Microphone (USB Audio)");
+        assert!(p.voice);
+        // The settings still read with the flow member beside them.
+        let _: Settings = serde_json::from_value(s).unwrap();
+    }
+
+    #[test]
     fn controls_act_on_their_keys() {
         let s = defaults();
         let p = page("island", &s, &Facts::default()).unwrap();
@@ -592,7 +805,10 @@ mod tests {
             words.push(s.title.to_string());
             words.extend(s.pages.iter().map(|p| p.title.to_string()));
         }
-        let own = |w: &str| w.is_empty() || w == "Groovy" || w.starts_with("Groovy ") || w.contains(" s after") || w.ends_with(" s");
+        // Names, numbers and lines made of other translated lines (the check's ✓ / ✗) are not keys.
+        let own = |w: &str| {
+            w.is_empty() || w == "Groovy" || w.starts_with("Groovy ") || w.contains(" s after") || w.ends_with(" s") || w.ends_with('×') || w.starts_with(['✓', '✗']) || ["Fish Audio", "Ivy", "Leo", "ElevenLabs"].contains(&w)
+        };
         let mut missing = Vec::new();
         for lang in crate::i18n::LANGUAGES.iter().filter(|l| **l != "en") {
             for w in words.iter().filter(|w| !own(w)) {

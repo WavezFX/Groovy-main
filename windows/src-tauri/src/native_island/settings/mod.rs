@@ -34,9 +34,14 @@ mod os {
 
     const RELEASES: &str = "https://github.com/WavezFX/Groovy-main/releases";
 
+    /// The settings' JSON, Flow's prefs beside them as "_flow" (the voice pages edit both).
     fn settings_json(app: &AppHandle) -> serde_json::Value {
         let s = app.state::<crate::Shared>().settings.lock().unwrap().clone();
-        serde_json::to_value(s).unwrap_or_default()
+        let mut v = serde_json::to_value(s).unwrap_or_default();
+        if let Some(flow) = app.try_state::<Arc<crate::flow::Flow>>() {
+            v["_flow"] = serde_json::to_value(flow.store.lock().unwrap().prefs.clone()).unwrap_or_default();
+        }
+        v
     }
 
     fn look(app: &AppHandle) -> (Look, String) {
@@ -45,8 +50,17 @@ mod os {
     }
 
     /// Quick settings' words: views.ts's AI line and voice line, from quick_status.
-    fn facts(app: &AppHandle, quick: bool) -> Facts {
+    fn facts(app: &AppHandle, quick: bool, voice: bool) -> Facts {
         let mut f = Facts { version: env!("CARGO_PKG_VERSION").to_string(), ..Default::default() };
+        if voice {
+            // What the voice pages show (hub/pages/voice.ts's ctx.refresh, ttsStatus, okStatus).
+            if let Some(flow) = app.try_state::<Arc<crate::flow::Flow>>() {
+                f.flow = serde_json::to_value(crate::flow::flow_status(flow)).unwrap_or_default();
+            }
+            f.tts = serde_json::to_value(crate::speech::tts::tts_status(app.clone())).unwrap_or_default();
+            f.ok = serde_json::to_value(crate::okgroovy::okgroovy_status(app.clone())).unwrap_or_default();
+            return f;
+        }
         if !quick {
             return f;
         }
@@ -77,7 +91,7 @@ mod os {
     }
 
     fn build(app: &AppHandle, id: &str) -> model::Page {
-        model::page(id, &settings_json(app), &facts(app, id == "quick")).unwrap_or_else(|| model::web_page(id))
+        model::page(id, &settings_json(app), &facts(app, id == "quick", matches!(id, "speaking" | "listening"))).unwrap_or_else(|| model::web_page(id))
     }
 
     fn config(app: &AppHandle, scale: f32) -> Config {
@@ -152,8 +166,15 @@ mod os {
                 if !model::set(&mut json, key, value.clone()) {
                     return;
                 }
-                let Ok(next) = serde_json::from_value::<crate::settings::Settings>(json) else { return };
                 crate::log::line(format!("native settings: {key} = {value}"));
+                if key.starts_with("/_flow/") || matches!(key, "voice" | "speed") {
+                    // Flow's prefs, saved as the web's ctx.setPrefs saves them.
+                    let Ok(prefs) = serde_json::from_value::<crate::flow::store::Prefs>(json["_flow"].clone()) else { return };
+                    crate::flow::flow_set_prefs(app.clone(), app.state::<Arc<crate::flow::Flow>>(), prefs);
+                    redraw(app);
+                    return;
+                }
+                let Ok(next) = serde_json::from_value::<crate::settings::Settings>(json) else { return };
                 crate::save_settings(app.clone(), app.state::<crate::Shared>(), next);
                 if key == "/language" || key == "glass" || key == "/islandBackdrop" {
                     // The words or the glass changed: the window is made again in them.
@@ -175,6 +196,20 @@ mod os {
                 }
                 "releases" => crate::platform::open_url(RELEASES),
                 "sounds-folder" => crate::sounds::reveal_sounds_folder(),
+                "voice-test" => {
+                    // The test phrase in the voice chosen, as the page's Play does (tts_say speaks with it).
+                    let a = app.clone();
+                    let phrase = t("Hi, I'm Groovy. This is how I sound.");
+                    tauri::async_runtime::spawn(async move {
+                        crate::speech::tts::tts_say(a, phrase).await;
+                    });
+                }
+                "ok-test" => {
+                    if let Err(e) = crate::okgroovy::okgroovy_test() {
+                        crate::log::line(format!("native settings: Hey Groovy test: {e}"));
+                    }
+                    redraw(app);
+                }
                 other => {
                     if let Some(page) = other.strip_prefix("web:") {
                         web(app, page);
@@ -223,7 +258,7 @@ mod os {
             }));
             std::thread::sleep(std::time::Duration::from_secs(3));
             say("island");
-            for page in ["general", "sounds", "about", "brains"] {
+            for page in ["general", "sounds", "about", "speaking", "listening", "brains"] {
                 std::thread::sleep(std::time::Duration::from_secs(4));
                 main(&app, Box::new(move |a| on_act(a, Act::Go(page))));
                 std::thread::sleep(std::time::Duration::from_millis(800));

@@ -514,8 +514,18 @@ mod tests {
     }
 
     fn page(id: &str) -> Page {
-        let s = serde_json::to_value(Settings::default()).unwrap();
-        model::page(id, &s, &Facts { version: "0.9".into(), ai_line: "Claude ✓ connected".into(), voice_line: "Groovy speaks with Kokoro, offline.".into(), wake_on: true })
+        let mut s = serde_json::to_value(Settings::default()).unwrap();
+        s["_flow"] = serde_json::to_value(crate::flow::store::Prefs::default()).unwrap();
+        let f = Facts {
+            version: "0.9".into(),
+            ai_line: "Claude ✓ connected".into(),
+            voice_line: "Groovy speaks with Kokoro, offline.".into(),
+            wake_on: true,
+            flow: serde_json::json!({ "mics": [{ "name": "Microphone (USB Audio)", "default": true }], "models": { "parakeet": { "state": "ready" } } }),
+            tts: serde_json::json!({ "speaking": "kokoro", "kokoro": { "state": "ready" }, "light": { "state": "missing" }, "fishKey": false }),
+            ok: serde_json::json!({ "on": true, "listening": true, "speech": true, "mic": "Microphone (USB Audio)", "micError": null, "ai": "Claude" }),
+        };
+        model::page(id, &s, &f)
             .or_else(|| Some(model::web_page(id)))
             .unwrap()
     }

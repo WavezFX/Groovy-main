@@ -487,7 +487,7 @@ try {
       continue
     }
     $suffix = $(if ($mode -eq "settings-ar") { "-ar" } else { "" })
-    $pages = $(if ($mode -eq "settings-ar") { @("island", "general") } else { @("island", "general", "sounds", "about", "brains", "backdrop-solid", "quick") })
+    $pages = $(if ($mode -eq "settings-ar") { @("island", "general") } else { @("island", "general", "sounds", "about", "speaking", "listening", "brains", "backdrop-solid", "quick") })
     foreach ($pg in $pages) {
       $seen = Wait-Log "native settings demo: $pg" 1 40
       Start-Sleep -Milliseconds 700
