@@ -13,6 +13,9 @@ const SURFACE_2: Rgba = Rgba(1.0, 1.0, 1.0, 0.08);
 const SURFACE_3: Rgba = Rgba(1.0, 1.0, 1.0, 0.14);
 
 /// A text's colour.
+/// A call's green (the web call bar's `--green`).
+pub const GREEN: Rgba = Rgba(0.22, 0.83, 0.47, 1.0);
+
 pub fn ink(i: Ink, look: &Look) -> Rgba {
     match i {
         Ink::Fg1 => FG1,
@@ -75,6 +78,9 @@ pub fn paint(c: &mut Canvas, f: &Frame, look: &Look, k: f32) {
                     Fill::Line => c.squircle(r, rad.max(0.5), rad.max(0.5), Rgba(1.0, 1.0, 1.0, 0.12)),
                     Fill::Caret => c.squircle(r, rad, rad, look.accent),
                     Fill::Typing => c.squircle(r, rad, rad, FG3.alpha(0.8)),
+                    Fill::Green(on) => c.squircle(r, rad, rad, if on { GREEN.mix(Rgba(1.0, 1.0, 1.0, 1.0), 0.14) } else { GREEN }),
+                    Fill::CallPill => cap(c, r, rad, Rgba::rgb8(0x0c, 0x2a, 0x18, if look.blur { 0.8 } else { 1.0 }), Some(GREEN.alpha(0.85))),
+                    Fill::End(on) => cap(c, r, rad, Rgba::rgb8(0x4a, 0x16, 0x1c, if on { 1.0 } else { 0.85 }), Some(Rgba::rgb8(0xff, 0x5a, 0x66, 0.35))),
                 }
             }
         }

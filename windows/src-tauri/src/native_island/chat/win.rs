@@ -262,6 +262,20 @@ pub fn redraw(chat: &Chat) {
     raise_events();
 }
 
+/// A dictation's words: into the field, to edit and send by hand (the caret at their end).
+pub fn set_field(text: &str) {
+    let edit = with(|s| s.edit);
+    if let Some(edit) = edit {
+        let wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
+        unsafe {
+            let _ = SetWindowTextW(edit, PCWSTR(wide.as_ptr()));
+            let n = GetWindowTextLengthW(edit) as usize;
+            SendMessageW(edit, 0x00B1 /* EM_SETSEL */, Some(WPARAM(n)), Some(LPARAM(n as isize)));
+            let _ = SetFocus(Some(edit));
+        }
+    }
+}
+
 /// Another provider or model: the header and the picker follow.
 pub fn set_models(model: (String, u32), providers: Vec<(&'static str, String, u32)>, provider: String, current: String) {
     with(|s| {
@@ -440,6 +454,7 @@ unsafe fn render(s: &mut State) {
             scroll,
             code_scroll,
             hover,
+            motion: crate::native_island::win::animations_on(),
         }
     }
     // Laid out once to learn its height, again at the scroll that height asks for.

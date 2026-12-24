@@ -63,6 +63,8 @@ pub struct Chat {
     pub picker: Option<Models>,
     /// Bumped each time the picker asks for models, so a late answer is dropped.
     pub request: u64,
+    /// A call or a dictation (call/), as its bar and buttons show it.
+    pub call: crate::native_island::call::CallBar,
 }
 
 impl Chat {

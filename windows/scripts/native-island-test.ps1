@@ -291,11 +291,16 @@ try {
 
   # Every chat state at once (the ci build's GROOVY_CHAT_DEMO=demo): Markdown, a code block, a
   # tool's question, an error, an answer streaming; then the model picker.
-  foreach ($mode in @("demo", "web")) {
+  # Stage 4: "call" shows a call as the web fixes have it (docs/ui/capsules/call/); "live" opens the
+  # chat and presses its phone (a real native call: the runner may have no microphone, so the
+  # call bar may say so) and then its microphone (a dictation); "webcall" starts the web
+  # island's call for the memory comparison (report only).
+  foreach ($mode in @("demo", "web", "call", "live", "webcall")) {
     Remove-Item $log -Force -ErrorAction SilentlyContinue
-    $env:GROOVY_SLEEP_TEST = "1"; $env:GROOVY_CHAT_DEMO = $mode
+    $env:GROOVY_SLEEP_TEST = "1"
+    if ($mode -ne "live") { $env:GROOVY_CHAT_DEMO = $mode }
     $proc = Start-Process -FilePath $Exe -PassThru
-    Remove-Item Env:GROOVY_SLEEP_TEST; Remove-Item Env:GROOVY_CHAT_DEMO
+    Remove-Item Env:GROOVY_SLEEP_TEST; Remove-Item Env:GROOVY_CHAT_DEMO -ErrorAction SilentlyContinue
     Wait-Log "native island: on" 1 40 | Out-Null
     Start-Sleep -Seconds 8
     Open-Chat
@@ -314,6 +319,42 @@ try {
       Shot "6-chat-states-top.png" $c.rect
       Write-Host "native chat (every state): UI Automation: $(Uia-Names $c.handle)"
       $rows += "| native chat open with every state (Markdown, code, approval, error, streaming) | $mbDemo ($nDemo proc) | | |"
+    } elseif ($mode -eq "call") {
+      Wait-Log "native chat: open" 1 15 | Out-Null
+      Start-Sleep -Seconds 3
+      $c = Get-Chat
+      Shot "7-call.png" $c.rect
+      Write-Host "native call (shown): UI Automation: $(Uia-Names $c.handle)"
+    } elseif ($mode -eq "live") {
+      Wait-Log "native chat: open" 1 15 | Out-Null
+      Start-Sleep -Seconds 3
+      $c = Get-Chat
+      $ck = ($c.rect.Right - $c.rect.Left) / 440.0
+      # The bar's phone (layout.rs call_button: 357..385 x 494..522).
+      Click-At ([int]($c.rect.Left + 371 * $ck)) ([int]($c.rect.Top + 508 * $ck))
+      $callOn = Wait-Log "native call started" 1 10
+      Start-Sleep -Seconds 6
+      $mbCall, $nCall = Get-Mb $proc.Id
+      Shot "7-call-live.png" $c.rect
+      Write-Host "native call (live): UI Automation: $(Uia-Names $c.handle)"
+      $rows += "| native call, live ($callOn; report only) | $mbCall ($nCall proc) | | |"
+      # End it from the call bar's red button (call_bar: its far end, 396..424 x 440..468).
+      Click-At ([int]($c.rect.Left + 410 * $ck)) ([int]($c.rect.Top + 454 * $ck))
+      $callOff = Wait-Log "native call ended" 1 10
+      Start-Sleep -Seconds 2
+      # The bar's microphone: a dictation (dictate_button: 325..353).
+      Click-At ([int]($c.rect.Left + 339 * $ck)) ([int]($c.rect.Top + 508 * $ck))
+      $dictOn = Wait-Log "native dictation started" 1 10
+      Start-Sleep -Seconds 2
+      Shot "7-dictate.png" $c.rect
+      Write-Host "native call ended: $callOff; dictation: $dictOn"
+      if (Test-Path $log) { Select-String -Path $log -Pattern "native (call|dictation)|microphone|call ended" | Select-Object -First 20 | ForEach-Object { "log: " + $_.Line } | Write-Host }
+    } elseif ($mode -eq "webcall") {
+      $webCall = Wait-Log "native island: web island open" 1 30
+      Start-Sleep -Seconds 8
+      $mbWebCall, $nWebCall = Get-Mb $proc.Id
+      Shot "7-web-call.png" @{ Left = $screen.Width / 2 - 360; Top = 0; Right = $screen.Width / 2 + 360; Bottom = 560 }
+      $rows += "| web call, for comparison ($webCall; report only) | $mbWebCall ($nWebCall proc) | | |"
     } else {
       $webChat = Wait-Log "native island: web island open" 1 30
       Start-Sleep -Seconds 5

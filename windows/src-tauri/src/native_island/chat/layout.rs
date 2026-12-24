@@ -121,6 +121,12 @@ pub enum Fill {
     Caret,
     /// The typing dots.
     Typing,
+    /// A call's green: the call button while on a call, the bands, the pill's dot.
+    Green(bool),
+    /// The call pill: a dark capsule with a green rim.
+    CallPill,
+    /// End the call: red.
+    End(bool),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -169,6 +175,15 @@ pub enum Act {
     OpenSettings,
     /// A link in an answer (an http(s) address).
     Link(String),
+    /// The bar's phone: start or end a call.
+    Call,
+    /// The bar's microphone: dictate into the field (or stop).
+    Dictate,
+    /// The call bar: mute, stop talking, end, the failed stage's fix.
+    Mute,
+    Interrupt,
+    EndCall,
+    CallFix,
 }
 
 /// A code block whose body scrolls sideways.
@@ -216,6 +231,8 @@ pub struct View<'a> {
     pub scroll: f32,
     pub code_scroll: &'a HashMap<usize, f32>,
     pub hover: Option<&'a Act>,
+    /// Whether Windows' animations are on (off: the bands stay still).
+    pub motion: bool,
 }
 
 pub fn header() -> Rect {
@@ -234,7 +251,24 @@ pub fn bar() -> Rect {
 /// The input field (the RichEdit control) inside the bar.
 pub fn field() -> Rect {
     let b = bar();
-    Rect { x: b.x + 16.0, y: b.y + 12.0, w: b.w - 16.0 - 50.0, h: 20.0 }
+    Rect { x: b.x + 16.0, y: b.y + 12.0, w: b.w - 16.0 - 50.0 - 2.0 * 34.0, h: 20.0 }
+}
+
+/// The bar's phone (a call) and microphone (a dictation), before Send.
+pub fn call_button() -> Rect {
+    let s = send();
+    Rect { x: s.x - 34.0, y: s.y + 3.0, w: 28.0, h: 28.0 }
+}
+
+pub fn dictate_button() -> Rect {
+    let c = call_button();
+    Rect { x: c.x - 32.0, ..c }
+}
+
+/// The call bar: floats over the end of the conversation, above the input.
+pub fn call_bar() -> Rect {
+    let b = bar();
+    Rect { x: PAD, y: b.y - 6.0 - 40.0, w: W - 2.0 * PAD, h: 40.0 }
 }
 
 pub fn send() -> Rect {
@@ -441,11 +475,27 @@ pub fn frame(v: &View, m: &mut dyn Measure) -> Frame {
     let label = TextSpec::plain(v.model.0, Style::Small, 260.0, rtl);
     let (lw, lh) = b.m.size(&label);
     let mb = Rect { x: h.x + 6.0, y: h.y + 5.0, w: lw + 46.0, h: 28.0 };
-    b.shape(Shape::Cap { r: mb, rad: 14.0, fill: Fill::Quiet(v.hover == Some(&Act::ModelButton) || v.chat.picker.is_some()) });
-    b.shape(Shape::Cap { r: Rect { x: mb.x + 10.0, y: mb.y + 11.0, w: 7.0, h: 7.0 }, rad: 3.5, fill: Fill::Dot(v.model.1) });
-    b.text(label, mb.x + 23.0, mb.y + (28.0 - lh) / 2.0, Ink::Fg1, None);
-    b.text(TextSpec::plain("\u{E70D}", Style::Icon, 0.0, false), mb.x + 23.0 + lw + 5.0, mb.y + 8.0, Ink::Fg3, None);
-    b.button(mb, Act::ModelButton, &t("Switch provider or model"));
+    let call = &v.chat.call;
+    if call.on_call() {
+        // On a call its pill takes the model chip's place (the web island's badge).
+        let words = crate::i18n::t("Talking with Groovy {0}").replace("{0}", &crate::native_island::call::voice::clock(call.secs));
+        let spec = TextSpec::plain(&words, Style::SmallBold, 260.0, rtl);
+        let (tw, th) = b.m.size(&spec);
+        let pill = Rect { x: h.x + 6.0, y: h.y + 5.0, w: tw + 23.0 + 8.0 + 24.0, h: 28.0 };
+        b.shape(Shape::Cap { r: pill, rad: 14.0, fill: Fill::CallPill });
+        b.shape(Shape::Cap { r: Rect { x: pill.x + 10.0, y: pill.y + 11.0, w: 7.0, h: 7.0 }, rad: 3.5, fill: Fill::Green(false) });
+        b.f.nodes.push(Node::Text(words.clone(), mirror(pill, rtl)));
+        b.text(spec, pill.x + 23.0, pill.y + (28.0 - th) / 2.0, Ink::Fg1, None);
+        let wave = Rect { x: pill.x + pill.w - 26.0, y: pill.y + 3.0, w: 22.0, h: 22.0 };
+        b.shape(Shape::Cap { r: wave, rad: 11.0, fill: Fill::Green(true) });
+        b.text(TextSpec::plain("\u{E720}", Style::Icon, 0.0, false), wave.x + 4.0, wave.y + 4.0, Ink::OnAccent, None);
+    } else {
+        b.shape(Shape::Cap { r: mb, rad: 14.0, fill: Fill::Quiet(v.hover == Some(&Act::ModelButton) || v.chat.picker.is_some()) });
+        b.shape(Shape::Cap { r: Rect { x: mb.x + 10.0, y: mb.y + 11.0, w: 7.0, h: 7.0 }, rad: 3.5, fill: Fill::Dot(v.model.1) });
+        b.text(label, mb.x + 23.0, mb.y + (28.0 - lh) / 2.0, Ink::Fg1, None);
+        b.text(TextSpec::plain("\u{E70D}", Style::Icon, 0.0, false), mb.x + 23.0 + lw + 5.0, mb.y + 8.0, Ink::Fg3, None);
+        b.button(mb, Act::ModelButton, &t("Switch provider or model"));
+    }
     let cb = close_button();
     b.shape(Shape::Cap { r: cb, rad: 15.0, fill: Fill::Quiet(v.hover == Some(&Act::Close)) });
     b.text(TextSpec::plain("\u{E711}", Style::Icon, 0.0, false), cb.x + 8.0, cb.y + 8.0, Ink::Fg3, None);
@@ -535,7 +585,8 @@ pub fn frame(v: &View, m: &mut dyn Measure) -> Frame {
             }
         }
     }
-    b.f.content_h = y;
+    // On a call the bar floats over the conversation's end: room to scroll the latest above it.
+    b.f.content_h = if call.on_call() { y + call_bar().h + GAP } else { y };
 
     // The input capsule (the field itself is the RichEdit control) and Send / Stop.
     b.clip = Rect { x: 0.0, y: 0.0, w: W, h: H };
@@ -546,11 +597,72 @@ pub fn frame(v: &View, m: &mut dyn Measure) -> Frame {
     let glyph = if chat.sending { "\u{E71A}" } else { "\u{E724}" };
     b.text(TextSpec::plain(glyph, Style::Icon, 0.0, false), s.x + 10.0, s.y + 10.0, Ink::OnAccent, None);
     b.button(s, Act::Send, &t(if chat.sending { "Stop" } else { "Send" }));
+    // The phone (green on a call) and, off a call, the microphone for dictation.
+    let cbt = call_button();
+    let on = call.on_call();
+    b.shape(Shape::Cap { r: cbt, rad: 14.0, fill: if on { Fill::Green(v.hover == Some(&Act::Call)) } else { Fill::Quiet(v.hover == Some(&Act::Call)) } });
+    b.text(TextSpec::plain("\u{E717}", Style::Icon, 0.0, false), cbt.x + 7.0, cbt.y + 7.0, if on { Ink::OnAccent } else { Ink::Fg1 }, None);
+    b.button(cbt, Act::Call, &t(if on { "End the call" } else { "Call" }));
+    if !on {
+        let d = dictate_button();
+        let fill = if call.dictating { Fill::Accent(v.hover == Some(&Act::Dictate)) } else { Fill::Quiet(v.hover == Some(&Act::Dictate)) };
+        b.shape(Shape::Cap { r: d, rad: 14.0, fill });
+        b.text(TextSpec::plain("\u{E720}", Style::Icon, 0.0, false), d.x + 7.0, d.y + 7.0, if call.dictating { Ink::OnAccent } else { Ink::Fg1 }, None);
+        b.button(d, Act::Dictate, &t(if call.dictating { "Stop dictating" } else { "Dictate" }));
+    } else {
+        call_bar_part(&mut b, v);
+    }
 
     if let Some(models) = &chat.picker {
         picker(&mut b, v, models, mb);
     }
     b.f
+}
+
+/// The call bar: the level's bands, what the call is doing (or the words heard
+/// so far: the only transcript), the fix of a failed stage, Stop talking, Mute, End.
+fn call_bar_part(b: &mut Build, v: &View) {
+    let call = &v.chat.call;
+    let r = call_bar();
+    b.shape(Shape::Cap { r, rad: 20.0, fill: Fill::Glass });
+    // Five bands, the middle tallest; still at rest or with animations off.
+    let level = if v.motion { call.level.clamp(0.0, 1.0) } else { 0.0 };
+    for (i, shape) in [0.55f32, 0.8, 1.0, 0.8, 0.55].iter().enumerate() {
+        let hgt = 3.0 + 15.0 * (0.18 + level * shape * 0.82) * shape;
+        b.shape(Shape::Cap { r: Rect { x: r.x + 14.0 + i as f32 * 6.0, y: r.y + (r.h - hgt) / 2.0, w: 3.0, h: hgt }, rad: 1.5, fill: Fill::Green(false) });
+    }
+    // The buttons from the far end, then the words in what is left.
+    let mut right = r.x + r.w - 6.0;
+    let end = Rect { x: right - 28.0, y: r.y + 6.0, w: 28.0, h: 28.0 };
+    b.shape(Shape::Cap { r: end, rad: 14.0, fill: Fill::End(v.hover == Some(&Act::EndCall)) });
+    b.text(TextSpec::plain("\u{E711}", Style::Icon, 0.0, false), end.x + 7.0, end.y + 7.0, Ink::Error, None);
+    b.button(end, Act::EndCall, &t("End the call"));
+    right = end.x - 6.0;
+    let muted = call.state == Some(crate::native_island::call::voice::CallState::Muted);
+    let mute = Rect { x: right - 28.0, ..end };
+    b.shape(Shape::Cap { r: mute, rad: 14.0, fill: if muted { Fill::Accent(v.hover == Some(&Act::Mute)) } else { Fill::Quiet(v.hover == Some(&Act::Mute)) } });
+    b.text(TextSpec::plain("\u{E720}", Style::Icon, 0.0, false), mute.x + 7.0, mute.y + 7.0, if muted { Ink::OnAccent } else { Ink::Fg3 }, None);
+    b.button(mute, Act::Mute, &t(if muted { "Unmute" } else { "Mute" }));
+    right = mute.x - 6.0;
+    let mut chips: Vec<(String, Act)> = Vec::new();
+    if let Some(fix) = call.fix.filter(|_| call.state == Some(crate::native_island::call::voice::CallState::Error)) {
+        chips.push((fix.label(), Act::CallFix));
+    }
+    if call.speaking {
+        chips.push((t("Stop talking"), Act::Interrupt));
+    }
+    for (label, act) in chips {
+        let w = b.m.size(&TextSpec::plain(&label, Style::SmallBold, 0.0, b.rtl)).0 + 24.0;
+        right -= w;
+        b.labelled(right, r.y + 7.0, &label, None, act, Fill::Quiet(false), v.hover);
+        right -= 6.0;
+    }
+    let x = r.x + 14.0 + 5.0 * 6.0 + 8.0;
+    let quoted = call.state == Some(crate::native_island::call::voice::CallState::Listening) && !call.text.is_empty() && call.text != t("Listening…");
+    let words = if quoted { format!("\u{201C}{}\u{201D}", call.text) } else { call.text.clone() };
+    let spec = TextSpec::plain(&words, Style::Small, (right - x).max(40.0), b.rtl);
+    let (_, th) = b.m.size(&spec);
+    b.text(spec, x, r.y + (r.h - th) / 2.0, Ink::Fg1, Some(Rect { x, y: r.y, w: (right - x).max(40.0), h: r.h }));
 }
 
 /// One answer of his at `y`: its capsule, its blocks, a tool's question, his
@@ -749,7 +861,7 @@ pub mod tests {
     }
 
     pub fn view<'a>(chat: &'a Chat, rtl: bool, scroll: &'a HashMap<usize, f32>, providers: &'a [(&'static str, String, u32)]) -> View<'a> {
-        View { chat, rtl, model: ("claude-opus-5", 0xE07950), providers, provider: "anthropic", current_model: "claude-opus-5", scroll: 0.0, code_scroll: scroll, hover: None }
+        View { chat, rtl, model: ("claude-opus-5", 0xE07950), providers, provider: "anthropic", current_model: "claude-opus-5", scroll: 0.0, code_scroll: scroll, hover: None, motion: true }
     }
 
     fn caps(f: &Frame, fill: Fill) -> Vec<Rect> {
@@ -922,5 +1034,94 @@ pub mod tests {
         for (r, _) in &f.regions {
             assert!(r.y >= 0.0 && r.y + r.h <= H + 0.01);
         }
+    }
+
+    fn on_call(state: crate::native_island::call::voice::CallState, text: &str, speaking: bool) -> Chat {
+        let mut chat = Chat::default();
+        chat.messages = vec![Message::mine("Can you change the app live?"), Message::reply("I can't do that yet.")];
+        chat.call = crate::native_island::call::CallBar { state: Some(state), text: text.into(), level: 0.5, secs: 61, speaking, ..Default::default() };
+        chat
+    }
+
+    fn acts(f: &Frame) -> Vec<Act> {
+        f.buttons.iter().map(|(_, a)| a.clone()).collect()
+    }
+
+    // The web fixes (docs/ui/capsules/call/): the pill in the top bar in the model
+    // chip's place, the words heard only in the call bar, messages under the floating bar.
+    #[test]
+    fn on_a_call_its_pill_takes_the_model_chips_place_and_the_call_bar_floats_above_the_field() {
+        use crate::native_island::call::voice::CallState;
+        let scroll = HashMap::new();
+        let chat = on_call(CallState::Listening, "mainly some simple changes", false);
+        let f = frame(&view(&chat, false, &scroll, &[]), &mut Fake);
+        let a = acts(&f);
+        assert!(!a.contains(&Act::ModelButton), "no model chip on a call");
+        assert!(f.nodes.iter().any(|n| matches!(n, Node::Text(t, _) if t == "Talking with Groovy 1:01")));
+        assert_eq!(caps(&f, Fill::CallPill).len(), 1);
+        let pill = caps(&f, Fill::CallPill)[0];
+        assert!(pill.y < log().y, "the pill is in the top bar");
+        for act in [Act::EndCall, Act::Mute, Act::Call] {
+            assert!(a.contains(&act), "{act:?}");
+        }
+        assert!(!a.contains(&Act::Dictate), "no dictation on a call");
+        assert!(!a.contains(&Act::Interrupt), "Stop talking only while he speaks");
+        // The words heard are in the call bar, quoted, and only there.
+        let heard: Vec<_> = f.texts.iter().filter(|p| p.spec.text().contains("mainly some simple changes")).collect();
+        assert_eq!(heard.len(), 1);
+        let bar = call_bar();
+        assert!(heard[0].y >= bar.y && heard[0].y < bar.y + bar.h);
+        assert!(heard[0].spec.text().starts_with('\u{201C}'));
+        // It floats over the conversation's end, above the input; the latest can scroll clear of it.
+        assert!(bar.y + bar.h <= super::bar().y && bar.y > log().y);
+        let off = frame(&view(&Chat { call: Default::default(), ..chat.clone() }, false, &scroll, &[]), &mut Fake);
+        assert!((f.content_h - off.content_h - (bar.h + GAP)).abs() < 0.01);
+        // No dark panel: the bar is a glass capsule like the others.
+        assert!(caps(&f, Fill::Glass).contains(&bar));
+    }
+
+    #[test]
+    fn speaking_shows_stop_talking_a_failed_stage_its_fix_and_arabic_mirrors_it() {
+        use crate::native_island::call::voice::{CallState, Fix};
+        let scroll = HashMap::new();
+        let f = frame(&view(&on_call(CallState::Speaking, "Speaking\u{2026}", true), false, &scroll, &[]), &mut Fake);
+        assert!(acts(&f).contains(&Act::Interrupt));
+        let mut failed = on_call(CallState::Error, "Calls need the speech model.", false);
+        failed.call.fix = Some(Fix::Speech);
+        let f = frame(&view(&failed, false, &scroll, &[]), &mut Fake);
+        assert!(acts(&f).contains(&Act::CallFix));
+        assert!(f.nodes.iter().any(|n| matches!(n, Node::Button(t, _, Act::CallFix) if t == "Download speech model")));
+        // Right to left: End is at the near (left) end, the pill at the right.
+        let ltr = frame(&view(&on_call(CallState::Listening, "x", false), false, &scroll, &[]), &mut Fake);
+        let rtl = frame(&view(&on_call(CallState::Listening, "x", false), true, &scroll, &[]), &mut Fake);
+        let end = |f: &Frame| f.buttons.iter().find(|(_, a)| *a == Act::EndCall).unwrap().0;
+        assert!((end(&ltr).x + end(&ltr).w / 2.0 + end(&rtl).x + end(&rtl).w / 2.0 - W).abs() < 0.01);
+        let p = caps(&rtl, Fill::CallPill)[0];
+        assert!(p.x + p.w / 2.0 > W / 2.0 && p.x + p.w > W - PAD - 7.0, "the pill starts at the right");
+    }
+
+    #[test]
+    fn off_a_call_the_bar_has_dictate_and_call_and_every_button_has_a_name() {
+        let scroll = HashMap::new();
+        let mut chat = Chat::default();
+        let f = frame(&view(&chat, false, &scroll, &[]), &mut Fake);
+        assert!(acts(&f).contains(&Act::Dictate) && acts(&f).contains(&Act::Call));
+        assert!(caps(&f, Fill::CallPill).is_empty());
+        let named = |f: &Frame, act: Act| f.nodes.iter().find_map(|n| if let Node::Button(t, _, a) = n { (*a == act).then(|| t.clone()) } else { None });
+        assert_eq!(named(&f, Act::Dictate).as_deref(), Some("Dictate"));
+        assert_eq!(named(&f, Act::Call).as_deref(), Some("Call"));
+        chat.call.dictating = true;
+        let f = frame(&view(&chat, false, &scroll, &[]), &mut Fake);
+        assert_eq!(named(&f, Act::Dictate).as_deref(), Some("Stop dictating"));
+        // The field leaves room for both buttons.
+        assert!(field().x + field().w <= dictate_button().x);
+        // Animations off: the bands stand still whatever the level.
+        let c = on_call(crate::native_island::call::voice::CallState::Listening, "x", false);
+        let still = View { motion: false, ..view(&c, false, &scroll, &[]) };
+        let a = frame(&still, &mut Fake);
+        let mut c2 = c.clone();
+        c2.call.level = 1.0;
+        let b = frame(&View { motion: false, ..view(&c2, false, &scroll, &[]) }, &mut Fake);
+        assert_eq!(caps(&a, Fill::Green(false)), caps(&b, Fill::Green(false)));
     }
 }

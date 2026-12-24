@@ -11,6 +11,7 @@
 // the pill comes back (`Handoff`). Events that ask for the user open it the
 // same way, and are delivered once its page has drawn.
 
+pub mod call;
 pub mod chat;
 pub mod draw;
 pub mod home;
