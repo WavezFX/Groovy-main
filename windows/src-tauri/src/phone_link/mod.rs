@@ -18,7 +18,7 @@ mod admission;
 mod chat;
 mod chat_backend;
 mod discovery;
-mod hub;
+pub mod hub;
 #[cfg(test)]
 mod interop;
 pub mod pairing;
@@ -70,6 +70,9 @@ impl Host for TauriHost {
         let map: std::collections::HashMap<String, serde_json::Value> = answers.clone().into_iter().collect();
         pipe::answer_question(&self.app, request_id, &map);
         let _ = self.app.emit_to(island::WINDOW_LABEL, "phone-link-decided", request_id.to_string());
+        // The native approval card, if it is the one up, goes too.
+        #[cfg(windows)]
+        crate::native_island::sheet::answered_elsewhere(&self.app, request_id);
     }
 
     fn decide(&self, request_id: &str, allow: bool) {
@@ -79,6 +82,9 @@ impl Host for TauriHost {
         pipe::answer(&self.app, request_id, word);
         // The card on the island closes; it was answered elsewhere.
         let _ = self.app.emit_to(island::WINDOW_LABEL, "phone-link-decided", request_id.to_string());
+        // The native approval card, if it is the one up, goes too.
+        #[cfg(windows)]
+        crate::native_island::sheet::answered_elsewhere(&self.app, request_id);
     }
 }
 
@@ -891,6 +897,24 @@ pub fn phone_link_publish(window: WebviewWindow, link: State<Lazy>, sessions: Ve
     let Some(link) = link.made().filter(|l| l.running.lock().unwrap().is_some()) else { return Ok(()) };
     link.hub.publish(sessions, approval, server::now_ms());
     Ok(())
+}
+
+/// The native approval card's copy for the phones (what the web island's phone-link.ts publishes
+/// while its card is up): the request, or None once it is answered or withdrawn. The sessions
+/// already on the phones are kept as they are (the hub's last list), only the approval changes.
+#[cfg(windows)]
+pub fn publish_approval_native(app: &AppHandle, approval: Option<ApprovalIn>) {
+    let link = app.state::<Lazy>();
+    let Some(link) = link.made().filter(|l| l.running.lock().unwrap().is_some()) else { return };
+    link.hub.publish_approval(approval, server::now_ms());
+}
+
+/// The native question card's copy for the phones that can answer (phone-link.ts's publishQuestion).
+#[cfg(windows)]
+pub fn publish_question_native(app: &AppHandle, question: Option<hub::QuestionIn>) {
+    let link = app.state::<Lazy>();
+    let Some(link) = link.made().filter(|l| l.running.lock().unwrap().is_some()) else { return };
+    link.hub.publish_question(question, server::now_ms());
 }
 
 /// The app is quitting: withdraw the announcement so phones forget this computer at once.

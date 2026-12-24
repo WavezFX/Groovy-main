@@ -220,6 +220,16 @@ impl Approvals {
         vec![Effect::Decide(p.request_id, if allow { "allow" } else { "deny" }), Effect::Drop]
     }
 
+    /// Answered on the phone (phone_link's decide or answer, which told the relay itself): the
+    /// card goes and nothing is sent again.
+    pub fn answered_elsewhere(&mut self, id: &str) -> Vec<Effect> {
+        if self.pending.as_ref().is_none_or(|p| p.request_id != id) {
+            return vec![];
+        }
+        self.pending = None;
+        vec![Effect::Drop]
+    }
+
     /// "Answer in terminal": released without a decision.
     pub fn terminal(&mut self) -> Vec<Effect> {
         let Some(p) = self.pending.take() else { return vec![] };
@@ -360,6 +370,16 @@ mod tests {
         assert_eq!(ask(&mut a, "r2", json!({ "tool_name": "Bash", "tool_input": { "command": "ls" } }), 1), [Effect::Decline("r2".into())]);
         assert_eq!(a.pending.as_ref().unwrap().request_id, "r1");
         assert_eq!(a.pending.as_ref().unwrap().tool, "Write");
+    }
+
+    #[test]
+    fn a_request_answered_on_the_phone_takes_the_card_down_without_answering_again() {
+        let mut a = Approvals::default();
+        ask(&mut a, "r1", json!({ "tool_name": "Bash", "tool_input": { "command": "ls" } }), 0);
+        assert_eq!(a.answered_elsewhere("other"), vec![], "not this card");
+        assert_eq!(a.answered_elsewhere("r1"), vec![Effect::Drop]);
+        assert!(a.pending.is_none());
+        assert_eq!(a.answered_elsewhere("r1"), vec![]);
     }
 
     #[test]

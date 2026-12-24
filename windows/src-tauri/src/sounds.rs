@@ -41,6 +41,12 @@ pub fn custom_sounds(names: Vec<String>) -> Vec<String> {
     names.into_iter().filter(|n| custom_file(&dir, n).is_some()).collect()
 }
 
+/// The user's own file for `name`, if there is one (the native island plays it itself).
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn custom_bytes(name: &str) -> Option<Vec<u8>> {
+    std::fs::read(custom_file(&folder(), name)?).ok()
+}
+
 /// The bytes of the user's file for `name`, sent as they are.
 #[tauri::command]
 pub fn custom_sound(name: String) -> Result<tauri::ipc::Response, String> {

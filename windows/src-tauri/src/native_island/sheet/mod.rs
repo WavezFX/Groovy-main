@@ -18,7 +18,7 @@ pub mod view;
 pub mod win;
 
 #[cfg(windows)]
-pub use os::{close_for_web, hand_to_web, notice, reopen, start};
+pub use os::{answered_elsewhere, close_for_web, hand_to_web, notice, reopen, start};
 #[cfg(all(windows, feature = "ci"))]
 pub use os::ci_demo;
 
@@ -133,6 +133,66 @@ mod os {
         }
     }
 
+    /// The request the sound and the phones' copy were last made for (a card that changes, a
+    /// question's next page, is not a new one).
+    static ANNOUNCED: Mutex<Option<String>> = Mutex::new(None);
+
+    /// A card came up: its sound (hooks.ts's Sound.play(view)) and its copy for the phones
+    /// (phone-link.ts: an approval to every phone, a question to those that can answer), once.
+    fn announce(app: &AppHandle) {
+        let Some(p) = APPROVALS.lock().unwrap().pending.clone() else { return };
+        let mut last = ANNOUNCED.lock().unwrap();
+        if last.as_deref() == Some(p.request_id.as_str()) {
+            return;
+        }
+        *last = Some(p.request_id.clone());
+        drop(last);
+        crate::native_island::sound::play(app, if p.questions.is_some() { "question" } else { "approval" });
+        match &p.questions {
+            None => {
+                // phone-link.ts's bareCommand: the tool is sent apart.
+                let prefix = format!("{} · ", p.tool);
+                let command = p.command.strip_prefix(&prefix).unwrap_or(&p.command).to_string();
+                let a = crate::phone_link::hub::ApprovalIn { request_id: p.request_id, session_id: p.session_id, pill_id: p.pill_id, tool: p.tool, command };
+                crate::phone_link::publish_approval_native(app, Some(a));
+            }
+            Some(qs) => {
+                let questions = qs
+                    .iter()
+                    .map(|q| crate::phone_link::hub::QuestionItemIn {
+                        question: q.question.clone(),
+                        options: q.options.iter().map(|(label, description)| crate::phone_link::hub::OptionIn { label: label.clone(), description: description.clone() }).collect(),
+                        multi_select: q.multi,
+                    })
+                    .collect();
+                let q = crate::phone_link::hub::QuestionIn { request_id: p.request_id, session_id: p.session_id, pill_id: p.pill_id, questions };
+                crate::phone_link::publish_question_native(app, Some(q));
+            }
+        }
+        crate::log::line("native sheet: the card's sound and its copy for the phones".to_string());
+    }
+
+    /// The card went: the phones' copy is taken back.
+    fn unannounce(app: &AppHandle) {
+        if ANNOUNCED.lock().unwrap().take().is_some() {
+            crate::phone_link::publish_approval_native(app, None);
+            crate::phone_link::publish_question_native(app, None);
+        }
+    }
+
+    /// The phone answered (phone_link's decide / answer): the card it answered goes.
+    pub fn answered_elsewhere(app: &AppHandle, id: &str) {
+        let (app, id) = (app.clone(), id.to_string());
+        let a = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            let effects = APPROVALS.lock().unwrap().answered_elsewhere(&id);
+            if !effects.is_empty() {
+                crate::log::line("native sheet: answered on the phone".to_string());
+            }
+            apply(&a, effects);
+        });
+    }
+
     /// Something else takes the place (the web island opens): every sheet goes.
     pub fn close_for_web() {
         close_sheet("the web island opens");
@@ -233,8 +293,10 @@ mod os {
                         continue;
                     }
                     arm_timeout(app);
+                    announce(app);
                 }
                 Effect::Drop => {
+                    unannounce(app);
                     if matches!(win::kind(), Some(Kind::Approval | Kind::Question)) {
                         close_sheet("answered or withdrawn");
                     }

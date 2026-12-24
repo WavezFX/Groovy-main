@@ -522,7 +522,20 @@ impl Hub {
             broadcast_sessions(&mut inner);
         }
 
-        // The pending request: a new one replaces the old, none retracts it.
+        set_approval(&mut inner, approval, now);
+    }
+
+    /// Only the pending request (the native approval card's copy): the sessions are left as they are.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub fn publish_approval(&self, approval: Option<ApprovalIn>, now: u64) {
+        let mut inner = self.inner.lock().unwrap();
+        set_approval(&mut inner, approval, now);
+    }
+}
+
+/// The pending request: a new one replaces the old, none retracts it.
+fn set_approval(inner: &mut Inner, approval: Option<ApprovalIn>, now: u64) {
+    {
         let same = match (&inner.approval, &approval) {
             (Some(a), Some(b)) => a.request_id == b.request_id,
             (None, None) => true,
@@ -533,7 +546,7 @@ impl Hub {
         }
         if let Some(old) = inner.approval.take() {
             let line = resolved_line(&old.fingerprint);
-            broadcast(&mut inner, &line);
+            broadcast(inner, &line);
         }
         if let Some(a) = approval.filter(|a| !a.request_id.is_empty()) {
             let tool = clip(&a.tool, 64);
@@ -550,9 +563,12 @@ impl Hub {
             };
             let line = approval_line(&approval);
             inner.approval = Some(approval);
-            broadcast(&mut inner, &line);
+            broadcast(inner, &line);
         }
     }
+}
+
+impl Hub {
 
     /// Registers a connection that has authenticated. The returned lines bring it
     /// up to date: the sessions, then the request still waiting, if any.
