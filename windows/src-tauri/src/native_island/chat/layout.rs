@@ -484,7 +484,6 @@ pub fn frame(v: &View, m: &mut dyn Measure) -> Frame {
         let pill = Rect { x: h.x + 6.0, y: h.y + 5.0, w: tw + 23.0 + 8.0 + 24.0, h: 28.0 };
         b.shape(Shape::Cap { r: pill, rad: 14.0, fill: Fill::CallPill });
         b.shape(Shape::Cap { r: Rect { x: pill.x + 10.0, y: pill.y + 11.0, w: 7.0, h: 7.0 }, rad: 3.5, fill: Fill::Green(false) });
-        b.f.nodes.push(Node::Text(words.clone(), mirror(pill, rtl)));
         b.text(spec, pill.x + 23.0, pill.y + (28.0 - th) / 2.0, Ink::Fg1, None);
         let wave = Rect { x: pill.x + pill.w - 26.0, y: pill.y + 3.0, w: 22.0, h: 22.0 };
         b.shape(Shape::Cap { r: wave, rad: 11.0, fill: Fill::Green(true) });

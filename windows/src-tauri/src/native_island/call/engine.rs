@@ -199,9 +199,9 @@ fn run(app: &AppHandle, mode: Mode, tx: mpsc::Sender<Cmd>, rx: mpsc::Receiver<Cm
     if mode == Mode::Call {
         crate::calls::voice_call_active(app.clone(), true);
         c.event(CallEvent::Start);
-        crate::log::voice(format!("native call started (brain {}, speech {})", c.brain, if c.speak { "on" } else { "off" }));
+        crate::log::line(format!("native call started (brain {}, speech {})", c.brain, if c.speak { "on" } else { "off" }));
     } else {
-        crate::log::voice("native dictation started");
+        crate::log::line("native dictation started");
     }
     c.draw();
     let mic = match open_mic(app, tx.clone()) {
@@ -400,9 +400,9 @@ fn run(app: &AppHandle, mode: Mode, tx: mpsc::Sender<Cmd>, rx: mpsc::Receiver<Cm
                 }
             });
         }
-        crate::log::voice(format!("native call ended after {} s", c.began.elapsed().as_secs()));
+        crate::log::line(format!("native call ended after {} s", c.began.elapsed().as_secs()));
     } else {
-        crate::log::voice("native dictation ended");
+        crate::log::line("native dictation ended");
     }
     chat::set_call(app, CallBar::default());
 }
