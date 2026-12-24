@@ -1040,10 +1040,6 @@ body.hub-window.closing #hub {
   outline: 2px solid var(--hub-accent);
   outline-offset: 1px;
 }
-@keyframes hub-unfold {
-  from { opacity: 0; transform: translateY(-4px); }
-  to { opacity: 1; transform: none; }
-}
 .hub-search-box { position: relative; margin: 6px 0 4px; }
 .hub-search {
   width: 100%;
@@ -1767,7 +1763,6 @@ section.hub-w > .hub-w-looks { background: var(--v2-card); padding: 4px; }
 .hub-i-island.pill { margin-top: 10px; border-radius: 32px; corner-shape: superellipse(1.5); }
 .hub-i-shape { display: inline-flex; align-items: center; gap: 6px; }
 .hub-i-shape svg { flex: none; }
-.hub-i-face { width: 54px; height: 54px; flex: none; display: grid; place-items: center; border-radius: 14px; background: rgba(255,255,255,.08); }
 .hub-i-words { display: flex; flex-direction: column; gap: 2px; min-width: 150px; margin-right: 14px; }
 .hub-i-up { font: 700 10px var(--font); letter-spacing: .08em; text-transform: uppercase; color: var(--hub-accent, #46EB78); }
 .hub-i-words .hub-b-name { color: #fff; }
@@ -1780,12 +1775,9 @@ section.hub-w > .hub-w-looks { background: var(--v2-card); padding: 4px; }
 button.hub-i-tile { width: 100%; min-width: 0; margin: 0; display: flex; flex-direction: column; align-items: flex-start; justify-content: space-between; gap: 10px; height: 70px; padding: 11px;
   border-radius: 12px; border: 1px solid var(--v2-edge); background: var(--v2-btn); color: var(--hub-text); font: 600 13px var(--font); text-align: left; cursor: pointer; }
 button.hub-i-tile:not(.on) { background: transparent; border-style: dashed; color: var(--hub-secondary); }
-.hub-i-tile:not(.on) .hub-i-swatch { opacity: .45; }
 .hub-i-tile:disabled { cursor: default; }
 .hub-i-tile:focus-visible { outline: 2px solid var(--hub-accent, #46EB78); outline-offset: 2px; }
-.hub-i-swatch { width: 18px; height: 18px; border-radius: 5px; }
 .hub-i-name { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.hub-i-gap { margin-top: 12px; }
 .hub-i-account { display: flex; align-items: center; gap: 14px; min-height: 56px; padding: 0 16px; }
 .hub-i-minis { display: flex; flex-direction: column; gap: 6px; align-items: flex-end; }
 .hub-i-minis label { display: flex; align-items: center; gap: 10px; font-size: 12px; }
@@ -1917,9 +1909,6 @@ div.hub-i-tile[draggable="true"] { cursor: grab; }
 }
 /* Round 3H item 3: the growth clock in words, and what grows him. */
 .hub-w-clock, .hub-w-clock-today { min-height: 1.3em; }
-.hub-w-rule-row { display: flex; flex-direction: column; gap: 6px; }
-.hub-w-rule { align-self: flex-start; max-width: 100%; }
-.hub-w-rule button { height: 30px; padding: 0 12px; font-size: 12.5px; }
 
 /* ── Settings → Skills and Permissions (owner, 2 Dec) ───────────────────── */
 .hub-skills-panel { display: flex; flex-direction: column; gap: 12px; }

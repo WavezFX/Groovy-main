@@ -4,6 +4,51 @@ Status words used below: **implemented** (code merged, unit-tested),
 **CI-verified** (built and smoke-tested on a Windows runner), **unverified**
 (written, not exercised end to end yet).
 
+## Unreleased — repository clean-up (9–12 Dec 2026, branch `groovy-ai-cleanup`)
+
+No feature removed. What went, one line each with the reason (everything stays in git history):
+
+- `FIXES_ROUND1.md`: every item ticked in WORK_QUEUE.md (in git history)
+- `FIXES_ROUND2.md`: every item ticked in WORK_QUEUE.md (in git history)
+- `FIXES_ROUND3.md`: every item ticked in WORK_QUEUE.md (in git history)
+- `FIXES_ROUND3B.md`: every item ticked in WORK_QUEUE.md (in git history)
+- `FIXES_ROUND3C.md`: every item ticked in WORK_QUEUE.md (in git history)
+- `FIXES_ROUND3E.md`: every item ticked in WORK_QUEUE.md (in git history)
+- `FIXES_ROUND3F.md`: every item ticked in WORK_QUEUE.md (in git history)
+- `FIXES_ROUND3G.md`: every item ticked in WORK_QUEUE.md (in git history)
+- `FIXES_ROUND3H.md`: every item ticked in WORK_QUEUE.md (in git history)
+- `FIXES_ROUND3I.md`: every item ticked in WORK_QUEUE.md (in git history)
+- `FIXES_ROUND3K.md`: every item ticked in WORK_QUEUE.md (in git history)
+- `FIXES_ROUND3L.md`: every item ticked in WORK_QUEUE.md (in git history)
+- `FIXES_ROUND3M.md`: every item ticked in WORK_QUEUE.md (in git history)
+- `FIXES_ROUND4.md`: every item ticked in WORK_QUEUE.md (in git history)
+- `FIXES_ROUND4C.md`: every item ticked in WORK_QUEUE.md (in git history)
+- `FIXES_ROUND5.md`: every item ticked in WORK_QUEUE.md (in git history)
+- `FIXES_ROUND6.md`: every item ticked in WORK_QUEUE.md (in git history)
+- `FIXES_ROUND7.md`: every item ticked in WORK_QUEUE.md (in git history)
+- `FIXES_ROUND8.md`: every item ticked in WORK_QUEUE.md (in git history)
+- `docs/prompts/NEXT_OPUS.md`, `docs/prompts/NEXT_SONNET_4.md`: session prompts for finished rounds
+- `docs/plans/DISCORD.md`, `docs/plans/MESSAGING.md`: plans for rounds 6 and 7, both done
+- `docs/design/island-round3/built/*.png` (7 files, 2.6 MB): 16 Oct renders, nothing current links them
+- STATUS.md: finished sections condensed into a History table with commit refs (703 to 420 lines); WORK_QUEUE.md: done rounds one line each with commits (252 to 98 lines)
+- TS (knip with the four HTML entries): 4 dead exports removed (`FROST_HAZE`, `easeOutCubic`, `accountPill` and its two strings, `lookPending` and its write-only flag); knip found no unused file or dependency
+- CSS: 8 rules whose classes nothing builds (`.audit-row` x3, `.home-music-ctl`, `.hub-i-face`, `.hub-i-swatch` x2, `.hub-i-gap`, `.hub-w-rule*` x3), the unused `hub-unfold` keyframes and `--cyan/--indigo/--pink` colours
+- i18n: 214 of the Mac catalog's 419 strings (`src/i18n/strings.json`) that no Windows code, test or script names, in all ten languages; `extra.json` was already exact (its test fails on an unused key)
+- Rust/Tauri: 19 Bridge wrappers nothing calls (`quit`, `musicPlaylistRename`, the 17 `studio*` ones the Studio window bypasses with its own `invoke`) and their 5 types. Three registered commands no window's capability allows (`quit_app`, `music_playlist_rename`, `studio_remove_workspace`) stay for now: removing them means editing `lib.rs`, which the native-UI branch (`groovy-ai-rust-stage1`) is changing. cargo machete: no unused crate; every other `allow(dead_code)` is per-platform, test-only or the router plugin slot (round 4D, open) and stays; every dependency feature is used
+- After merging phase2 (`436e056`, 12 Dec): knip found 3 more (`spring`, `atRest` in `mochi/motion.ts`; `strokePath` and its `StrokeName` type); CSS: the old `.cc` grid with `--nav-w`, and `--dim-5`; i18n: two more Mac strings (`Ask me anything…`, `Continue…`); STATUS.md: eight finished phase2 sections one line each in History (459 to 381 lines). Every earlier removal re-checked against phase2's code: none is used again.
+- Fixed on the way: the minis' `spread()` (`core/minilife.ts`) could loop forever (about 1 % of due times, a float rounding), which hung CI's front-end tests; `tests/minis.test.mjs` now seeds its random turns.
+- Kept on purpose: the round briefs with open items (3D, 3J, 3N, 4A, 4B, 4D, 4E, 4F), `HANDOVER.md` (the spec and `docs/LICENSING.md` cite it), the research notes, every script (each is used by CI, `package.json` or a doc), every font and icon the build or packaging lists, the per-platform `allow(dead_code)`s, the router plugin slot, `isCapsuleView` (kept for its `State` import), the capsule design tokens in `tokens.css` nothing reads yet (`--r-card`, `--s-7`, `--t-display`… a tested scale) and the docs pictures.
+
+| Measure | Before (phase2 `436e056`) | After |
+|---|---|---|
+| Island JS / CSS (`vite build`) | 249,378 / 80,272 B | 249,346 / 80,119 B |
+| Settings JS / CSS | 130,844 / 74,100 B | 130,844 / 73,024 B |
+| All page assets (incl. the ten language chunks) | 3,783,569 B | 3,599,900 B |
+| Translation strings (Mac catalog + Windows) | 419 + 2,203 | 203 + 2,203 |
+| Lines of TS / Rust / CSS (non-blank, `windows/`) | 39,970 / 73,499 / 7,682 | 39,909 / 73,499 / 7,641 |
+| Markdown files / lines | 68 / 7,615 | 45 / 5,251 |
+| `groovy.exe`, Setup, MSI (Windows CI) | 37,133,312 / 11,823,857 / 16,109,568 B (build 48843488335) | 36,944,896 / 11,759,273 / 16,023,552 B (build 48961135141) |
+
 ## 0.6.0 — Groovy AI
 
 ### Phase 1 — stabilisation and Windows build

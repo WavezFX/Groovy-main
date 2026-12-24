@@ -69,9 +69,9 @@ impl Kind {
         }
     }
 
-    /// The other helper asked for this one's pages while it was busy: it hands
-    /// them back as soon as its job is done (`release_after_work`).
-    fn pending(self) -> &'static AtomicBool {
+    /// The other helper wanted this one's pages back while this one was busy:
+    /// it hands them back as soon as its request is answered (see `release_other`).
+    fn wanted(self) -> &'static AtomicBool {
         static STT: AtomicBool = AtomicBool::new(false);
         static TTS: AtomicBool = AtomicBool::new(false);
         match self {
@@ -300,30 +300,98 @@ fn mb(v: Option<f64>) -> String {
     v.map_or("?".into(), |v| format!("{v:.1}"))
 }
 
-/// Listen → release → speak: before `kind` works, the other helper, if it is
-/// running and idle, gives its working set back. A busy one (its lock is held,
-/// e.g. dictation while a call's voice speaks) finishes its job first and then
-/// hands its pages back (`pending`; the 310 MB peak of build 48859120515 was a
-/// dictation that ended while the call's voice worked, its 134 MB kept). Once per idle spell.
+/// How long the one about to work waits for a busy other (a transcription
+/// still finishing as the voice starts) before leaving the release to it.
+const RELEASE_WAIT: Duration = Duration::from_millis(1500);
+
+/// What `release_with` did.
+#[derive(Debug, PartialEq, Eq)]
+enum Release {
+    /// Nothing to release: not running, already released this idle spell.
+    Nothing,
+    /// Released now, `waited` for the other's request to finish first.
+    Now { waited: bool },
+    /// Still busy after `RELEASE_WAIT`: it releases itself when its request ends (`finish_with`).
+    Deferred,
+}
+
+/// Listen → release → speak, the protocol alone (tested without processes).
+/// Before one helper works, the other's pages go back to Windows. If the other
+/// is busy, this waits for its request to end (its lock), up to `wait`; past
+/// that, `wanted` is set and the other trims itself before it lets go of its
+/// lock (`finish_with`), so the release always happens before the two can be
+/// at their peak together. Never holds a lock of its own, so it can't deadlock
+/// with the other side doing the same.
+fn release_with<T>(
+    other: &Mutex<Option<T>>,
+    released: &AtomicBool,
+    wanted: &AtomicBool,
+    wait: Duration,
+    alive: impl Fn(&mut T) -> bool,
+    trim: impl Fn(&mut T),
+) -> Release {
+    let deadline = Instant::now() + wait;
+    let mut waited = false;
+    let mut g = loop {
+        match other.try_lock() {
+            Ok(g) => break g,
+            Err(std::sync::TryLockError::Poisoned(e)) => break e.into_inner(),
+            Err(std::sync::TryLockError::WouldBlock) => {
+                if released.load(Ordering::SeqCst) {
+                    return Release::Nothing;
+                }
+                if Instant::now() >= deadline {
+                    wanted.store(true, Ordering::SeqCst);
+                    // It may have finished between the last try and the flag: look once more.
+                    match other.try_lock() {
+                        Ok(g) => break g,
+                        Err(_) => return Release::Deferred,
+                    }
+                }
+                waited = true;
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+    };
+    wanted.store(false, Ordering::SeqCst);
+    let Some(r) = g.as_mut() else { return Release::Nothing };
+    if !alive(r) || released.swap(true, Ordering::SeqCst) {
+        return Release::Nothing;
+    }
+    trim(r);
+    Release::Now { waited }
+}
+
+/// The end of a helper's request, its lock still held: if the other one asked
+/// for its pages meanwhile, they go back now, before the lock is let go.
+fn finish_with<T>(me: &mut T, released: &AtomicBool, wanted: &AtomicBool, trim: impl Fn(&mut T)) -> bool {
+    if !wanted.swap(false, Ordering::SeqCst) {
+        return false;
+    }
+    trim(me);
+    released.store(true, Ordering::SeqCst);
+    true
+}
+
 fn release_other(kind: Kind) {
     let other = kind.other();
-    let Ok(mut g) = slot(other).try_lock() else {
-        if !other.released().load(Ordering::Relaxed) && !other.pending().swap(true, Ordering::Relaxed) {
-            crate::log::line(format!("memory: listen → release → speak: {} busy, released once its job is done (the {} works)", other.label(), kind.label()));
-        }
-        return;
-    };
-    let Some(r) = g.as_mut() else { return };
-    if r.child.try_wait().ok().flatten().is_some() || other.released().swap(true, Ordering::Relaxed) {
-        return;
-    }
-    let pid = r.child.id();
-    let before = crate::resources::ceiling::process_mb(pid);
+    let pid = slot(other).try_lock().ok().and_then(|g| g.as_ref().map(|r| r.child.id()));
+    let before = pid.and_then(crate::resources::ceiling::process_mb);
     let t = Instant::now();
-    trim_child(&r.child);
+    let done = release_with(slot(other), other.released(), other.wanted(), RELEASE_WAIT, |r: &mut Running| r.child.try_wait().ok().flatten().is_none(), |r| trim_child(&r.child));
     let ms = t.elapsed().as_millis();
-    let after = crate::resources::ceiling::process_mb(pid);
-    crate::log::line(format!("memory: listen → release → speak: {} released before the {} works: {} → {} MB in {ms} ms", other.label(), kind.label(), mb(before), mb(after)));
+    match done {
+        Release::Nothing => {}
+        Release::Now { waited } => {
+            let pid = slot(other).try_lock().ok().and_then(|g| g.as_ref().map(|r| r.child.id()));
+            let after = pid.and_then(crate::resources::ceiling::process_mb);
+            let how = if waited { ", after its request ended" } else { "" };
+            crate::log::line(format!("memory: listen → release → speak: {} released before the {} works{how}: {} → {} MB in {ms} ms", other.label(), kind.label(), mb(before), mb(after)));
+        }
+        Release::Deferred => {
+            crate::log::line(format!("memory: listen → release → speak: {} still busy after {ms} ms; it releases itself when its request ends", other.label()));
+        }
+    }
 }
 
 /// One request and its answer. A helper that has exited (idle) or died is started
@@ -342,7 +410,6 @@ fn call(kind: Kind, head: Value, body: &[u8]) -> Option<(Value, Vec<u8>)> {
         let sent = write_frame(&mut r.stdin, head.clone(), body).is_ok();
         if sent {
             if let Some(answer) = read_frame(&mut r.stdout) {
-                release_after_work(kind, r);
                 if was_released {
                     let now = crate::resources::ceiling::process_mb(r.child.id());
                     crate::log::line(format!(
@@ -353,6 +420,10 @@ fn call(kind: Kind, head: Value, body: &[u8]) -> Option<(Value, Vec<u8>)> {
                         mb(now)
                     ));
                 }
+                // The other one asked for these pages while this request ran: back now, lock still held.
+                if finish_with(r, kind.released(), kind.wanted(), |r| trim_child(&r.child)) {
+                    crate::log::line(format!("memory: listen → release → speak: {} released itself as its request ended (the {} works)", kind.label(), kind.other().label()));
+                }
                 return Some(answer);
             }
         }
@@ -362,28 +433,6 @@ fn call(kind: Kind, head: Value, body: &[u8]) -> Option<(Value, Vec<u8>)> {
         }
     }
     None
-}
-
-/// The other helper asked for this one's pages while it worked: now that the
-/// job is done, they go back to Windows if the other is still there.
-fn release_after_work(kind: Kind, r: &Running) {
-    if !after_work(kind.pending().swap(false, Ordering::Relaxed), is_running(kind.other())) {
-        return;
-    }
-    kind.released().store(true, Ordering::Relaxed);
-    let pid = r.child.id();
-    let before = crate::resources::ceiling::process_mb(pid);
-    let t = Instant::now();
-    trim_child(&r.child);
-    let ms = t.elapsed().as_millis();
-    let after = crate::resources::ceiling::process_mb(pid);
-    crate::log::line(format!("memory: listen → release → speak: {} released after its job, the {} works: {} → {} MB in {ms} ms", kind.label(), kind.other().label(), mb(before), mb(after)));
-}
-
-/// Whether a helper just done with its job hands its pages back: only if the
-/// other asked meanwhile and is still running.
-fn after_work(asked: bool, other_running: bool) -> bool {
-    asked && other_running
 }
 
 /// A helper of this kind is running (its model may be loaded).
@@ -455,19 +504,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_busy_helper_hands_its_pages_back_once_its_job_is_done_if_the_other_still_works() {
-        assert!(after_work(true, true), "dictation ended while the call's voice works: released now");
-        assert!(!after_work(true, false), "the voice is gone already: nothing to make room for");
-        assert!(!after_work(false, true), "nobody asked");
-        // Asked once: the flag is taken by the first job that ends.
-        let k = Kind::Stt;
-        k.pending().store(true, Ordering::Relaxed);
-        assert!(k.pending().swap(false, Ordering::Relaxed));
-        assert!(!k.pending().swap(false, Ordering::Relaxed));
-        assert_eq!(k.other().other(), k);
-    }
-
-    #[test]
     fn frames_and_transcripts_round_trip() {
         let mut buf = Vec::new();
         write_frame(&mut buf, json!({ "op": "parakeet" }), &float_bytes(&[0.5, -1.0])).unwrap();
@@ -478,6 +514,71 @@ mod tests {
         let back = transcript_from(&transcript_json(&t)).unwrap();
         assert_eq!(back.text, "hi there");
         assert_eq!(back.words, t.words);
+    }
+
+    /// Listen → release → speak: the release is over before the one about to
+    /// work goes on, even when the other is busy as it starts (build 50812373484:
+    /// the speech helper was mid-request, so the voice loaded beside its 135 MB).
+    #[test]
+    fn the_other_helper_is_released_before_this_one_works_even_when_busy() {
+        use std::sync::atomic::AtomicUsize;
+        use std::sync::Arc;
+        let other = Arc::new(Mutex::new(Some(0u32)));
+        let (released, wanted) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
+        let trims = Arc::new(AtomicUsize::new(0));
+        let trim = |t: &Arc<AtomicUsize>| { let t = t.clone(); move |_: &mut u32| { t.fetch_add(1, Ordering::SeqCst); } };
+
+        // Idle: released at once, and only once per idle spell.
+        assert_eq!(release_with(&other, &released, &wanted, RELEASE_WAIT, |_| true, trim(&trims)), Release::Now { waited: false });
+        assert_eq!(release_with(&other, &released, &wanted, RELEASE_WAIT, |_| true, trim(&trims)), Release::Nothing);
+        assert_eq!(trims.load(Ordering::SeqCst), 1);
+
+        // Busy for a short request: waits for it to end, then releases before returning.
+        released.store(false, Ordering::SeqCst);
+        let (busy_tx, busy_rx) = mpsc::channel();
+        let ended = Arc::new(AtomicBool::new(false));
+        let h = {
+            let (other, ended) = (other.clone(), ended.clone());
+            std::thread::spawn(move || {
+                let _g = other.lock().unwrap();
+                busy_tx.send(()).unwrap();
+                std::thread::sleep(Duration::from_millis(120));
+                ended.store(true, Ordering::SeqCst);
+            })
+        };
+        busy_rx.recv().unwrap();
+        let done = release_with(&other, &released, &wanted, RELEASE_WAIT, |_| true, trim(&trims));
+        assert_eq!(done, Release::Now { waited: true });
+        assert!(ended.load(Ordering::SeqCst), "released only after the other's request ended");
+        assert_eq!(trims.load(Ordering::SeqCst), 2, "and before this one works");
+        h.join().unwrap();
+
+        // Busy past the wait: deferred, and the other trims itself before letting go of its lock.
+        released.store(false, Ordering::SeqCst);
+        let (busy_tx, busy_rx) = mpsc::channel();
+        let (go_tx, go_rx) = mpsc::channel::<()>();
+        let h = {
+            let (other, released, wanted, trims) = (other.clone(), released.clone(), wanted.clone(), trims.clone());
+            std::thread::spawn(move || {
+                let mut g = other.lock().unwrap();
+                busy_tx.send(()).unwrap();
+                go_rx.recv().unwrap();
+                let me = g.as_mut().unwrap();
+                assert!(finish_with(me, &released, &wanted, move |_| { trims.fetch_add(1, Ordering::SeqCst); }));
+            })
+        };
+        busy_rx.recv().unwrap();
+        assert_eq!(release_with(&other, &released, &wanted, Duration::from_millis(30), |_| true, trim(&trims)), Release::Deferred);
+        assert!(wanted.load(Ordering::SeqCst));
+        go_tx.send(()).unwrap();
+        h.join().unwrap();
+        assert_eq!(trims.load(Ordering::SeqCst), 3);
+        assert!(released.load(Ordering::SeqCst) && !wanted.load(Ordering::SeqCst));
+        // A request with nobody waiting trims nothing.
+        assert!(!finish_with(&mut 0u32, &released, &wanted, |_| panic!("not wanted")));
+        // Not running (exited): nothing to release.
+        released.store(false, Ordering::SeqCst);
+        assert_eq!(release_with(&other, &released, &wanted, RELEASE_WAIT, |_| false, trim(&trims)), Release::Nothing);
     }
 
     #[test]

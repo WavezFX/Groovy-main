@@ -120,16 +120,11 @@ export function planCue(state: string, lookName: LifeLook | null | undefined, tu
 
 /** Pushes `at` later until it is at least MIN_APART_MS from every other due time. */
 export function spread(at: number, others: Iterable<number>): number {
-  const list = [...others].sort((a, b) => a - b);
-  let moved = true;
-  while (moved) {
-    moved = false;
-    for (const o of list) {
-      if (Math.abs(o - at) < MIN_APART_MS) {
-        at = o + MIN_APART_MS;
-        moved = true;
-      }
-    }
+  // One pass in order: `at` only moves later, so the times already passed stay
+  // at least MIN_APART_MS behind it. (A repeat-until-still loop never ended when
+  // rounding left `o + MIN_APART_MS - o` a hair under MIN_APART_MS.)
+  for (const o of [...others].sort((a, b) => a - b)) {
+    if (Math.abs(o - at) < MIN_APART_MS) at = o + MIN_APART_MS;
   }
   return at;
 }

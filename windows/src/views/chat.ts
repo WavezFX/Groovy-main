@@ -349,6 +349,17 @@ export function buildPrompt(onHeightChange: () => void): ViewHost {
   const face = h("div", { class: "face-slot chat-face", "aria-hidden": "true" });
   const logWrap = h("div", { class: "chat-logwrap" }, log, face);
   body.append(chipRow, logWrap, picker.el, callBar, lookRow, bar);
+  // The newest message stays whole when the log gets shorter (the call bar
+  // coming in, the island's height in a call) if it was at the bottom.
+  let atBottom = true;
+  log.addEventListener("scroll", () => {
+    atBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 4;
+  }, { passive: true });
+  if (typeof ResizeObserver !== "undefined") {
+    new ResizeObserver(() => {
+      if (atBottom) log.scrollTop = log.scrollHeight;
+    }).observe(log);
+  }
 
   const el = h("div", { class: "view chat-view" }, h("div", { class: "card wash chat-card" }, body));
   (el.querySelector(".card") as HTMLElement).style.setProperty("--wash", "var(--accent-soft)");
@@ -518,15 +529,17 @@ export function buildPrompt(onHeightChange: () => void): ViewHost {
         changedCapsules();
       }
 
-      // Leaving the chat folds the picker away.
-      if (State.view !== "prompt" && picker.isOpen) picker.close();
+      // Leaving the chat, or a call (its pill takes the model chip's place), folds the picker away.
+      if ((State.view !== "prompt" || State.voiceCall) && picker.isOpen) picker.close();
       drawModelButton();
 
       // Voice: "Groovy" heard — the field says he's listening; a spoken command
       // is asked exactly like a typed one.
-      const listening = State.voiceListening;
+      // On a call the call bar shows what he hears and says; the field stays
+      // an ordinary empty field for typing (one live transcript, not two).
+      const listening = State.voiceListening && !State.voiceCall;
       bar.classList.toggle("listening", listening);
-      bar.classList.toggle("speaking", State.voiceSpeaking);
+      bar.classList.toggle("speaking", State.voiceSpeaking && !State.voiceCall);
       callBtn.classList.toggle("on", State.voiceCall);
       callBtn.title = t(State.voiceCall ? STRINGS.hangUp : STRINGS.call);
       dictateBtn.classList.toggle("on", State.dictating);
@@ -548,7 +561,9 @@ export function buildPrompt(onHeightChange: () => void): ViewHost {
         State.dictation = null;
         input.focus();
       }
-      input.placeholder = State.voiceSpeaking
+      input.placeholder = State.voiceCall
+        ? t(STRINGS.askAnything)
+        : State.voiceSpeaking
         ? t(STRINGS.speaking)
         : listening
         ? State.voiceCaption ?? t(STRINGS.listening)

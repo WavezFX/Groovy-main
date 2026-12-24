@@ -67,6 +67,15 @@ const runFrames = () => {
   }
 };
 
+// The minis' turns are random: a seeded generator makes every run the same
+// (a few in a hundred real-random runs drew more frames than "mostly still").
+let seed = 0x9e3779b9;
+Math.random = () => {
+  seed = (seed + 0x6d2b79f5) >>> 0;
+  let x = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+  x = (x + Math.imul(x ^ (x >>> 7), 61 | x)) ^ x;
+  return ((x ^ (x >>> 14)) >>> 0) / 4294967296;
+};
 const minibots = await import("../src/mochi/minibots.ts");
 const { createMiniBot, tickMiniBots, miniBotsMoving, redrawQuietMinis, syncMiniBotStates, pruneMiniBots } = minibots;
 
@@ -111,11 +120,7 @@ test("alive: three look minis take staggered turns on one timer, draw only in sh
   const own = { set: window.setTimeout, clear: window.clearTimeout };
   window.setTimeout = (fn, ms) => { timers.set(++id, { fn, at: clock + ms }); return id; };
   window.clearTimeout = (i) => timers.delete(i);
-  // The minis' choices are random: a fixed sequence, so the count is the same on every run
-  // (unseeded, about 1 run in 8 drew a few frames over the line on CI).
-  const random = Math.random;
-  let seed = 20261224;
-  Math.random = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
+  // Math.random is seeded for the whole file (top): the count is the same on every run.
   try {
     let gate = true;
     minibots.onMiniRedraw(() => {});
@@ -179,7 +184,6 @@ test("alive: three look minis take staggered turns on one timer, draw only in sh
     still.childNodes[0].isConnected = false;
     pruneMiniBots();
   } finally {
-    Math.random = random;
     window.setTimeout = own.set;
     window.clearTimeout = own.clear;
     minibots.setMiniLife(() => false);

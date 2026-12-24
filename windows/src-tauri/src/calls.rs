@@ -149,7 +149,12 @@ fn instructions(app: &AppHandle) -> String {
         .map(|s| s.settings.lock().unwrap().assistant.name.clone())
         .filter(|n| !n.trim().is_empty())
         .unwrap_or_else(|| "Groovy".into());
-    format!("You are {name}, a friendly desktop companion, talking out loud with the user. Keep answers short and natural, one or two sentences unless asked for more.")
+    talk_instructions(&name)
+}
+
+/// An Instant voice call's instructions: who he is and what he can't do.
+pub(crate) fn talk_instructions(name: &str) -> String {
+    format!("You are {name}, a friendly desktop companion, talking out loud with the user. Keep answers short and natural, one or two sentences unless asked for more. {}", crate::chat::TALK_ONLY_NOTE)
 }
 
 /// The OpenAI Realtime answer to the page's WebRTC offer: a short-lived key

@@ -55,8 +55,6 @@ export const BRAIN_STRINGS = {
   geminiUsage: N_("Uses your Google account's Gemini usage"),
   signInPlan: N_("Sign in with your plan"),
   signIn: N_("Sign in"),
-  signedIn: N_("Signed in"),
-  keySet: N_("Key set"),
   signInDetail: N_("Opens the tool's own sign-in in your browser. No password goes through Groovy."),
   useKeyInstead: N_("Use an API key instead"),
   installWith: N_("Install it with this command, then sign in:"),
@@ -96,13 +94,6 @@ const ACCOUNTS: (Plan & { key: string; keyName: string })[] = [
   { id: "codex", letter: "X", tint: "#C9D1CD", name: BRAIN_STRINGS.chatgptSub, detail: BRAIN_STRINGS.chatgptSubDetail, usage: BRAIN_STRINGS.chatgptUsage, tool: "Codex", key: "openai", keyName: "OpenAI" },
   { id: "gemini-cli", letter: "G", tint: "#8AB4F8", name: BRAIN_STRINGS.geminiSub, detail: BRAIN_STRINGS.geminiSubDetail, usage: BRAIN_STRINGS.geminiUsage, tool: "Gemini CLI", key: "google", keyName: "Gemini" },
 ];
-
-/** The pill of a brain reachable by sign-in or key: sign-in first. */
-export function accountPill(signedIn: boolean, keySet: boolean): { status: Status; text: string } {
-  if (signedIn) return { status: "connected", text: BRAIN_STRINGS.signedIn };
-  if (keySet) return { status: "connected", text: BRAIN_STRINGS.keySet };
-  return { status: "unset", text: BRAIN_STRINGS.notSetUp };
-}
 
 /** Each brain's mark on the Brains board (Settings boards). */
 const ORBIT: Record<string, { letter: string; color: string }> = {

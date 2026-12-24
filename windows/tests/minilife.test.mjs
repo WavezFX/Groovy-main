@@ -179,3 +179,10 @@ test("spread keeps every turn apart", () => {
   assert.equal(spread(1000, [900]), 900 + MIN_APART_MS);
   assert.equal(spread(1000, [900, 1300]), 1300 + MIN_APART_MS);
 });
+
+test("spread ends when rounding leaves o + MIN_APART_MS - o a hair short (it used to spin forever)", () => {
+  const o = 1988.6043295394131;
+  assert.ok(Math.abs(o - (o + MIN_APART_MS)) < MIN_APART_MS, "the rounding case this test needs");
+  assert.equal(spread(o, [o]), o + MIN_APART_MS);
+  assert.equal(spread(o, [o - 100, o, o + 10]), o + 10 + MIN_APART_MS);
+});

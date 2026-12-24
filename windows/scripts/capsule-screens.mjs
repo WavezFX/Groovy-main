@@ -10,7 +10,10 @@
 //   - the page dots overlap a tile;
 //   - any element in the island still has a native `title` tooltip;
 //   - his face is covered in the chat (model picker open);
-//   - the drop panel is opaque.
+//   - the drop panel is opaque;
+//   - on a call: the panel comes back, the call pill is not in the top bar or
+//     overlaps it, the transcript shows in the field too, or the newest reply
+//     is cut under the bar.
 //   node scripts/capsule-screens.mjs <base url> <out dir>
 // Uses playwright-core with the installed Edge (CI) or $CHROME (elsewhere).
 
@@ -295,6 +298,85 @@ const chat = await page.evaluate(() => {
 });
 errors.push(...chat.map((b) => `chat: ${b}`));
 await page.keyboard.press("Escape");
+
+// ── 5b. A call over a long conversation (owner's photo 15) ──────────────────
+// The call's pill in the top bar in the model chip's place, what you say only
+// in the call bar (the field stays empty), the conversation scrolling under
+// the floating top bar with the newest reply whole, capsules (no panel).
+await page.evaluate(() => {
+  const { State, island } = window.groovy;
+  const said = [
+    "Can you help me tidy my downloads?",
+    "Sure. Say \"open my downloads\" and I'll open the folder, then tell me what you'd like to keep and I'll help you sort it out.",
+    "Okay, and can you change how you look?",
+    "I can't do that yet. You can pick another look in the wardrobe, from the gear in my top bar.",
+    "What's the weather like later?",
+    "I have no internet access right now, so I can't check the weather. Your weather app or a quick search will know.",
+    "Okay, are you able to make changes to the app live?",
+    "I can't do that yet: I can't change my own app or its code. I can open apps, play music, set reminders and answer questions.",
+  ];
+  State.chatHistory = said.map((content, i) => ({ id: 100 + i, role: i % 2 ? "assistant" : "user", content }));
+  State.voiceCall = true;
+  State.callState = "listening";
+  State.voiceListening = true;
+  State.voiceCaption = "\u201cOkay, yeah, fair enough. Mainly some simple basic changes that I have for you.\u201d";
+  island.alert("prompt");
+});
+await page.waitForTimeout(1600);
+await shot(join(out, "09-call.png"));
+const call = await page.evaluate(() => {
+  const bad = [];
+  const islandEl = document.getElementById("island");
+  const island = islandEl.getBoundingClientRect();
+  const bg = getComputedStyle(islandEl).backgroundColor;
+  if (!islandEl.classList.contains("caps")) bad.push("not in capsule mode during the call");
+  if (bg !== "rgba(0, 0, 0, 0)" && bg !== "transparent") bad.push(`the panel is painted during the call: ${bg}`);
+  const cap = document.querySelector(".top-cap");
+  const live = document.getElementById("live");
+  if (!live || live.hidden || !cap?.contains(live)) bad.push("the call pill is not in the top bar");
+  const lr = live?.getBoundingClientRect();
+  const over = (a, b) => a && b && a.width && b.width && a.left < b.right - 0.5 && a.right > b.left + 0.5 && a.top < b.bottom - 0.5 && a.bottom > b.top + 0.5;
+  for (const el of cap?.querySelectorAll(".tab, .model-btn, .gear, .sound") ?? []) {
+    if (over(lr, el.getBoundingClientRect())) bad.push(`the call pill overlaps ${el.className}`);
+  }
+  const cr = cap?.getBoundingClientRect();
+  if (lr && cr && (lr.left < cr.left - 0.5 || lr.right > cr.right + 0.5)) bad.push("the call pill sticks out of the top bar");
+  const input = document.querySelector(".view.on .chat-input");
+  if (input?.value) bad.push(`the field holds "${input.value}"`);
+  if (input?.placeholder.includes("fair enough")) bad.push("the field shows the transcript too");
+  const state = document.querySelector(".view.on .call-state")?.textContent ?? "";
+  if (!state.includes("fair enough")) bad.push(`the call bar doesn't show what you said ("${state}")`);
+  const log = document.querySelector(".view.on .chat-log");
+  const rows = [...(log?.querySelectorAll(".chat-row") ?? [])];
+  const last = rows[rows.length - 1]?.getBoundingClientRect();
+  const l = log?.getBoundingClientRect();
+  if (!last || !l || !cr) bad.push("no conversation");
+  else {
+    if (last.top < cr.bottom || last.bottom > l.bottom + 0.5) bad.push(`the newest reply is cut [${Math.round(last.top)}–${Math.round(last.bottom)}] (bar ends ${Math.round(cr.bottom)}, log ${Math.round(l.bottom)})`);
+    if (l.top > cr.top + 1) bad.push("the conversation does not scroll on under the top bar");
+    if (getComputedStyle(log).maskImage === "none") bad.push("no fade at the top of the conversation");
+    if (log.scrollHeight <= log.clientHeight) bad.push("the conversation is too short to scroll (test setup)");
+  }
+  void island;
+  return bad;
+});
+errors.push(...call.map((b) => `call: ${b}`));
+// Scrolled up a little: the older messages pass under the bar and fade.
+await page.evaluate(() => {
+  const log = document.querySelector(".view.on .chat-log");
+  if (log) log.scrollTop = Math.max(0, log.scrollHeight - log.clientHeight - 70);
+});
+await page.waitForTimeout(400);
+await shot(join(out, "09b-call-scrolled.png"));
+await page.evaluate(() => {
+  const { State } = window.groovy;
+  State.voiceCall = false;
+  State.callState = "idle";
+  State.voiceListening = false;
+  State.voiceCaption = null;
+  State.notify();
+});
+await page.waitForTimeout(600);
 
 // ── 6. The drop panel ──────────────────────────────────────────────────────
 await page.evaluate(() => window.groovy.island.alert("upload"));

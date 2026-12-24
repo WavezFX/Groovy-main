@@ -136,12 +136,6 @@ export function insideSquircle(px: number, py: number, w: number, h: number, rx:
   return (dx / r.rx) ** SQUIRCLE_N + (dy / r.ry) ** SQUIRCLE_N <= 1;
 }
 
-/** Cubic ease-out (the island's own, core/motion.ts). */
-export function easeOutCubic(p: number): number {
-  const x = Math.min(1, Math.max(0, p));
-  return 1 - (1 - x) ** 3;
-}
-
 /**
  * Ease-out with a small overshoot (about 2 %) and a soft landing: a stiff
  * spring's look without a spring's long tail. Starts at 0, ends at 1.
