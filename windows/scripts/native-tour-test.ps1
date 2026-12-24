@@ -14,7 +14,7 @@
 #
 # Report only: it never fails unless -FailOnWebView is passed (a flag of this
 # script's own, which the workflow does not pass), and then only when a WebView2
-# process started. Writes stage6-tour.md into -OutDir.
+# process started. Writes stage6-tour.md into -OutDir (shown again by the step after).
 #   pwsh scripts/native-tour-test.ps1 -Exe release\test\groovy.exe -OutDir native-island-shots [-FailOnWebView]
 param(
   [Parameter(Mandatory = $true)][string]$Exe,
