@@ -16,6 +16,7 @@ pub mod chat;
 pub mod draw;
 pub mod home;
 pub mod life;
+pub mod settings;
 pub mod sheet;
 pub mod tasks;
 #[cfg(windows)]

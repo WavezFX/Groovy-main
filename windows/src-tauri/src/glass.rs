@@ -272,6 +272,7 @@ fn check_native_corners(hwnd: isize) {
 }
 
 /// Posted to a native window whose blur filled its corners: draw again without it.
+#[cfg(windows)]
 pub const NATIVE_GLASS_OFF: u32 = 0x8000 + 0x47; // WM_APP + 0x47
 
 /// Turns the blur on or off as the settings and Windows say, and tells the

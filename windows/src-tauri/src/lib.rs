@@ -932,7 +932,7 @@ async fn quick_status(app: AppHandle) -> serde_json::Value {
     tauri::async_runtime::spawn_blocking(move || quick_status_now(app)).await.unwrap_or(serde_json::Value::Null)
 }
 
-fn quick_status_now(app: AppHandle) -> serde_json::Value {
+pub(crate) fn quick_status_now(app: AppHandle) -> serde_json::Value {
     let ai: Vec<serde_json::Value> = brain_ai::states().into_iter().map(|(name, state)| serde_json::json!({ "name": name, "state": state })).collect();
     serde_json::json!({
         "ai": ai,
@@ -1398,6 +1398,24 @@ pub fn show_settings_window(app: &AppHandle) {
 /// Shows the Control Centre, on `page` when given ("dictation", "notes",
 /// "assistant"…: the id of one of its sections).
 pub fn show_hub(app: &AppHandle, page: Option<&str>) {
+    // Rust UI stage 5: with the native island, Settings is native too (pages
+    // not native yet open the web Settings from there).
+    #[cfg(windows)]
+    if native_island::active() && page.is_none_or(|p| !matches!(p, "dictation" | "notes" | "insights" | "speechsetup" | "flowsettings")) {
+        let handle = app.clone();
+        let page = page.map(str::to_string);
+        let _ = app.run_on_main_thread(move || {
+            if !native_island::settings::open(&handle, page.as_deref()) {
+                show_hub_web(&handle, page.as_deref());
+            }
+        });
+        return;
+    }
+    show_hub_web(app, page);
+}
+
+/// The web Settings (the Control Centre's webview), on `page` when given.
+pub fn show_hub_web(app: &AppHandle, page: Option<&str>) {
     // One panel window besides the island (round 3D item 7).
     resources::ceiling::one_panel(app, HUB_LABEL);
     let Some(win) = app.get_webview_window(HUB_LABEL) else {
@@ -2039,6 +2057,8 @@ pub fn run() {
             // CI: the sheets' events (an approval) for the web island too, its MB beside the native card's.
             #[cfg(all(windows, feature = "ci"))]
             native_island::sheet::ci_demo(&handle);
+            #[cfg(all(windows, feature = "ci"))]
+            native_island::settings::ci_demo(&handle);
             if !native {
                 if let Some(conf) = app.config().app.windows.iter().find(|w| w.label == island::WINDOW_LABEL).cloned() {
                     // Transparent from its first frame: the window's own

@@ -1,0 +1,259 @@
+// Rust UI stage 5: Settings, natively, page by page (docs/plan/RUST_UI_MIGRATION.md
+// section 9). The Settings window (the web hub's sidebar and its pages) and the
+// island's quick settings, behind Settings → Island → "Native island (preview)".
+// model.rs says what each page shows and writes, from the same settings the web
+// Settings edits; every change goes through the same `save_settings`, so the
+// island, the tray and the web Settings (if open) follow it. Pages not native
+// yet show a line and open the web Settings on that page. view.rs lays out,
+// paints and names it; win.rs is the window, made on open, destroyed on close.
+
+#[cfg_attr(not(windows), allow(dead_code))]
+pub mod model;
+#[cfg_attr(not(windows), allow(dead_code))]
+pub mod view;
+#[cfg(windows)]
+pub mod win;
+
+#[cfg(windows)]
+pub use os::{open, quick};
+#[cfg(all(windows, feature = "ci"))]
+pub use os::ci_demo;
+
+#[cfg(windows)]
+mod os {
+    use std::rc::Rc;
+    use std::sync::Arc;
+
+    use tauri::{AppHandle, Manager};
+
+    use super::model::{self, Act, Facts};
+    use super::view::{self, Mode};
+    use super::win::{self, Config};
+    use crate::i18n::{t, tf};
+    use crate::native_island::home::paint::{accent, Backdrop, Look};
+
+    const RELEASES: &str = "https://github.com/WavezFX/Groovy-main/releases";
+
+    fn settings_json(app: &AppHandle) -> serde_json::Value {
+        let s = app.state::<crate::Shared>().settings.lock().unwrap().clone();
+        serde_json::to_value(s).unwrap_or_default()
+    }
+
+    fn look(app: &AppHandle) -> (Look, String) {
+        let s = app.state::<crate::Shared>().settings.lock().unwrap().clone();
+        (Look { blur: false, backdrop: Backdrop::parse(&s.island_backdrop), accent: accent(&s.groovy_look), palette: crate::native_island::draw::palette(&s.groovy_look) }, s.island_style)
+    }
+
+    /// Quick settings' words: views.ts's AI line and voice line, from quick_status.
+    fn facts(app: &AppHandle, quick: bool) -> Facts {
+        let mut f = Facts { version: env!("CARGO_PKG_VERSION").to_string(), ..Default::default() };
+        if !quick {
+            return f;
+        }
+        let status = crate::quick_status_now(app.clone());
+        let ai = status["ai"].as_array().cloned().unwrap_or_default();
+        let ready = ai.iter().any(|a| a["state"] == "ready");
+        let mut parts = Vec::new();
+        if !ready {
+            parts.push(t("No AI yet"));
+        }
+        for a in &ai {
+            let name = a["name"].as_str().unwrap_or("");
+            parts.push(match a["state"].as_str() {
+                Some("ready") => tf("{name} ✓ connected", &[("name", name)]),
+                Some("no key") => tf("{name}: no key", &[("name", name)]),
+                Some("on") => tf("{name}: on", &[("name", name)]),
+                _ => tf("{name}: off", &[("name", name)]),
+            });
+        }
+        f.ai_line = parts.join(" · ");
+        f.voice_line = match status["voice"].as_str() {
+            Some("fish") => t("Groovy speaks with Fish Audio."),
+            Some("kokoro") => t("Groovy speaks with Kokoro, offline."),
+            _ => t("Groovy speaks with Windows' own voice."),
+        };
+        f.wake_on = status["ok"]["on"].as_bool().unwrap_or(false);
+        f
+    }
+
+    fn build(app: &AppHandle, id: &str) -> model::Page {
+        model::page(id, &settings_json(app), &facts(app, id == "quick")).unwrap_or_else(|| model::web_page(id))
+    }
+
+    fn config(app: &AppHandle, scale: f32) -> Config {
+        let (look, style) = look(app);
+        let handle = app.clone();
+        Config { scale, rtl: crate::i18n::current() == "ar", look, style, on_act: Rc::new(move |a| on_act(&handle, a)) }
+    }
+
+    /// Opens the Settings window on `page` (the web hub's page ids), centred on
+    /// the pill's display. Main thread. False: no window (the caller opens the web one).
+    pub fn open(app: &AppHandle, page: Option<&str>) -> bool {
+        // Pages the native Settings doesn't know (the hub's Home, old links) stay web.
+        let id = match page {
+            None => "island",
+            Some(p) if p != "quick" && model::page_def(p).is_some() => p,
+            Some(_) => return false,
+        };
+        let Some((_, area, scale)) = crate::island::native_spot(app) else { return false };
+        let scale = scale as f32;
+        let p = build(app, id);
+        let (w, h) = ((view::W * scale) as f64, (view::H * scale) as f64);
+        let pos = ((area.0 + (area.2 - w) / 2.0).round() as i32, (area.1 + (area.3 - h) / 2.0).max(area.1).round() as i32);
+        let ok = win::open(config(app, scale), Mode::Full, p, model::sidebar_of(id), pos);
+        if ok {
+            crate::log::line(format!("native settings: opened on {id}{}", if model::is_native(id) { "" } else { " (web page: its button opens it there)" }));
+        }
+        ok
+    }
+
+    /// The island's quick settings with their top left at `pos` (physical px). Main thread.
+    pub fn quick(app: &AppHandle, pos: (i32, i32), scale: f32) -> bool {
+        let ok = win::open(config(app, scale), Mode::Quick, build(app, "quick"), "", pos);
+        if ok {
+            crate::log::line("native settings: quick settings opened");
+        }
+        ok
+    }
+
+    fn redraw(app: &AppHandle) {
+        if let Some(id) = win::page_id() {
+            let nav = if win::open_mode() == Some(Mode::Full) { model::sidebar_of(id) } else { "" };
+            win::show(build(app, id), nav);
+        }
+    }
+
+    /// The web Settings on `page`, the native window closed (one panel window at a time).
+    fn web(app: &AppHandle, page: &str) {
+        win::close();
+        crate::show_hub_web(app, Some(page));
+    }
+
+    fn on_act(app: &AppHandle, act: Act) {
+        match act {
+            Act::Close => {
+                let frames = win::frames();
+                win::close();
+                crate::log::line(format!("native settings: closed ({frames} frames drawn while open)"));
+            }
+            Act::Go(id) => {
+                win::show(build(app, id), model::sidebar_of(id));
+            }
+            Act::Set("wake", _) => {
+                // « Hey Groovy »: Flow's own prefs, as the web quick settings' switch.
+                let flow = app.state::<Arc<crate::flow::Flow>>();
+                let mut prefs = flow.store.lock().unwrap().prefs.clone();
+                prefs.voice = !prefs.voice;
+                crate::flow::flow_set_prefs(app.clone(), flow, prefs);
+                redraw(app);
+            }
+            Act::Set(key, value) => {
+                let mut json = settings_json(app);
+                if !model::set(&mut json, key, value.clone()) {
+                    return;
+                }
+                let Ok(next) = serde_json::from_value::<crate::settings::Settings>(json) else { return };
+                crate::log::line(format!("native settings: {key} = {value}"));
+                crate::save_settings(app.clone(), app.state::<crate::Shared>(), next);
+                if key == "/language" || key == "glass" || key == "/islandBackdrop" {
+                    // The words or the glass changed: the window is made again in them.
+                    if let Some(id) = win::page_id() {
+                        let mode = win::open_mode();
+                        win::close();
+                        if mode == Some(Mode::Full) {
+                            open(app, Some(id));
+                        }
+                    }
+                    return;
+                }
+                redraw(app);
+            }
+            Act::Press(id) => match id {
+                "web" => {
+                    let page = win::page_id().unwrap_or("island");
+                    web(app, page);
+                }
+                "releases" => crate::platform::open_url(RELEASES),
+                "sounds-folder" => crate::sounds::reveal_sounds_folder(),
+                other => {
+                    if let Some(page) = other.strip_prefix("web:") {
+                        web(app, page);
+                    } else if let Some(page) = other.strip_prefix("page:") {
+                        if win::open_mode() == Some(Mode::Full) {
+                            win::show(build(app, page), model::sidebar_of(page));
+                        } else {
+                            win::close();
+                            open(app, Some(page));
+                        }
+                    }
+                }
+            },
+        }
+    }
+
+    // ── CI ───────────────────────────────────────────────────────────────────
+
+    /// CI only (the `ci` feature): GROOVY_SETTINGS_DEMO=native opens the native
+    /// Settings 8 s after start and shows each page in turn (a "native settings
+    /// demo: <page>" line when it is drawn, 4 s each, for the screenshots), sets
+    /// the Backdrop to Solid and back through the same path a click takes, shows
+    /// the quick settings, then leaves the Settings window open on Layout & tiles
+    /// ("…: done") for its MB. =web opens the web Settings there instead.
+    #[cfg(feature = "ci")]
+    pub fn ci_demo(app: &AppHandle) {
+        let Ok(mode) = std::env::var("GROOVY_SETTINGS_DEMO") else { return };
+        let app = app.clone();
+        let _ = std::thread::Builder::new().name("groovy-settings-demo".into()).spawn(move || {
+            let main = |app: &AppHandle, f: Box<dyn FnOnce(&AppHandle) + Send>| {
+                let a = app.clone();
+                let _ = app.run_on_main_thread(move || f(&a));
+            };
+            let say = |what: &str| crate::log::line(format!("native settings demo: {what}"));
+            std::thread::sleep(std::time::Duration::from_secs(8));
+            if mode == "web" {
+                main(&app, Box::new(|a| crate::show_hub_web(a, Some("island"))));
+                say("web");
+                return;
+            }
+            if !crate::native_island::active() {
+                return;
+            }
+            main(&app, Box::new(|a| {
+                open(a, Some("island"));
+            }));
+            std::thread::sleep(std::time::Duration::from_secs(3));
+            say("island");
+            for page in ["general", "sounds", "about", "brains"] {
+                std::thread::sleep(std::time::Duration::from_secs(4));
+                main(&app, Box::new(move |a| on_act(a, Act::Go(page))));
+                std::thread::sleep(std::time::Duration::from_millis(800));
+                say(page);
+            }
+            std::thread::sleep(std::time::Duration::from_secs(4));
+            main(&app, Box::new(|a| on_act(a, Act::Go("island"))));
+            main(&app, Box::new(|a| on_act(a, Act::Set("/islandBackdrop", serde_json::json!("solid")))));
+            std::thread::sleep(std::time::Duration::from_millis(1500));
+            say("backdrop-solid");
+            std::thread::sleep(std::time::Duration::from_secs(4));
+            main(&app, Box::new(|a| on_act(a, Act::Set("/islandBackdrop", serde_json::json!("soft")))));
+            main(&app, Box::new(|a| {
+                win::close();
+                if let Some(((cx, cy), _, scale)) = crate::island::native_spot(a) {
+                    let k = scale as f32;
+                    let x = (cx - (view::QW * k) as f64 / 2.0).round() as i32;
+                    let y = (cy + 30.0 * scale).round() as i32;
+                    quick(a, (x, y), k);
+                }
+            }));
+            std::thread::sleep(std::time::Duration::from_millis(1500));
+            say("quick");
+            std::thread::sleep(std::time::Duration::from_secs(4));
+            main(&app, Box::new(|a| {
+                win::close();
+                open(a, Some("island"));
+            }));
+            std::thread::sleep(std::time::Duration::from_millis(1500));
+            say("done");
+        });
+    }
+}

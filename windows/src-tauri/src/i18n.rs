@@ -180,6 +180,12 @@ pub fn tf(key: &str, vars: &[(&str, &str)]) -> String {
     interpolate(&text, vars)
 }
 
+/// The tables have `key` in `lang` (tests: every word a native page shows is translated).
+#[cfg(test)]
+pub(crate) fn has(lang: &str, key: &str) -> bool {
+    lookup_in(lang, key).is_some()
+}
+
 #[cfg(test)]
 pub(crate) fn set_for_test(lang: &str) {
     TEST_LANG.with(|c| c.set(resolve(lang, &[])));

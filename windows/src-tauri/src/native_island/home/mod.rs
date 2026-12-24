@@ -231,6 +231,19 @@ mod os {
                     crate::native_island::open_web_view(app, "prompt");
                 }
             }
+            Input::Nav(3) => {
+                // Stage 5: the quick settings are native too, where the home was.
+                let place = *PLACE.lock().unwrap();
+                close();
+                let opened = place.is_some_and(|(x, y, w, _, scale, _, area)| {
+                    let qw = (crate::native_island::settings::view::QW * scale) as f64;
+                    let qx = (x + (w - qw) / 2.0).clamp(area.0, (area.0 + area.2 - qw).max(area.0));
+                    crate::native_island::settings::quick(app, (qx.round() as i32, y.round() as i32), scale)
+                });
+                if !opened {
+                    web("settings");
+                }
+            }
             Input::Nav(n) => {
                 if let Some(what) = super::nav_opens(n) {
                     web(what);

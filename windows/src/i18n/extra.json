@@ -24348,6 +24348,39 @@
    "pt-BR": "O próprio Groovy desenha a ilha recolhida, sem visualização web, então ele usa muito menos memória em repouso. A ilha completa abre como antes. Vale a partir da próxima vez que o Groovy iniciar.",
    "ru": "Свёрнутый остров Groovy рисует сам, без веб-представления, поэтому в покое он расходует гораздо меньше памяти. Полный остров открывается как раньше. Вступит в силу при следующем запуске Groovy.",
    "id": "Pulau yang terlipat digambar oleh Groovy sendiri, tanpa tampilan web, sehingga ia memakai jauh lebih sedikit memori saat diam. Pulau penuh terbuka seperti biasa. Berlaku saat Groovy dijalankan lagi."
+  },
+  "Loud": {
+   "zh-Hans": "大声",
+   "hi": "तेज़",
+   "es": "Alto",
+   "ar": "مرتفع",
+   "fr": "Fort",
+   "bn": "জোরে",
+   "pt-BR": "Alto",
+   "ru": "Громко",
+   "id": "Keras"
+  },
+  "Open in the full Settings": {
+   "zh-Hans": "在完整设置中打开",
+   "hi": "पूरी सेटिंग्स में खोलें",
+   "es": "Abrir en la Configuración completa",
+   "ar": "افتح في الإعدادات الكاملة",
+   "fr": "Ouvrir dans les Réglages complets",
+   "bn": "পূর্ণ সেটিংসে খুলুন",
+   "pt-BR": "Abrir nas Configurações completas",
+   "ru": "Открыть в полных настройках",
+   "id": "Buka di Pengaturan lengkap"
+  },
+  "This page is still drawn by the web Settings. It opens there, on this page.": {
+   "zh-Hans": "此页面仍由网页版设置绘制。它会在那里打开，就在此页面。",
+   "hi": "यह पेज अभी भी वेब सेटिंग्स बनाती हैं। यह वहीं, इसी पेज पर खुलेगा।",
+   "es": "Esta página aún la dibuja la Configuración web. Se abre allí, en esta misma página.",
+   "ar": "لا تزال إعدادات الويب ترسم هذه الصفحة. ستُفتح هناك، على هذه الصفحة.",
+   "fr": "Cette page est encore dessinée par les Réglages web. Elle s’ouvre là-bas, sur cette page.",
+   "bn": "এই পাতাটি এখনও ওয়েব সেটিংস আঁকে। এটি সেখানে, এই পাতাতেই খুলবে।",
+   "pt-BR": "Esta página ainda é desenhada pelas Configurações web. Ela abre lá, nesta mesma página.",
+   "ru": "Эту страницу пока рисуют веб-настройки. Она откроется там, на этой же странице.",
+   "id": "Halaman ini masih digambar oleh Pengaturan web. Halaman ini terbuka di sana, di halaman yang sama."
   }
  }
 }

@@ -12,6 +12,8 @@
 #   8-approval.png, 8-approval-ar.png, 8-question.png, 8-notice.png, 8-drop.png, 8-drop-choose.png
 #                 stage 4's sheets under the pill (the ci build's GROOVY_SHEET_DEMO), Arabic mirrored;
 #                 8-web-approval.png the web island's card, for its MB
+#   9-settings-<page>.png  stage 5's native Settings, each page (-ar: Arabic), 9-settings-quick.png the
+#                 island's quick settings, 9-web-settings.png the web Settings (for its MB)
 #
 # Prints one table: total private working set (all of Groovy's processes, as
 # docs/GROOVY_SPEC.md section 8 counts) at 30 s and at 120 s (no growth at
@@ -454,6 +456,67 @@ try {
   }
   # For the workflow's report-only memory step.
   (@("| Stage 4 sheets | MB | processes |", "|---|---|---|") + $sheetRows) | Set-Content -Path (Join-Path $OutDir "stage4-memory.md") -Encoding utf8
+
+  # Rust UI stage 5: the native Settings (the ci build's GROOVY_SETTINGS_DEMO=native shows each
+  # page in turn, sets the Backdrop to Solid and back as a click does, then the quick settings),
+  # Arabic mirrored, and the web Settings on the same page (native island off) for its MB.
+  function Get-Settings {
+    $h = [NativeWin]::FindWindowW("GroovyNativeSettings", $null)
+    $r = New-Object NativeWin+RECT
+    if ($h -ne [System.IntPtr]::Zero) { [NativeWin]::GetWindowRect($h, [ref]$r) | Out-Null }
+    return @{ handle = $h; rect = $r }
+  }
+  $setRows = @()
+  foreach ($mode in @("settings", "settings-ar", "settings-web")) {
+    Remove-Item $log -Force -ErrorAction SilentlyContinue
+    if ($mode -eq "settings-ar") { $s["language"] = "ar" } elseif ($null -ne $lang) { $s["language"] = $lang } else { $s.Remove("language") }
+    $s["nativeIsland"] = ($mode -ne "settings-web")
+    $s["islandBackdrop"] = "soft"
+    $s | ConvertTo-Json -Depth 40 | Set-Content -Path $settings -Encoding utf8
+    $env:GROOVY_SLEEP_TEST = "1"
+    $env:GROOVY_SETTINGS_DEMO = $(if ($mode -eq "settings-web") { "web" } else { "native" })
+    $proc = Start-Process -FilePath $Exe -PassThru
+    Remove-Item Env:GROOVY_SLEEP_TEST; Remove-Item Env:GROOVY_SETTINGS_DEMO -ErrorAction SilentlyContinue
+    if ($mode -eq "settings-web") {
+      $seen = Wait-Log "native settings demo: web" 1 40
+      Start-Sleep -Seconds 12
+      $mbWeb, $nWeb = Get-Mb $proc.Id
+      Shot "9-web-settings.png" @{ Left = 40; Top = 0; Right = $screen.Width - 40; Bottom = $screen.Height - 40 }
+      $setRows += "| web Settings on Layout & tiles (native island off; opened: $seen) | $mbWeb | $nWeb |"
+      Stop-Groovy
+      continue
+    }
+    $suffix = $(if ($mode -eq "settings-ar") { "-ar" } else { "" })
+    $pages = $(if ($mode -eq "settings-ar") { @("island", "general") } else { @("island", "general", "sounds", "about", "brains", "backdrop-solid", "quick") })
+    foreach ($pg in $pages) {
+      $seen = Wait-Log "native settings demo: $pg" 1 40
+      Start-Sleep -Milliseconds 700
+      $w = Get-Settings
+      if ($pg -eq "island") {
+        $mbSet, $nSet = Get-Mb $proc.Id
+        $setRows += "| native Settings, $pg$suffix | $mbSet | $nSet |"
+        Write-Host "native settings ($mode): UI Automation: $(Uia-Names $w.handle)"
+      }
+      if ($pg -eq "quick") { $q = $w.rect; $p = Get-Pill; $w.rect = @{ Left = [math]::Min($q.Left, $p.rect.Left); Top = [math]::Min($q.Top, $p.rect.Top); Right = [math]::Max($q.Right, $p.rect.Right); Bottom = [math]::Max($q.Bottom, $p.rect.Bottom) } }
+      Shot "9-settings-$pg$suffix.png" $w.rect
+      if ($pg -eq "backdrop-solid") {
+        $saved = (Get-Content $settings -Raw | ConvertFrom-Json).islandBackdrop
+        Write-Host "Backdrop set to Solid natively: settings.json says '$saved'"
+      }
+    }
+    if ($mode -eq "settings") {
+      $done = Wait-Log "native settings demo: done" 1 30
+      Start-Sleep -Seconds 10
+      $mbIdle, $nIdle = Get-Mb $proc.Id
+      $c0 = Get-CpuSeconds $proc.Id; Start-Sleep -Seconds 10; $cpu = [math]::Round(((Get-CpuSeconds $proc.Id) - $c0) / 10 / [Environment]::ProcessorCount * 100, 3)
+      $setRows += "| native Settings open 10 s at rest ($done), CPU $cpu % | $mbIdle | $nIdle |"
+      $after = (Get-Content $settings -Raw | ConvertFrom-Json).islandBackdrop
+      Write-Host "Backdrop after the demo set it back: '$after'"
+    }
+    if (Test-Path $log) { Select-String -Path $log -Pattern "native settings|native glass" | Select-Object -First 30 | ForEach-Object { "log: " + $_.Line } | Write-Host }
+    Stop-Groovy
+  }
+  (@("| Stage 5 Settings | MB | processes |", "|---|---|---|") + $setRows) | Set-Content -Path (Join-Path $OutDir "stage5-memory.md") -Encoding utf8
 }
 finally {
   Stop-Groovy
