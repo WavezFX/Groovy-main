@@ -77,6 +77,13 @@ mod os {
                     }
                 };
             }
+            "accounts" => {
+                x["mail"] = crate::mail::mail_accounts().ok().and_then(|l| serde_json::to_value(l).ok()).unwrap_or_else(|| serde_json::json!([]));
+                x["ready"] = serde_json::to_value(crate::mail::mail_oauth_ready()).unwrap_or_default();
+                x["keys"] = serde_json::Value::Object(model::SERVICES.iter().flat_map(|(_, _, f, _)| f.iter()).map(|(k, _, _)| (k.to_string(), serde_json::json!(crate::secrets::present(k)))).collect());
+                let d = tauri::async_runtime::block_on(crate::discord::discord_state());
+                x["discord"] = serde_json::json!({ "authorised": d.authorised, "status": d.status, "configured": d.set_up, "secret": crate::discord::discord_has_secret() });
+            }
             "browser" => {
                 x["browsers"] = crate::browser::browsers();
                 x["agents"] = serde_json::to_value(crate::agents::list()).unwrap_or_default();
@@ -194,6 +201,149 @@ mod os {
                 }
                 redraw(app);
             }
+            Act::Set(key, value) if key.starts_with("form:") => {
+                // A form's field, kept until its button or password sends it (never a password).
+                let page = win::page_id().unwrap_or("accounts");
+                let name = key.trim_start_matches("form:").to_string();
+                extra_put(page, |v| v["form"][name] = value.clone());
+                redraw(app);
+            }
+            Act::Set(key, value) if key.starts_with("pass:") => {
+                // Sent at once with what the form holds, then dropped: never kept, never logged.
+                let pass = value.as_str().unwrap_or("").to_string();
+                let form = extra_of("accounts")["form"].clone();
+                let field = |n: &str| form[n].as_str().unwrap_or("").trim().to_string();
+                match key.as_str() {
+                    "pass:icloud" => mail_connect(app, "icloud", field("icloudEmail"), String::new(), 993, String::new(), pass),
+                    "pass:imap" => {
+                        let hostport = field("imapHost");
+                        let (host, port) = match hostport.rsplit_once(':') {
+                            Some((h, p)) if p.parse::<u16>().is_ok() => (h.to_string(), p.parse().unwrap_or(993)),
+                            _ => (hostport, 993),
+                        };
+                        mail_connect(app, "imap", field("imapEmail"), host, port, field("imapUser"), pass);
+                    }
+                    "pass:gmail-client" => {
+                        let m = match crate::mail::mail_oauth_configure("gmail".into(), field("gmailId"), pass) {
+                            Ok(()) => t("Saved. Now press Connect."),
+                            Err(e) => e,
+                        };
+                        extra_put("accounts", |v| {
+                            v["message"] = serde_json::json!(m);
+                            v["setup"] = serde_json::Value::Null;
+                        });
+                    }
+                    "pass:discord" => {
+                        let m = crate::discord::discord_configure(field("discordId"), Some(pass)).err().unwrap_or_default();
+                        extra_put("accounts", |v| v["check"] = serde_json::json!(m));
+                    }
+                    _ => {}
+                }
+                redraw(app);
+            }
+            Act::Set(key, value) if key.starts_with("service:") => {
+                // main.ts's declaredChanged: the list, then a tile for each service on (withServices).
+                let id = key.trim_start_matches("service:");
+                let mut json = settings_json(app);
+                let mut active: Vec<String> = json["activeIntegrations"].as_array().into_iter().flatten().filter_map(|v| v.as_str().map(str::to_string)).filter(|x| x != id).collect();
+                if value == true {
+                    active.push(id.to_string());
+                }
+                let main = json["mainPill"].as_str().unwrap_or("integration_claude").to_string();
+                json["islandTiles"] = model::with_services(&json["islandTiles"], &active, &main);
+                json["activeIntegrations"] = serde_json::json!(active);
+                if let Ok(next) = serde_json::from_value::<crate::settings::Settings>(json) {
+                    crate::log::line(format!("native settings: service {id} {}", if value == true { "on" } else { "off" }));
+                    crate::save_settings(app.clone(), app.state::<crate::Shared>(), next);
+                }
+                redraw(app);
+            }
+            Act::Press(id) if id.starts_with("mail:") => {
+                let rest = id.trim_start_matches("mail:");
+                if let Some(n) = rest.strip_prefix("disconnect:").and_then(|n| n.parse::<i64>().ok()) {
+                    if extra_of("accounts")["disconnect"].as_i64() == Some(n) {
+                        let m = match crate::mail::mail_disconnect(app.clone(), n) {
+                            Ok(()) => t("Disconnected. Its password or sign-in and what Groovy read from it are deleted."),
+                            Err(e) => e,
+                        };
+                        extra_put("accounts", |v| {
+                            v["disconnect"] = serde_json::Value::Null;
+                            v["message"] = serde_json::json!(m);
+                        });
+                    } else {
+                        extra_put("accounts", |v| v["disconnect"] = serde_json::json!(n));
+                    }
+                } else if let Some(p) = rest.strip_prefix("oauth:") {
+                    let r = serde_json::to_value(crate::mail::mail_oauth_ready()).unwrap_or_default();
+                    if (p == "gmail" && r["google"] == true) || (p == "outlook" && r["microsoft"] == true) {
+                        extra_put("accounts", |v| v["message"] = serde_json::json!(t("Finish signing in in your browser…")));
+                        let (a, p) = (app.clone(), p.to_string());
+                        let _ = std::thread::Builder::new().name("groovy-settings-mail".into()).spawn(move || {
+                            let r = tauri::async_runtime::block_on(crate::mail::mail_connect_oauth(a.clone(), p));
+                            mail_done(&a, r);
+                        });
+                    } else {
+                        extra_put("accounts", |v| v["setup"] = serde_json::json!(p));
+                    }
+                } else if rest == "configure:outlook" {
+                    let id = extra_of("accounts")["form"]["outlookId"].as_str().unwrap_or("").trim().to_string();
+                    let m = match crate::mail::mail_oauth_configure("outlook".into(), id, String::new()) {
+                        Ok(()) => t("Saved. Now press Connect."),
+                        Err(e) => e,
+                    };
+                    extra_put("accounts", |v| {
+                        v["message"] = serde_json::json!(m);
+                        v["setup"] = serde_json::Value::Null;
+                    });
+                }
+                redraw(app);
+            }
+            Act::Press(id) if id.starts_with("discord:") => {
+                let a = app.clone();
+                let what = id.trim_start_matches("discord:").to_string();
+                let id_typed = extra_of("accounts")["form"]["discordId"].as_str().unwrap_or("").trim().to_string();
+                let _ = std::thread::Builder::new().name("groovy-settings-discord".into()).spawn(move || {
+                    let mut m = String::new();
+                    if what == "connect" {
+                        if !id_typed.is_empty() {
+                            m = crate::discord::discord_configure(id_typed, None).err().unwrap_or_default();
+                        }
+                        if m.is_empty() {
+                            m = tauri::async_runtime::block_on(crate::discord::discord_authorise()).err().unwrap_or_default();
+                        }
+                    } else if what == "forget" {
+                        m = crate::discord::discord_forget().err().unwrap_or_default();
+                    }
+                    if m.is_empty() {
+                        // discord.ts's step 4 line.
+                        let c = tauri::async_runtime::block_on(crate::discord::discord_check());
+                        m = if c.working {
+                            let who = c.user.as_deref().map_or_else(|| t("Working."), |u| tf("Working: signed in as {user}.", &[("user", u)]));
+                            format!("{who} {}", c.channel.as_deref().map_or_else(|| t("Not in a call"), |ch| format!("🔊 {ch}")))
+                        } else {
+                            c.message
+                        };
+                    }
+                    extra_put("accounts", |v| v["check"] = serde_json::json!(m));
+                    let b = a.clone();
+                    let _ = a.run_on_main_thread(move || {
+                        if win::page_id() == Some("accounts") {
+                            redraw(&b);
+                        }
+                    });
+                });
+            }
+            Act::Press(id) if id.starts_with("open:") || id.starts_with("keypage:") => {
+                // Only the pages the web links to.
+                let url = match id.as_str() {
+                    "open:apple" => Some("https://appleid.apple.com/"),
+                    "open:discord" => Some("https://discord.com/developers/applications"),
+                    other => model::KEY_PAGES.iter().find(|(k, _)| Some(*k) == other.strip_prefix("keypage:")).map(|(_, u)| *u),
+                };
+                if let Some(u) = url {
+                    crate::platform::open_url(u);
+                }
+            }
             Act::Press(id) if id == "agent:cancel" => {
                 extra_put("browser", |v| v["plan"] = serde_json::Value::Null);
                 redraw(app);
@@ -201,6 +351,29 @@ mod os {
             _ => return false,
         }
         true
+    }
+
+    /// Connects a mail account off the main thread (mail.ts's done()).
+    fn mail_connect(app: &AppHandle, kind: &str, email: String, host: String, port: u16, user: String, pass: String) {
+        let (a, kind) = (app.clone(), kind.to_string());
+        let _ = std::thread::Builder::new().name("groovy-settings-mail".into()).spawn(move || {
+            let r = tauri::async_runtime::block_on(crate::mail::mail_connect_imap(a.clone(), kind, email, host, port, user, pass));
+            mail_done(&a, r);
+        });
+    }
+
+    fn mail_done(app: &AppHandle, r: Result<crate::mail::Account, String>) {
+        let m = match r {
+            Ok(acc) => tf("{email} is connected. The island checks it every 3 minutes.", &[("email", &acc.email)]),
+            Err(e) => e,
+        };
+        extra_put("accounts", |v| v["message"] = serde_json::json!(m));
+        let a = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            if win::page_id() == Some("accounts") {
+                redraw(&a);
+            }
+        });
     }
 
     fn install_put(id: &str, f: impl FnOnce(&mut serde_json::Value)) {

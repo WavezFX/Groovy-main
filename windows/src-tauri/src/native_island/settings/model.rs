@@ -78,7 +78,7 @@ pub const HIDDEN: &[NavPage] = &[
 ];
 
 /// The pages drawn natively so far; the others open the web Settings on that page.
-pub const NATIVE: &[&str] = &["island", "general", "sounds", "about", "quick", "speaking", "listening", "brains", "permissions", "skills", "memory", "system", "reminders", "browser"];
+pub const NATIVE: &[&str] = &["island", "general", "sounds", "about", "quick", "speaking", "listening", "brains", "permissions", "skills", "memory", "system", "reminders", "browser", "accounts"];
 
 pub fn is_native(page: &str) -> bool {
     NATIVE.contains(&page)
@@ -238,6 +238,7 @@ pub fn page(id: &str, s: &Value, f: &Facts) -> Option<Page> {
         "system" => system(s, f),
         "reminders" => reminders(s, f),
         "browser" => browser(s, f),
+        "accounts" => accounts(s, f),
         _ => return None,
     };
     Some(Page { id: def.id, title: t(def.title), subtitle: t(def.subtitle), cards })
@@ -1188,6 +1189,163 @@ fn browser(s: &Value, f: &Facts) -> Vec<Card> {
     ]
 }
 
+/// main.ts's INTEGRATIONS: the pill, its name, its keys (secret store key, label, secret), its hint.
+pub const SERVICES: [(&str, &str, &[(&str, &str, bool)], &str); 9] = [
+    ("integration_stripe", "Stripe", &[("stripe-api-key", n_("Secret key"), true)], ""),
+    ("integration_github", "GitHub", &[("github-token", n_("Token"), true)], n_("Classic token with the repo scope, or fine-grained with read access to Pull requests, Commit statuses and Actions.")),
+    ("integration_vercel", "Vercel", &[("vercel-token", n_("Token"), true)], ""),
+    ("integration_n8n", "n8n", &[("n8n-url", n_("Instance URL"), false), ("n8n-api-key", n_("API key"), true)], ""),
+    ("integration_resend", "Resend", &[("resend-api-key", n_("API key"), true)], ""),
+    ("integration_notion", "Notion", &[("notion-api-key", n_("Integration token"), true)], ""),
+    ("integration_calcom", "Cal.com", &[("calcom-api-key", n_("API key"), true)], ""),
+    ("integration_neon", "Neon", &[("neon-api-key", n_("API key"), true)], ""),
+    ("integration_spotify", "Spotify", &[], ""),
+];
+
+/// core/pills.ts's KEY_PAGES: where each service's key is made (opened by its Get a key ↗).
+pub const KEY_PAGES: [(&str, &str); 7] = [
+    ("integration_stripe", "https://dashboard.stripe.com/apikeys"),
+    ("integration_github", "https://github.com/settings/tokens"),
+    ("integration_vercel", "https://vercel.com/account/tokens"),
+    ("integration_resend", "https://resend.com/api-keys"),
+    ("integration_notion", "https://www.notion.so/profile/integrations"),
+    ("integration_calcom", "https://app.cal.com/settings/developer/api-keys"),
+    ("integration_neon", "https://console.neon.tech/app/settings/api-keys"),
+];
+
+/// tiles.ts's withServices: a tile for each service on that has none, the tiles of services off gone.
+pub fn with_services(raw: &Value, active: &[String], main: &str) -> Value {
+    let (_, tiles, _) = tiles_now(raw);
+    let service = |x: &Value| match x["kind"].as_str() {
+        Some("service") => x["target"].as_str().map(str::to_string),
+        Some("music") => Some("integration_spotify".to_string()),
+        _ => None,
+    };
+    let on: Vec<&str> = std::iter::once(main).chain(active.iter().map(String::as_str)).collect();
+    let mut list: Vec<Value> = tiles.as_array().cloned().unwrap_or_default().into_iter().filter(|x| service(x).is_none_or(|id| on.contains(&id.as_str()))).collect();
+    for id in &on {
+        if list.iter().any(|x| service(x).as_deref() == Some(*id)) {
+            continue;
+        }
+        list.push(if *id == "integration_spotify" {
+            json!({ "id": "music", "kind": "music", "target": "", "label": "", "size": "compact" })
+        } else {
+            json!({ "id": format!("service:{id}"), "kind": "service", "target": id, "label": "", "size": "compact" })
+        });
+    }
+    let mut out = raw.clone();
+    if Value::Array(list.clone()) != tiles {
+        out["tiles"] = json!(list);
+    }
+    out
+}
+
+/// A field of a form whose value is kept by the glue until it is sent (`form:<page>:<name>`).
+fn form_field(x: &Value, name: &str, hint: &str) -> Ctl {
+    let v = x["form"][name].as_str().unwrap_or("");
+    Ctl::Field { key: format!("form:{name}"), value: v.to_string(), hint: t(hint), secret: false, stored: false }
+}
+
+/// A password typed and sent at once with Enter (never kept): `pass:<what>`.
+fn pass_field(what: &str, hint: &str) -> Ctl {
+    Ctl::Field { key: format!("pass:{what}"), value: String::new(), hint: t(hint), secret: true, stored: false }
+}
+
+/// Island → Accounts (main.ts's accounts page: mail.ts, discord.ts, the services with their keys).
+/// `f.extra`: {"mail": [Account…] | null, "ready": mail_oauth_ready, "setup": "gmail" | "outlook" (its client
+/// asked for), "form": {..}, "message", "disconnect": id pressed once, "keys": {store key: present},
+/// "discord": {"authorised", "status", "configured"}, "check": the last check's words}.
+fn accounts(s: &Value, f: &Facts) -> Vec<Card> {
+    let x = &f.extra;
+    let mut mail = Vec::new();
+    if let Some(m) = x["message"].as_str().filter(|m| !m.is_empty()) {
+        mail.push(Row { name: m.to_string(), detail: None, ctl: Ctl::None });
+    }
+    match x["mail"].as_array() {
+        None => mail.push(row("Loading…", None, Ctl::None)),
+        Some(l) if l.is_empty() => mail.push(row("No account connected yet.", None, Ctl::None)),
+        Some(l) => {
+            for a in l {
+                let Some(id) = a["id"].as_i64() else { continue };
+                let kind = match a["kind"].as_str() {
+                    Some("gmail") => "Gmail".to_string(),
+                    Some("outlook") => "Outlook".to_string(),
+                    Some("icloud") => "iCloud Mail".to_string(),
+                    _ => format!("IMAP ({})", a["host"].as_str().unwrap_or("")),
+                };
+                let sure = x["disconnect"].as_i64() == Some(id);
+                mail.push(Row { name: format!("{} · {kind}", a["email"].as_str().unwrap_or("")), detail: None, ctl: button(&format!("mail:disconnect:{id}"), if sure { "Sure?" } else { "Disconnect" }, sure) });
+            }
+        }
+    }
+    let mut connect = Vec::new();
+    for (provider, name, ready) in [("gmail", "Gmail", x["ready"]["google"] == true), ("outlook", "Outlook / Hotmail", x["ready"]["microsoft"] == true)] {
+        connect.push(Row { name: name.to_string(), detail: None, ctl: button(&format!("mail:oauth:{provider}"), &tf("Connect {name}", &[("name", name)]), true) });
+        if !ready && x["setup"] == provider {
+            let why = if provider == "gmail" {
+                "This build has no Google sign-in yet. Paste the client ID and secret of a Google Cloud “Desktop app” with the Gmail API turned on."
+            } else {
+                "This build has no Microsoft sign-in yet. Paste the application (client) ID of an Azure app registration for personal and work accounts, with the redirect http://127.0.0.1."
+            };
+            connect.push(Row { name: t("Client ID"), detail: Some(t(why)), ctl: form_field(x, &format!("{provider}Id"), "Client ID") });
+            if provider == "gmail" {
+                connect.push(Row { name: t("Client secret"), detail: None, ctl: pass_field("gmail-client", "Client secret") });
+            } else {
+                connect.push(Row { name: String::new(), detail: None, ctl: button("mail:configure:outlook", "Save", false) });
+            }
+        }
+    }
+    connect.push(Row { name: format!("iCloud Mail · {}", t("Apple ID email")), detail: None, ctl: form_field(x, "icloudEmail", "Apple ID email") });
+    connect.push(Row {
+        name: t("App-specific password"),
+        detail: Some(format!("{}{}{}", t("iCloud needs an app-specific password, not your Apple ID password: "), t("how to make one"), t(" (Sign-In and Security → App-Specific Passwords)."))),
+        ctl: pass_field("icloud", "App-specific password"),
+    });
+    connect.push(Row { name: String::new(), detail: None, ctl: button("open:apple", "how to make one", false) });
+    connect.push(Row { name: format!("{} · {}", t("Other (IMAP)"), t("Email address")), detail: None, ctl: form_field(x, "imapEmail", "Email address") });
+    // The server and its port in one field, as « imap.example.com:993 » (993 when left out).
+    connect.push(Row { name: t("Server"), detail: None, ctl: form_field(x, "imapHost", "imap.example.com:993") });
+    connect.push(Row { name: t("Username (if not the address)"), detail: None, ctl: form_field(x, "imapUser", "Username (if not the address)") });
+    connect.push(Row { name: t("Password or app password"), detail: Some(t("Groovy reads only the sender, subject and a short preview of your newest mail, never whole messages, and only from the mail services themselves. Passwords and sign-ins are kept in Windows Credential Manager. Disconnecting deletes them and everything read.")), ctl: pass_field("imap", "Password or app password") });
+
+    let d = &x["discord"];
+    let mut discord = vec![
+        row("Open the Discord app on this PC", Some("Open the Discord app and sign in. Groovy works with the app, not the website."), Ctl::None),
+        row("Make your own Discord app", None, button("open:discord", "Open the Discord Developer Portal", false)),
+        Row { name: t("Client ID"), detail: Some(t("Paste it here, press Connect, and approve Groovy in Discord. Only if Discord refuses, paste the Client secret too.")), ctl: form_field(x, "discordId", "Client ID") },
+        Row { name: t("Client secret (only if Discord asks)"), detail: None, ctl: Ctl::Field { key: "pass:discord".into(), value: String::new(), hint: if d["secret"] == true { t("Saved — type to replace") } else { t("Client secret (only if Discord asks)") }, secret: true, stored: d["secret"] == true } },
+    ];
+    if d["authorised"] == true {
+        discord.push(row("Approve Groovy in Discord", Some("Connected"), button("discord:forget", "Disconnect", false)));
+    } else {
+        discord.push(row("Approve Groovy in Discord", None, button("discord:connect", "Connect", true)));
+    }
+    discord.push(Row { name: t("Check voice control"), detail: x["check"].as_str().filter(|c| !c.is_empty()).map(str::to_string), ctl: button("discord:check", "Check again", false) });
+
+    let active: Vec<&str> = s["activeIntegrations"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+    let mut services = vec![Row { name: tf("Turn on any service: each one gets a tile on the island, in the order set in My island. Keys are stored in the {store}, never on disk.", &[("store", "Windows Credential Manager")]), detail: None, ctl: Ctl::None }];
+    for (id, name, fields, hint) in SERVICES {
+        let on = active.contains(&id);
+        let missing = fields.iter().any(|(k, _, _)| x["keys"][*k] != true);
+        let detail = if on && missing { Some(tf("{name} needs its key to show anything: paste it here.", &[("name", name)])) } else { (!hint.is_empty()).then(|| t(hint)) };
+        services.push(Row { name: name.to_string(), detail, ctl: Ctl::Toggle { key: format!("service:{id}"), on } });
+        for (key, label, secret) in fields {
+            let stored = x["keys"][*key] == true;
+            let hint = if stored { t("Saved — type to replace") } else { t(label) };
+            services.push(Row { name: format!("{name} · {}", t(label)), detail: None, ctl: Ctl::Field { key: format!("secret:{key}"), value: String::new(), hint, secret: *secret, stored } });
+        }
+        if KEY_PAGES.iter().any(|(k, _)| *k == id) {
+            services.push(Row { name: String::new(), detail: None, ctl: button(&format!("keypage:{id}"), "Get a key ↗", false) });
+        }
+    }
+    vec![
+        Card { title: Some(t("Mail accounts")), rows: mail },
+        Card { title: Some(t("Connect an account")), rows: connect },
+        Card { title: Some("Discord".into()), rows: discord },
+        Card { title: None, rows: services },
+    ]
+}
+
 /// The island's quick settings (views/views.ts's buildSettings).
 fn quick(s: &Value, f: &Facts) -> Vec<Card> {
     let closes = AUTO_CLOSE.iter().map(|c| (json!(c), if *c == 0.0 { t("When I leave") } else if *c < 0.0 { t("Click away") } else { format!("{c} s") })).collect();
@@ -1610,6 +1768,45 @@ mod tests {
     }
 
     #[test]
+    fn services_get_their_tiles_as_the_web_gives_them() {
+        // tiles.ts's withServices: a tile for each service turned on, none for one turned off.
+        let raw = json!({ "preset": "developer", "tiles": [{ "id": "agents", "kind": "agents" }, { "id": "service:integration_stripe", "kind": "service", "target": "integration_stripe" }] });
+        let on = with_services(&raw, &["integration_github".into(), "integration_spotify".into()], "integration_claude");
+        let ids: Vec<&str> = on["tiles"].as_array().unwrap().iter().filter_map(|x| x["id"].as_str()).collect();
+        assert_eq!(ids, ["agents", "service:integration_claude", "service:integration_github", "music"]);
+        // Nothing to change: the same JSON back.
+        assert_eq!(with_services(&on, &["integration_github".into(), "integration_spotify".into()], "integration_claude"), on);
+    }
+
+    #[test]
+    fn accounts_type_keys_and_passwords_masked() {
+        let s = defaults();
+        let f = Facts { extra: json!({ "mail": [{ "id": 4, "kind": "imap", "email": "me@example.com", "host": "imap.example.com" }], "keys": { "github-token": true }, "disconnect": 4 }), ..Default::default() };
+        let p = page("accounts", &s, &f).unwrap();
+        assert_eq!(p.cards[0].rows[0].name, "me@example.com · IMAP (imap.example.com)");
+        assert!(matches!(&p.cards[0].rows[0].ctl, Ctl::Button { id, label, .. } if id == "mail:disconnect:4" && label == "Sure?"));
+        let all: Vec<&Row> = p.cards.iter().flat_map(|c| &c.rows).collect();
+        // Every password is masked and sent at once; a stored key is never read back.
+        assert!(all.iter().any(|r| matches!(&r.ctl, Ctl::Field { key, secret: true, .. } if key == "pass:imap")));
+        assert!(all.iter().any(|r| matches!(&r.ctl, Ctl::Field { key, secret: true, stored: true, value, .. } if key == "secret:github-token" && value.is_empty())));
+        assert!(all.iter().any(|r| matches!(&r.ctl, Ctl::Field { key, secret: false, .. } if key == "secret:n8n-url")));
+    }
+
+    #[test]
+    fn reminders_say_when_and_ask_twice_before_deleting() {
+        assert_eq!(due_label(1_000_600, 1_000_000, "09:10", false), "in 10 min");
+        assert_eq!(due_label(1_000_000 + 2 * 3600 + 5 * 60, 1_000_000, "", false), "in 2 h 5 min");
+        assert_eq!(due_label(999_000, 1_000_000, "08:50", false), "overdue · 08:50");
+        let s = defaults();
+        let f = Facts { extra: json!({ "tasks": [{ "id": 7, "text": "Call Sam", "dueAt": null, "done": false }], "delete": 7, "now": 0 }), ..Default::default() };
+        let p = page("reminders", &s, &f).unwrap();
+        assert!(matches!(&p.cards[1].rows[0].ctl, Ctl::Toggle { key, on: false } if key == "task:done:7"));
+        assert!(matches!(&p.cards[1].rows[1].ctl, Ctl::Button { label, primary: true, .. } if label == "Click again to delete"));
+        // Breaks write the web's keys.
+        assert!(matches!(&p.cards[2].rows[0].ctl, Ctl::Choice { key, .. } if key == "/breakWater"));
+    }
+
+    #[test]
     fn every_word_is_in_all_ten_languages() {
         // The native pages use the web's strings (and extra.json's): each has its translations.
         let s = defaults();
@@ -1643,6 +1840,12 @@ mod tests {
                 || w.starts_with("After ")
                 // A template with its number filled in (its key is checked below).
                 || w.contains(|c: char| c.is_ascii_digit())
+                // Services' names, and lines made of them and a template (its key is checked below).
+                || SERVICES.iter().any(|sv| w == sv.1 || w.starts_with(&format!("{} needs", sv.1)))
+                || ["Gmail", "Outlook / Hotmail", "Discord"].contains(&w)
+                || w.starts_with("Connect ")
+                || w.starts_with("iCloud needs")
+                || w.starts_with("Turn on any service")
                 || ["Fish Audio", "DuckDuckGo", "Ivy", "Leo", "ElevenLabs", "Claude", "Gemini", "OpenAI", "OpenRouter", "Claude Code", "Codex", "Gemini (sign-in)"].contains(&w)
         };
         let mut missing = Vec::new();
@@ -1653,7 +1856,7 @@ mod tests {
                 }
             }
         }
-        for key in ["in {n} min", "Tomorrow {time}", "Every {0} min", "in {h} h {m} min", "in {n} days", "overdue · {date}"] {
+        for key in ["in {n} min", "Tomorrow {time}", "Every {0} min", "in {h} h {m} min", "in {n} days", "overdue · {date}", "Connect {name}", "{name} needs its key to show anything: paste it here.", "iCloud needs an app-specific password, not your Apple ID password: ", "how to make one", " (Sign-In and Security → App-Specific Passwords).", "Turn on any service: each one gets a tile on the island, in the order set in My island. Keys are stored in the {store}, never on disk."] {
             for lang in crate::i18n::LANGUAGES.iter().filter(|l| **l != "en") {
                 if !crate::i18n::has(lang, key) {
                     missing.push(format!("{lang}: {key}"));
