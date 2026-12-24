@@ -417,9 +417,200 @@ fn layout_rows(s: &Value) -> Vec<Row> {
             ctl: Ctl::Button { id: format!("layout-reset:{preset}"), label: tf("Reset to Groovy's {name}", &[("name", &name)]), primary: false },
         });
     }
-    rows.push(row("Tap to show or hide · drag to reorder · this is the island's order", None, button("web:island", "Edit", false)));
+    rows.push(row("Tap to show or hide · drag to reorder · this is the island's order", None, Ctl::None));
+    rows.extend(tile_rows(s));
     rows.push(row("Accounts", None, button("page:accounts", "Edit", false)));
     rows
+}
+
+// ── Single tiles (settings/tilesgrid.ts, core/tiles.ts) ──────────────────────
+
+/// core/tiles.ts's OWN_KINDS: the user's own tiles, kept when hidden.
+const OWN_KINDS: [&str; 3] = ["app", "site", "folder"];
+/// tilesgrid.ts's OWN: Groovy's own tiles, each offered once (Spotify is the Music tile).
+const OWN_TILES: [(&str, &str); 9] = [
+    ("mail", n_("Mail")),
+    ("music", "Spotify"),
+    ("reminders", n_("Reminders")),
+    ("system", n_("This PC")),
+    ("agents", n_("Coding agents")),
+    ("clipboard", n_("Clipboard")),
+    ("instagram", "Instagram"),
+    ("discord", "Discord"),
+    ("creative", n_("Creative apps")),
+];
+/// core/tiles.ts's MAX_TILES.
+const MAX_TILES: usize = 60;
+/// The tile whose menu is open (its "…"), as tilesgrid.ts's menuFor.
+pub static TILE_MENU: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+fn tile_service(x: &Value) -> Option<String> {
+    match x["kind"].as_str() {
+        Some("service") => x["target"].as_str().map(str::to_string),
+        Some("music") => Some("integration_spotify".into()),
+        _ => None,
+    }
+}
+
+/// tilesgrid.ts's tileName: its own name, the service's, the app's, the site's host, Groovy's own.
+pub fn tile_name(x: &Value) -> String {
+    if let Some(l) = x["label"].as_str().filter(|l| !l.is_empty()) {
+        return l.to_string();
+    }
+    let target = x["target"].as_str().unwrap_or("");
+    match x["kind"].as_str().unwrap_or("") {
+        "service" => SERVICES.iter().find(|sv| sv.0 == target).map(|sv| sv.1.to_string()).unwrap_or_else(|| match target {
+            "integration_claude" => "Claude Code".into(),
+            "integration_codex" => "Codex".into(),
+            other => other.trim_start_matches("integration_").to_string(),
+        }),
+        "app" | "folder" => {
+            let last = target.rsplit(['\\', '/']).next().unwrap_or(target);
+            let lower = last.to_lowercase();
+            [".lnk", ".exe", ".url"].iter().find(|e| lower.ends_with(*e)).map_or(last, |e| &last[..last.len() - e.len()]).to_string()
+        }
+        "site" => target.trim_start_matches("https://").trim_start_matches("http://").split('/').next().unwrap_or(target).to_string(),
+        kind => OWN_TILES.iter().find(|o| o.0 == kind).map(|o| t(o.1)).unwrap_or_else(|| kind.to_string()),
+    }
+}
+
+/// tilesgrid.ts's entries: the island's tiles in order (shown), then those kept hidden, then
+/// everything else on offer (Groovy's own, the services).
+pub fn tile_entries(s: &Value) -> Vec<(Value, bool)> {
+    let raw = &s["islandTiles"];
+    let (_, tiles, _) = tiles_now(raw);
+    let mut out: Vec<(Value, bool)> = tiles.as_array().cloned().unwrap_or_default().into_iter().map(|x| (x, true)).collect();
+    let has = |out: &Vec<(Value, bool)>, x: &Value| out.iter().any(|(e, _)| e["id"] == x["id"] || (tile_service(x).is_some() && tile_service(e) == tile_service(x)));
+    for x in raw["hidden"].as_array().cloned().unwrap_or_default() {
+        if OWN_KINDS.contains(&x["kind"].as_str().unwrap_or("")) && !has(&out, &x) {
+            out.push((x, false));
+        }
+    }
+    for (kind, _) in OWN_TILES {
+        let x = json!({ "id": kind, "kind": kind, "target": "", "label": "", "size": "compact" });
+        if !has(&out, &x) {
+            out.push((x, false));
+        }
+    }
+    for sv in SERVICES.iter().filter(|sv| sv.0 != "integration_spotify") {
+        let x = json!({ "id": format!("service:{}", sv.0), "kind": "service", "target": sv.0, "label": "", "size": "compact" });
+        if !has(&out, &x) {
+            out.push((x, false));
+        }
+    }
+    out
+}
+
+/// Each tile a row: shown ones say their size and open their menu (tilesgrid.ts's "…": Wide or
+/// Compact, Move up, Rename, Hide, Remove); the others show again with one press.
+fn tile_rows(s: &Value) -> Vec<Row> {
+    let main = s["mainPill"].as_str().unwrap_or("integration_claude");
+    let open = TILE_MENU.lock().unwrap().clone();
+    let mut rows = vec![];
+    let mut first = true;
+    for (x, shown) in tile_entries(s) {
+        let id = x["id"].as_str().unwrap_or("").to_string();
+        let name = tile_name(&x);
+        let wide = x["size"] == "expanded";
+        if !shown {
+            rows.push(Row { name, detail: None, ctl: Ctl::Button { id: format!("tile:show:{id}"), label: t("Show"), primary: false } });
+            continue;
+        }
+        let is_main = tile_service(&x).as_deref() == Some(main);
+        let detail = if is_main { t("The main tool stays on the island") } else { t(if wide { "Wide" } else { "Compact" }) };
+        rows.push(Row { name: name.clone(), detail: Some(detail), ctl: Ctl::Button { id: format!("tile:more:{id}"), label: tf("More for {name}", &[("name", &name)]), primary: open.as_deref() == Some(id.as_str()) } });
+        if open.as_deref() == Some(id.as_str()) {
+            rows.push(row(if wide { "Compact" } else { "Wide" }, None, button(&format!("tile:size:{id}"), if wide { "Compact" } else { "Wide" }, false)));
+            if !first {
+                rows.push(row("Move up", None, button(&format!("tile:up:{id}"), "Move up", false)));
+            }
+            rows.push(Row { name: t("Rename"), detail: None, ctl: Ctl::Field { key: format!("tile:rename:{id}"), value: name.clone(), hint: name.clone(), secret: false, stored: false } });
+            if !is_main {
+                rows.push(row("Hide", None, button(&format!("tile:hide:{id}"), "Hide", false)));
+            }
+            if OWN_KINDS.contains(&x["kind"].as_str().unwrap_or("")) {
+                rows.push(row("Remove", None, button(&format!("tile:remove:{id}"), "Remove", false)));
+            }
+        }
+        first = false;
+    }
+    rows
+}
+
+/// One tile edited as tilesgrid.ts's commit does: that layout alone changes (core/tiles.ts's
+/// `edited`), the services follow their tiles (keptServices, withServices). `op`: show, hide,
+/// remove, size, up, rename (`arg` the name). False: nothing changed.
+pub fn tile_edit(s: &mut Value, op: &str, id: &str, arg: &str) -> bool {
+    let raw = s["islandTiles"].clone();
+    let (preset, tiles, mut saved) = tiles_now(&raw);
+    let mut tiles = tiles.as_array().cloned().unwrap_or_default();
+    let mut hidden: Vec<Value> = raw["hidden"].as_array().cloned().unwrap_or_default();
+    let main = s["mainPill"].as_str().unwrap_or("integration_claude").to_string();
+    let at = tiles.iter().position(|x| x["id"] == id);
+    let mut removed: Option<String> = None;
+    match (op, at) {
+        ("show", None) => {
+            if tiles.len() >= MAX_TILES {
+                return false;
+            }
+            let Some((x, _)) = tile_entries(s).into_iter().find(|(x, shown)| !shown && x["id"] == id) else { return false };
+            hidden.retain(|h| h["id"] != id);
+            tiles.push(x);
+        }
+        ("hide" | "remove", Some(i)) => {
+            let x = tiles.remove(i);
+            if tile_service(&x).as_deref() == Some(main.as_str()) {
+                return false;
+            }
+            hidden.retain(|h| h["id"] != id);
+            if op == "hide" && OWN_KINDS.contains(&x["kind"].as_str().unwrap_or("")) {
+                hidden.push(x);
+            } else {
+                removed = tile_service(&x);
+            }
+        }
+        ("size", Some(i)) => {
+            let wide = tiles[i]["size"] == "expanded";
+            tiles[i]["size"] = json!(if wide { "compact" } else { "expanded" });
+        }
+        ("up", Some(i)) if i > 0 => tiles.swap(i - 1, i),
+        ("rename", Some(i)) => {
+            // cleanText(label, 40); its usual name is no name of its own.
+            let mut name: String = arg.split_whitespace().collect::<Vec<_>>().join(" ").chars().filter(|c| !c.is_control()).take(40).collect();
+            let mut plain = tiles[i].clone();
+            plain["label"] = json!("");
+            if name == tile_name(&plain) {
+                name.clear();
+            }
+            if tiles[i]["label"] == name.as_str() {
+                return false;
+            }
+            tiles[i]["label"] = json!(name);
+        }
+        _ => return false,
+    }
+    saved.insert(preset.clone(), json!(tiles.clone()));
+    let mut next = raw.clone();
+    next["preset"] = json!(preset);
+    next["tiles"] = json!(tiles);
+    next["hidden"] = json!(hidden);
+    next["saved"] = Value::Object(saved);
+    // keptServices(servicesOf(next), wereOn, removed), then withServices.
+    let mut active: Vec<String> = vec![];
+    for x in &tiles {
+        if let Some(sv) = tile_service(x).filter(|sv| *sv != main && !active.contains(sv)) {
+            active.push(sv);
+        }
+    }
+    for sv in s["activeIntegrations"].as_array().into_iter().flatten().filter_map(|v| v.as_str()) {
+        if Some(sv) != removed.as_deref() && !active.iter().any(|a| a == sv) {
+            active.push(sv.to_string());
+        }
+    }
+    active.retain(|a| Some(a.as_str()) != removed.as_deref());
+    s["islandTiles"] = with_services(&next, &active, &main);
+    s["activeIntegrations"] = json!(active);
+    true
 }
 
 /// Settings → App → General (settings/main.ts's generalSection, screenRows, languageRow): privacy and startup.
@@ -894,7 +1085,7 @@ fn permissions(s: &Value, f: &Facts) -> Vec<Card> {
 // ── Skills (hub/pages/skills.ts) ──────────────────────────────────────────────
 
 /// AI → Skills: the project, its installed skills (Remove, twice), check, update all, undo.
-/// Adding from GitHub, suggestions and the editor open the web page.
+/// Adding from GitHub is native too (from_github); suggestions and the editor open the web page.
 fn skills(f: &Facts) -> Vec<Card> {
     let k = &f.skills;
     let projects: Vec<(Value, String)> = k["projects"]
@@ -910,7 +1101,7 @@ fn skills(f: &Facts) -> Vec<Card> {
         Ctl::None,
     )];
     if projects.is_empty() {
-        head.push(row("No skills in this project yet.", None, button("web:skills", "Add from GitHub", true)));
+        head.push(row("Pick a project folder to see its skills.", None, button("skills-pick", "Pick a folder…", true)));
         return vec![Card { title: None, rows: head }];
     }
     let at = projects.iter().position(|(v, _)| *v == k["project"]).unwrap_or(0);
@@ -922,7 +1113,7 @@ fn skills(f: &Facts) -> Vec<Card> {
         row("Check for updates", None, button("skills-check", "Check for updates", false)),
         row("Update all", None, button("skills-update", "Update all", false)),
         row("Undo last change", None, button("skills-undo", "Undo last change", false)),
-        row("Add skills", None, button("web:skills", "Add from GitHub", false)),
+        row("Pick a project folder to see its skills.", None, button("skills-pick", "Pick a folder…", false)),
     ];
     let list: Vec<Row> = match k["list"].as_array() {
         None => vec![row("Loading…", None, Ctl::None)],
@@ -945,7 +1136,41 @@ fn skills(f: &Facts) -> Vec<Card> {
             })
             .collect(),
     };
-    vec![Card { title: None, rows: head }, Card { title: Some(t("Installed")), rows: list }, Card { title: None, rows: tools }]
+    vec![Card { title: None, rows: head }, Card { title: Some(t("Installed")), rows: list }, from_github(k), Card { title: None, rows: tools }]
+}
+
+/// Skills → From GitHub (skills.ts's drawAdd and drawScan): the repository typed in, Look for
+/// skills, then each skill found with what it is, its files and its own Add (skills_install with
+/// the token its scan gave, as the web's addPicked does one skill at a time).
+/// `k["scan"]`: skills_scan_repo's RepoScan; `k["installed"]`: the names already there.
+fn from_github(k: &Value) -> Card {
+    let mut rows = vec![
+        row("Paste a repository (owner/repo or its github.com link). To take only part of it, add the folder: owner/repo/skills/pdf. No account or token needed.", None, Ctl::None),
+        Row {
+            name: t("GitHub repository"),
+            detail: None,
+            ctl: Ctl::Field { key: "skills:repo".into(), value: k["repo"].as_str().unwrap_or("").to_string(), hint: "anthropics/skills".into(), secret: false, stored: false },
+        },
+    ];
+    let scan = &k["scan"];
+    if let Some(found) = scan["skills"].as_array() {
+        let repo = scan["repo"].as_str().unwrap_or("");
+        let folder = scan["folder"].as_str().unwrap_or("");
+        let at = if folder.is_empty() { repo.to_string() } else { format!("{repo}/{folder}") };
+        rows.push(Row { name: tf("{0} skills in {1}.", &[("0", &found.len().to_string()), ("1", &at)]), detail: None, ctl: Ctl::None });
+        let have = |n: &str| k["list"].as_array().is_some_and(|l| l.iter().any(|s| s["name"] == n));
+        for (i, sk) in found.iter().enumerate() {
+            let Some(name) = sk["skill"].as_str() else { continue };
+            let desc = sk["frontmatter"]["description"].as_str().map(str::to_string).unwrap_or_else(|| t("No description: its SKILL.md doesn't say what it does."));
+            let files = sk["files"].as_array().map_or(0, Vec::len) + 1;
+            let mut detail = format!("{desc} · {}", tf("{0} files · {1}", &[("0", &files.to_string()), ("1", repo)]));
+            if have(name) {
+                detail = format!("{detail} · {}", t("Already added: adding replaces it"));
+            }
+            rows.push(Row { name: name.to_string(), detail: Some(detail), ctl: Ctl::Button { id: format!("skill-add:{i}"), label: t("Add"), primary: false } });
+        }
+    }
+    Card { title: Some(t("From GitHub")), rows }
 }
 
 // ── Memory (settings/memory.ts) ──────────────────────────────────────────────
@@ -2060,6 +2285,73 @@ mod tests {
     }
 
     #[test]
+    fn single_tiles_are_edited_as_tilesgrid_edits_them() {
+        let mut s = defaults();
+        s["mainPill"] = json!("integration_claude");
+        s["islandTiles"] = json!({ "preset": "custom", "tiles": [
+            { "id": "mail", "kind": "mail", "target": "", "label": "", "size": "expanded" },
+            { "id": "app:C:\\x\\Code.lnk", "kind": "app", "target": "C:\\x\\Code.lnk", "label": "", "size": "compact" },
+            { "id": "service:integration_github", "kind": "service", "target": "integration_github", "label": "", "size": "compact" },
+        ] });
+        s["activeIntegrations"] = json!(["integration_github"]);
+        let ids = |s: &Value| s["islandTiles"]["tiles"].as_array().unwrap().iter().map(|x| x["id"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+        // withServices adds the main tool's tile.
+        assert!(tile_edit(&mut s, "size", "mail", ""));
+        assert_eq!(s["islandTiles"]["tiles"][0]["size"], "compact");
+        assert_eq!(ids(&s).last().unwrap(), "service:integration_claude", "the main tool always has its tile");
+        assert_eq!(s["islandTiles"]["saved"]["custom"][0]["size"], "compact", "that layout alone changes");
+        assert!(tile_edit(&mut s, "up", "app:C:\\x\\Code.lnk", ""));
+        assert_eq!(ids(&s)[0], "app:C:\\x\\Code.lnk");
+        assert!(!tile_edit(&mut s, "up", "app:C:\\x\\Code.lnk", ""), "already first");
+        assert_eq!(tile_name(&s["islandTiles"]["tiles"][0]), "Code");
+        assert!(tile_edit(&mut s, "rename", "app:C:\\x\\Code.lnk", "  My   editor "));
+        assert_eq!(s["islandTiles"]["tiles"][0]["label"], "My editor");
+        assert!(tile_edit(&mut s, "rename", "app:C:\\x\\Code.lnk", "Code"), "its usual name is no name");
+        assert_eq!(s["islandTiles"]["tiles"][0]["label"], "");
+        // Hiding one's own keeps it; hiding a service turns it off.
+        assert!(tile_edit(&mut s, "hide", "app:C:\\x\\Code.lnk", ""));
+        assert_eq!(s["islandTiles"]["hidden"][0]["kind"], "app");
+        assert!(tile_entries(&s).iter().any(|(x, shown)| !shown && x["kind"] == "app"));
+        assert!(tile_edit(&mut s, "hide", "service:integration_github", ""));
+        assert_eq!(s["activeIntegrations"], json!([]));
+        assert!(!tile_edit(&mut s, "hide", "service:integration_claude", ""), "the main tool stays");
+        assert!(tile_edit(&mut s, "show", "app:C:\\x\\Code.lnk", ""));
+        assert_eq!(s["islandTiles"]["hidden"], json!([]));
+        assert!(tile_edit(&mut s, "show", "service:integration_notion", ""));
+        assert_eq!(s["activeIntegrations"], json!(["integration_notion"]), "a service tile shown turns it on");
+        assert!(tile_edit(&mut s, "show", "reminders", ""));
+        assert!(ids(&s).contains(&"reminders".to_string()));
+        assert!(serde_json::from_value::<crate::settings::Settings>(s.clone()).is_ok(), "still the settings");
+        // The rows: each tile, its menu when open.
+        *TILE_MENU.lock().unwrap() = Some("mail".into());
+        let rows = tile_rows(&s);
+        assert!(rows.iter().any(|r| matches!(&r.ctl, Ctl::Button { id, .. } if id == "tile:size:mail")));
+        assert!(rows.iter().any(|r| matches!(&r.ctl, Ctl::Field { key, .. } if key == "tile:rename:mail")));
+        assert!(!rows.iter().any(|r| matches!(&r.ctl, Ctl::Button { id, .. } if id == "tile:remove:mail")), "Groovy's own tiles hide, never go");
+        assert!(rows.iter().any(|r| matches!(&r.ctl, Ctl::Button { id, .. } if id == "tile:show:clipboard")));
+        *TILE_MENU.lock().unwrap() = None;
+    }
+
+    #[test]
+    fn skills_are_added_from_github_natively() {
+        let k = json!({ "projects": ["C:/p"], "project": "C:/p", "list": [{ "name": "pdf" }], "repo": "anthropics/skills",
+            "scan": { "repo": "anthropics/skills", "folder": "", "total": 2, "skills": [
+                { "skill": "pdf", "source": "https://github.com/anthropics/skills/tree/HEAD/pdf", "files": ["a.py"], "frontmatter": { "description": "PDFs." }, "token": "t1" },
+                { "skill": "docx", "source": "s", "files": [], "frontmatter": {}, "token": "t2" } ] } });
+        let f = Facts { skills: k, ..Default::default() };
+        let cards = skills(&f);
+        let gh = cards.iter().find(|c| c.title.as_deref() == Some("From GitHub")).expect("its card");
+        assert!(gh.rows.iter().any(|r| matches!(&r.ctl, Ctl::Field { key, value, .. } if key == "skills:repo" && value == "anthropics/skills")));
+        assert!(gh.rows.iter().any(|r| r.name == "2 skills in anthropics/skills."));
+        let pdf = gh.rows.iter().find(|r| r.name == "pdf").unwrap();
+        assert!(pdf.detail.as_deref().unwrap().contains("Already added"), "{:?}", pdf.detail);
+        assert!(pdf.detail.as_deref().unwrap().contains("2 files"));
+        assert!(gh.rows.iter().any(|r| matches!(&r.ctl, Ctl::Button { id, .. } if id == "skill-add:1")));
+        let all = format!("{cards:?}");
+        assert!(!all.contains("web:skills"), "no hop to the web page left");
+    }
+
+    #[test]
     fn every_word_is_in_all_ten_languages() {
         // The native pages use the web's strings (and extra.json's): each has its translations.
         let s = defaults();
@@ -2095,7 +2387,8 @@ mod tests {
                 || w.contains(|c: char| c.is_ascii_digit())
                 // Services' names, and lines made of them and a template (its key is checked below).
                 || SERVICES.iter().any(|sv| w == sv.1 || w.starts_with(&format!("{} needs", sv.1)))
-                || ["Gmail", "Outlook / Hotmail", "Discord"].contains(&w)
+                || ["Gmail", "Outlook / Hotmail", "Discord", "Instagram"].contains(&w)
+                || w.starts_with("More for ")
                 || w.starts_with("Connect ")
                 || w.starts_with("iCloud needs")
                 || w.starts_with("Turn on any service")
@@ -2112,7 +2405,7 @@ mod tests {
                 }
             }
         }
-        for key in ["in {n} min", "Tomorrow {time}", "Every {0} min", "in {h} h {m} min", "in {n} days", "overdue · {date}", "Right {0}", "Your dictations will show here. Hold {0} in any app and speak.", "Connect {name}", "{name} needs its key to show anything: paste it here.", "iCloud needs an app-specific password, not your Apple ID password: ", "how to make one", " (Sign-In and Security → App-Specific Passwords).", "Turn on any service: each one gets a tile on the island, in the order set in My island. Keys are stored in the {store}, never on disk."] {
+        for key in ["More for {name}", "in {n} min", "Tomorrow {time}", "Every {0} min", "in {h} h {m} min", "in {n} days", "overdue · {date}", "Right {0}", "Your dictations will show here. Hold {0} in any app and speak.", "Connect {name}", "{name} needs its key to show anything: paste it here.", "iCloud needs an app-specific password, not your Apple ID password: ", "how to make one", " (Sign-In and Security → App-Specific Passwords).", "Turn on any service: each one gets a tile on the island, in the order set in My island. Keys are stored in the {store}, never on disk."] {
             for lang in crate::i18n::LANGUAGES.iter().filter(|l| **l != "en") {
                 if !crate::i18n::has(lang, key) {
                     missing.push(format!("{lang}: {key}"));

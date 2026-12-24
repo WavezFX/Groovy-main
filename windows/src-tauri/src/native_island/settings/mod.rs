@@ -837,6 +837,22 @@ mod os {
         }
     }
 
+    /// A tile edited (model::tile_edit), saved as the web's tilesCard saves it; its menu closes
+    /// unless it was a move or a resize (the web keeps the tile focused for the arrows).
+    fn tile_edit(app: &AppHandle, op: &str, tile: &str, arg: &str) {
+        let mut json = settings_json(app);
+        if model::tile_edit(&mut json, op, tile, arg) {
+            if let Ok(next) = serde_json::from_value::<crate::settings::Settings>(json) {
+                crate::log::line(format!("native settings: tile {tile} {op}"));
+                crate::save_settings(app.clone(), app.state::<crate::Shared>(), next);
+            }
+        }
+        if !matches!(op, "up" | "size") {
+            *model::TILE_MENU.lock().unwrap() = None;
+        }
+        redraw(app);
+    }
+
     /// The web Settings on `page`, the native window closed (one panel window at a time).
     fn web(app: &AppHandle, page: &str) {
         win::close();
@@ -880,6 +896,45 @@ mod os {
                 });
                 redraw(app);
                 skills_load(app, None);
+            }
+            Act::Set(key, value) if key.starts_with("tile:rename:") => {
+                tile_edit(app, "rename", key.trim_start_matches("tile:rename:"), value.as_str().unwrap_or(""));
+            }
+            Act::Press(id) if id.starts_with("tile:") => {
+                // A single tile (tilesgrid.ts): its "…" opens its menu; the rest edit it.
+                let mut parts = id.splitn(3, ':').skip(1);
+                let (Some(op), Some(tile)) = (parts.next(), parts.next()) else { return };
+                if op == "more" {
+                    let mut g = model::TILE_MENU.lock().unwrap();
+                    *g = if g.as_deref() == Some(tile) { None } else { Some(tile.to_string()) };
+                    drop(g);
+                    redraw(app);
+                    return;
+                }
+                tile_edit(app, op, tile, "");
+            }
+            Act::Set(key, value) if key == "skills:repo" => {
+                // Look for skills (skills.ts's drawAdd): the scan off the main thread, its skills drawn after.
+                let input = value.as_str().unwrap_or("").trim().to_string();
+                if input.is_empty() {
+                    return;
+                }
+                skills_put(|v| {
+                    v["repo"] = serde_json::json!(input.clone());
+                    v["scan"] = serde_json::Value::Null;
+                    v["message"] = serde_json::json!(tf("Looking in {0}…", &[("0", &input)]));
+                });
+                redraw(app);
+                skills_load(
+                    app,
+                    Some(Box::new(move |_, _| match tauri::async_runtime::block_on(crate::skills::manage::skills_scan_repo(input)) {
+                        Ok(scan) => {
+                            skills_put(|v| v["scan"] = serde_json::to_value(&scan).unwrap_or_default());
+                            Some(String::new())
+                        }
+                        Err(e) => Some(e),
+                    })),
+                );
             }
             Act::Set(key, _) if key == "wake" => {
                 // « Hey Groovy »: Flow's own prefs, as the web quick settings' switch.
@@ -1010,6 +1065,38 @@ mod os {
                             );
                         }
                         redraw(app);
+                    } else if other == "skills-pick" {
+                        // The system's folder picker, as the web's Pick a folder… (skills_pick_project remembers it).
+                        let a = app.clone();
+                        tauri::async_runtime::spawn(async move {
+                            if let Ok(Some(p)) = crate::skills::manage::skills_pick_project(a.clone()).await {
+                                skills_put(|v| {
+                                    v["project"] = serde_json::json!(p);
+                                    v["list"] = serde_json::Value::Null;
+                                });
+                                let b = a.clone();
+                                let _ = a.run_on_main_thread(move || skills_load(&b, None));
+                            }
+                        });
+                    } else if let Some(i) = other.strip_prefix("skill-add:").and_then(|i| i.parse::<usize>().ok()) {
+                        // One skill from the scan, with its scan's token (skills_install checks it was looked at).
+                        let sk = skills_state()["scan"]["skills"][i].clone();
+                        let (Some(source), Some(name), Some(token)) = (sk["source"].as_str().map(str::to_string), sk["skill"].as_str().map(str::to_string), sk["token"].as_str().map(str::to_string)) else { return };
+                        skills_put(|v| v["message"] = serde_json::json!(tf("Adding {0}…", &[("0", &name)])));
+                        redraw(app);
+                        skills_load(
+                            app,
+                            Some(Box::new(move |a, p| {
+                                let request = crate::skills::manage::InstallRequest { project: p.to_string(), source, skills: vec![name.clone()], agents: vec!["claude-code".into()], scope: Default::default(), tokens: vec![token] };
+                                Some(match tauri::async_runtime::block_on(crate::skills::manage::skills_install(a.clone(), request)) {
+                                    Ok(r) => match r.iter().find(|x| x.status == "failed") {
+                                        Some(bad) => format!("{name}: {}", bad.error.clone().unwrap_or_default()),
+                                        None => tf("Added: {0}.", &[("0", &name)]),
+                                    },
+                                    Err(e) => format!("{name}: {e}"),
+                                })
+                            })),
+                        );
                     } else if other == "skills-check" {
                         skills_put(|v| v["message"] = serde_json::json!(t("Asking GitHub for newer versions…")));
                         redraw(app);
