@@ -345,6 +345,7 @@ pub fn phone_link_set_enabled(
 }
 
 /// The native Settings' switch (it is the Settings window itself): the same start or stop and save.
+#[cfg(windows)]
 pub fn set_enabled_native(app: &AppHandle, enabled: bool) -> Result<(), String> {
     switch(app, &app.state::<Lazy>(), &app.state::<Shared>(), enabled)
 }
