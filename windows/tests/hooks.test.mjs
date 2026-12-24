@@ -532,6 +532,20 @@ test("an unanswered card is withdrawn after 110 s", () => {
   assert.deepEqual(asked, ["dropPin", "setView:home"]);
 });
 
+test("a card handed over by the native island is not acknowledged again and keeps its time", () => {
+  hook({
+    hook_event_name: "PermissionRequest", request_id: "r1", session_id: "s1", cwd: "C:\\Users\\me\\proj",
+    tool_name: "Bash", tool_input: { command: "npm publish" }, groovy_native_handoff: true, groovy_wait_ms: 40_000,
+  });
+  assert.equal(State.pendingApproval.command, "Bash · npm publish");
+  assert.deepEqual(sent("approval_ack"), [], "the relay takes one ack: Rust's");
+  assert.deepEqual(asked, ["alert:approval"]);
+  seconds(39);
+  assert.notEqual(State.pendingApproval, null);
+  seconds(1);
+  assert.equal(State.pendingApproval, null, "withdrawn when the 110 s are up, not 110 s later");
+});
+
 test("a card answered in time leaves nothing for the 110 s timer to undo", () => {
   ask("r1");
   // What the Allow button does to the state before the timer fires.

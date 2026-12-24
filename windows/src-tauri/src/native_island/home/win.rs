@@ -77,7 +77,7 @@ const LEAVE: usize = 1;
 const TIP: usize = 2;
 
 /// GDI text into coverage masks: one font per style, runs cached while the home is open.
-struct GdiText {
+pub(crate) struct GdiText {
     dc: HDC,
     scale: f32,
     fonts: HashMap<Font, HFONT>,
@@ -85,11 +85,22 @@ struct GdiText {
 }
 
 impl GdiText {
+    /// Text for a window at `scale`: its DC, fonts and runs live as long as it does.
+    pub(crate) fn new(scale: f32) -> GdiText {
+        GdiText { dc: unsafe { CreateCompatibleDC(None) }, scale, fonts: HashMap::new(), cache: HashMap::new() }
+    }
+
     unsafe fn font(&mut self, f: Font) -> HFONT {
         if let Some(h) = self.fonts.get(&f) {
             return *h;
         }
-        let face: PCWSTR = if f.icon() { w!("Segoe MDL2 Assets") } else { w!("Segoe UI Variable Text") };
+        let face: PCWSTR = if f.icon() {
+            w!("Segoe MDL2 Assets")
+        } else if f == Font::Mono {
+            w!("Consolas")
+        } else {
+            w!("Segoe UI Variable Text")
+        };
         let h = CreateFontW(
             -((f.px() * self.scale).round() as i32),
             0,

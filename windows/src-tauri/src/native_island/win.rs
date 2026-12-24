@@ -492,6 +492,11 @@ pub fn busy_tasks() -> usize {
     STATE.with(|s| s.try_borrow().ok().and_then(|b| b.as_ref().map(|s| s.tasks.ordered().len())).unwrap_or(0))
 }
 
+/// The pill's window (files are dropped on it).
+pub fn hwnd() -> Option<HWND> {
+    STATE.with(|s| s.try_borrow().ok().and_then(|b| b.as_ref().map(|s| s.hwnd)))
+}
+
 pub fn frames() -> u64 {
     STATE.with(|s| s.borrow().as_ref().map_or(0, |s| s.frames))
 }

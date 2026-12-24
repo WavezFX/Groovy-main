@@ -134,7 +134,11 @@ pub const NATIVE_OPENERS: &[&str] = &[
 pub fn held_native(event: &str, payload: &str) -> Held {
     if event == "hook" {
         let name = serde_json::from_str::<Value>(payload).ok().and_then(|v| v.get("hook_event_name").and_then(Value::as_str).map(str::to_string)).unwrap_or_default();
-        return if crate::native_island::tasks::asks_for_user(&name) {
+        // Stage 4: the native card takes a permission request (native_island::sheet);
+        // the web island must not show it again, or answer it a second time.
+        return if name == "PermissionRequest" {
+            Held::Drop
+        } else if crate::native_island::tasks::asks_for_user(&name) {
             Held::Wake
         } else if name == "StatusLine" {
             Held::Drop
@@ -1059,7 +1063,7 @@ mod tests {
         // A notice is shown on the pill and every one is kept for the opening.
         assert_eq!(super::held_native("island-notice", "{}"), super::Held::Hold);
         // An agent opens it only to ask; its work waits (the newest 512), the status line goes.
-        assert_eq!(super::held_native("hook", r#"{"hook_event_name":"PermissionRequest"}"#), super::Held::Wake);
+        assert_eq!(super::held_native("hook", r#"{"hook_event_name":"PermissionRequest"}"#), super::Held::Drop, "the native card has it");
         assert_eq!(super::held_native("hook", r#"{"hook_event_name":"Notification"}"#), super::Held::Wake);
         assert_eq!(super::held_native("hook", r#"{"hook_event_name":"PreToolUse"}"#), super::Held::Ring);
         assert_eq!(super::held_native("hook", r#"{"hook_event_name":"StatusLine"}"#), super::Held::Drop);

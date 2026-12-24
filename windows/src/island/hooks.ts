@@ -67,6 +67,13 @@ interface HookPayload {
   platform?: string;
   /** "cursor" when Claude Code runs in Cursor's terminal (set by the relay). */
   term_editor?: string;
+  /**
+   * Set by Rust when the native island's card hands a waiting request over as
+   * this island opens (native_island/sheet): already acknowledged (the relay
+   * takes one ack), with `groovy_wait_ms` left before the 110 s withdrawal.
+   */
+  groovy_native_handoff?: boolean;
+  groovy_wait_ms?: number;
   /** StatusLine (the plan usage relay): Claude Code's 5-hour and weekly limits. */
   rate_limits?: unknown;
 }
@@ -495,7 +502,9 @@ function handleHook(island: Island, payload: HookPayload) {
       });
       // The relay's short ack window closes in 800 ms; everything below this
       // line is synchronous, so the card really is up by the time it lands.
-      if (requestId) void Bridge.approvalAck(requestId);
+      // A card handed over by the native island was acknowledged there.
+      const handoff = payload.groovy_native_handoff === true;
+      if (requestId && !handoff) void Bridge.approvalAck(requestId);
       State.updateTask(agentId, view);
       Sound.play(view);
       // Any agent's card (Claude Code, Codex, Copilot CLI, Muse Code) comes up
@@ -503,10 +512,11 @@ function handleHook(island: Island, payload: HookPayload) {
       island.alert(view);
       // Groovy answers within 108 s or not at all; after that the terminal has
       // taken over and the card would be lying.
+      const wait = handoff && typeof payload.groovy_wait_ms === "number" ? Math.max(0, Math.min(110_000, payload.groovy_wait_ms)) : 110_000;
       pendingTimeout = window.setTimeout(() => {
         pendingTimeout = null;
         dropPendingCard(island);
-      }, 110_000);
+      }, wait);
       break;
     }
 

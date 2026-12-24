@@ -21,7 +21,7 @@ pub mod paint;
 pub mod win;
 
 #[cfg(windows)]
-pub use os::{basic_turn, close, dictated, is_open, open, set_call, spoken_turn};
+pub use os::{basic_turn, close, dictated, is_open, open, open_with_file, set_call, spoken_turn};
 
 #[cfg(windows)]
 mod os {
@@ -39,6 +39,21 @@ mod os {
     thread_local! {
         /// The conversation as shown, kept while Groovy runs (main thread).
         static CHAT: RefCell<Chat> = RefCell::new(Chat::default());
+        /// A file dropped on the pill that this conversation is about (the web chat's promptContext).
+        static CONTEXT: RefCell<Option<crate::chat::ChatContext>> = const { RefCell::new(None) };
+    }
+
+    /// The conversation's file, for a turn (any thread asks the main one).
+    fn context(app: &AppHandle) -> Option<crate::chat::ChatContext> {
+        let (tx, rx) = std::sync::mpsc::channel();
+        if app.run_on_main_thread(move || {
+            let _ = tx.send(CONTEXT.with(|c| c.borrow().clone()));
+        })
+        .is_err()
+        {
+            return None;
+        }
+        rx.recv().ok().flatten()
     }
 
     pub fn is_open() -> bool {
@@ -47,6 +62,21 @@ mod os {
 
     pub fn close() {
         win::close();
+        CONTEXT.with(|c| *c.borrow_mut() = None);
+    }
+
+    /// "Ask a question" about a file dropped on the pill: a new conversation about it (as the web chat starts one).
+    pub fn open_with_file(app: &AppHandle, pos: (i32, i32), scale: f32, name: String, path: String) -> bool {
+        close();
+        with_chat(|c| *c = Chat::default());
+        app.state::<crate::chat::Chat>().reset();
+        let placeholder = format!("{name} \u{b7} {}", t("Ask a question"));
+        CONTEXT.with(|c| *c.borrow_mut() = Some(crate::chat::ChatContext::File { name, path }));
+        let ok = open_as(app, pos, scale, placeholder);
+        if !ok {
+            CONTEXT.with(|c| *c.borrow_mut() = None);
+        }
+        ok
     }
 
     fn with_chat<R>(f: impl FnOnce(&mut Chat) -> R) -> R {
@@ -123,6 +153,10 @@ mod os {
 
     /// Opens the chat where the home was (`pos`, physical px). Main thread.
     pub fn open(app: &AppHandle, pos: (i32, i32), scale: f32) -> bool {
+        open_as(app, pos, scale, t("Ask anything…"))
+    }
+
+    fn open_as(app: &AppHandle, pos: (i32, i32), scale: f32, placeholder: String) -> bool {
         match ci_switch().as_deref() {
             Some("web") => return false,
             // The web island's call, for the CI's memory comparison: it starts as the island opens.
@@ -163,7 +197,7 @@ mod os {
             providers,
             provider,
             current_model: current,
-            placeholder: t("Ask anything…"),
+            placeholder,
             on_input: Rc::new(move |i| on_input(&handle, i)),
         };
         let view = CHAT.with(|c| c.borrow().clone());
@@ -196,10 +230,11 @@ mod os {
             let _ = tx.send(q);
         });
         let Some(query) = rx.recv().ok().flatten() else { return Err("busy".into()) };
+        let about = context(app);
         let reply = tauri::async_runtime::block_on(async {
             let shared = a.state::<crate::Shared>();
             let chat = a.state::<crate::chat::Chat>();
-            crate::chat_turn(&a, &shared, &chat, query, None, Some(true)).await
+            crate::chat_turn(&a, &shared, &chat, query, about, Some(true)).await
         });
         let text = reply.as_ref().map(|r| r.text.clone()).map_err(|e| e.clone());
         let reply = reply.map(|r| (r.text, r.action.map(|x| model::Ask { id: x.id, tool: x.tool, label: x.label })));
@@ -253,12 +288,13 @@ mod os {
     fn submit(app: &AppHandle, text: String) {
         let Some(query) = with_chat(|c| c.submit(&text)) else { return };
         win::redraw(&CHAT.with(|c| c.borrow().clone()));
+        let about = CONTEXT.with(|c| c.borrow().clone());
         let app = app.clone();
         tauri::async_runtime::spawn(async move {
             let reply = {
                 let shared = app.state::<crate::Shared>();
                 let chat = app.state::<crate::chat::Chat>();
-                crate::chat_turn(&app, &shared, &chat, query, None, Some(false)).await
+                crate::chat_turn(&app, &shared, &chat, query, about, Some(false)).await
             };
             let reply = reply.map(|r| (r.text, r.action.map(|a| model::Ask { id: a.id, tool: a.tool, label: a.label })));
             change(&app, move |c| {

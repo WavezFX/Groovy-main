@@ -95,6 +95,9 @@ notify = { version = "8", default-features = false }
 accesskit_windows = "0.35"
 # Direct2D's points (the native chat's text origins): the `windows` crate's own numerics, already compiled with it. MIT OR Apache-2.0.
 windows-numerics = "0.2"
+# The native pill's drop target (`#[implement(IDropTarget)]`, native_island/sheet/dropwin.rs):
+# the `windows` crate's own core, already compiled with it. MIT OR Apache-2.0.
+windows-core = "0.61"
 keyring = { version = "3", features = ["windows-native"] }
 # The island's file drop reads paths straight from WebView2 (webview_drop.rs).
 # Same versions as wry, so nothing new is compiled.
@@ -123,6 +126,8 @@ windows = { version = "0.61", features = [
   "Win32_System_Diagnostics_ToolHelp",
   "Win32_System_JobObjects",
   "Win32_System_Ole",
+  # Files dropped on the native pill (an OLE drop target, native_island/sheet/dropwin.rs).
+  "Win32_System_SystemServices",
   # The Spotify pill: the system media controls Spotify publishes to.
   "Foundation",
   "Media",

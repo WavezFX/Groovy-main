@@ -16,6 +16,7 @@ pub mod chat;
 pub mod draw;
 pub mod home;
 pub mod life;
+pub mod sheet;
 pub mod tasks;
 #[cfg(windows)]
 pub mod win;
@@ -191,6 +192,10 @@ fn open(app: &AppHandle, why: &str) {
     if chat::is_open() {
         return;
     }
+    // A permission card folded away with Esc comes back first (Rust UI stage 4).
+    if sheet::reopen(app) {
+        return;
+    }
     // Stage 2: the home is native; a mini (an agent's task) still opens the web island's card.
     if *PHASE.lock().unwrap() == Phase::Folded && !why.contains("mini") && home::show(app) {
         win::show(false);
@@ -239,13 +244,21 @@ pub fn start(app: &AppHandle) -> bool {
         if text.is_empty() || crate::island::window(&handle).is_some() {
             return;
         }
-        crate::log::line(format!("native island: notice shown on the pill ({seconds} s)"));
-        let _ = handle.run_on_main_thread(move || win::notice(&text, &tint, seconds));
-        // Seen in full on the pill: it no longer waits for the web island.
+        // With its button: a sheet under the pill (stage 4), which answers it itself;
+        // without (or if a card holds the place), on the pill as before.
         let payload = event.payload().to_string();
-        let _ = std::thread::Builder::new().name("groovy-notice-seen".into()).spawn(move || {
-            std::thread::sleep(std::time::Duration::from_secs(seconds));
-            crate::island_sleep::forget_kept("island-notice", &payload);
+        let h = handle.clone();
+        let _ = handle.run_on_main_thread(move || {
+            if sheet::notice(&h, &n, &payload) {
+                return;
+            }
+            crate::log::line(format!("native island: notice shown on the pill ({seconds} s)"));
+            win::notice(&text, &tint, seconds);
+            // Seen in full on the pill: it no longer waits for the web island.
+            let _ = std::thread::Builder::new().name("groovy-notice-seen".into()).spawn(move || {
+                std::thread::sleep(std::time::Duration::from_secs(seconds));
+                crate::island_sleep::forget_kept("island-notice", &payload);
+            });
         });
     });
     // The agents' work: their minis on the pill (the events also wait for the web island).
@@ -259,6 +272,8 @@ pub fn start(app: &AppHandle) -> bool {
             }
         });
     });
+    // Approvals, notices with buttons and the drop panel (stage 4).
+    sheet::start(app);
     crate::log::line(format!("native island: on, {} minis (no WebView2 until it is opened)", win::minis()));
     true
 }
@@ -326,6 +341,18 @@ pub fn open_web(app: &AppHandle, since: Instant) {
     });
 }
 
+/// The web island is on screen (its page drew): its hooks.ts has the agents' events.
+#[cfg(windows)]
+pub fn web_open() -> bool {
+    *PHASE.lock().unwrap() == Phase::Open
+}
+
+/// The pill's width changed (its minis): placed again.
+#[cfg(windows)]
+pub fn replace(app: &AppHandle) {
+    place(app);
+}
+
 /// The native home folded (the cursor left, Esc, or it opened an app): the pill is back.
 #[cfg(windows)]
 pub fn folded_back(app: &AppHandle) {
@@ -356,7 +383,14 @@ pub fn open_web_view(app: &AppHandle, what: &str) {
 #[cfg(windows)]
 pub fn page_ready(app: &AppHandle) {
     if advance(Event::PageReady) == Step::HidePill {
-        let _ = app.run_on_main_thread(|| win::show(false));
+        let _ = app.run_on_main_thread(|| {
+            win::show(false);
+            sheet::close_for_web();
+        });
+        // A card waiting for an answer goes with it (delivered with what was kept).
+        if let Some(asked) = sheet::hand_to_web() {
+            crate::island_sleep::keep_for_wake("hook", &asked);
+        }
         crate::log::line(format!("native island: web island open, the pill steps aside ({} native frames so far)", win::frames()));
     }
     if let Some(since) = OPENING.lock().unwrap().take() {

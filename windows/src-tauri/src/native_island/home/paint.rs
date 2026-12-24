@@ -31,6 +31,8 @@ pub enum Font {
     Icon,
     /// A big icon (the nav, the add cell), 16 px.
     IconBig,
+    /// What an approval authorises (a command, a path): --font-mono, 11.5 px.
+    Mono,
 }
 
 impl Font {
@@ -44,13 +46,14 @@ impl Font {
             Font::Button => 11.5,
             Font::Icon => 14.0,
             Font::IconBig => 16.0,
+            Font::Mono => 11.5,
         }
     }
 
     pub fn weight(self) -> u16 {
         match self {
             Font::Title | Font::Label | Font::Big | Font::Button => 600,
-            Font::Sub | Font::Detail => 400,
+            Font::Sub | Font::Detail | Font::Mono => 400,
             Font::Icon | Font::IconBig => 400,
         }
     }
