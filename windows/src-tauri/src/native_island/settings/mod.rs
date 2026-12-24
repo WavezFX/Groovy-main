@@ -104,6 +104,20 @@ mod os {
                 }
             }
             // The registry's browsers and each agent's config files: off the main thread too.
+            "listening" => {
+                // The call options' facts (voice.ts's instantVoiceOptions, secretPresent, voiceStatus).
+                let model = app.state::<crate::Shared>().settings.lock().unwrap().voice_model.clone();
+                let installed = crate::voice::status(&model).installed;
+                let c = &mut x["calls"];
+                if !c.is_object() {
+                    *c = serde_json::json!({});
+                }
+                c["instant"] = serde_json::json!(crate::calls::instant_voice_options());
+                c["livekitKey"] = serde_json::json!(crate::secrets::present("livekit-api-key"));
+                c["livekitSecret"] = serde_json::json!(crate::secrets::present("livekit-api-secret"));
+                c["installed"] = serde_json::json!(installed);
+                c["whisper"] = serde_json::json!(crate::flow::uses_whisper(app));
+            }
             "browser" => load_async(app, "browser", &x, || serde_json::json!({ "browsers": crate::browser::browsers(), "agents": serde_json::to_value(crate::agents::list()).unwrap_or_default() })),
             _ => {}
         }
@@ -1065,6 +1079,39 @@ mod os {
                             );
                         }
                         redraw(app);
+                    } else if other == "whisper-download" || other == "whisper-remove" {
+                        // Settings → Voice → Download / Remove, only on the user's press (voice_download_model).
+                        let model = app.state::<crate::Shared>().settings.lock().unwrap().voice_model.clone();
+                        if other == "whisper-remove" {
+                            let r = crate::voice::delete(&model);
+                            extra_put("listening", |v| v["calls"]["message"] = serde_json::json!(r.err().map(|e| tf("Could not remove: {error}", &[("error", &e)])).unwrap_or_default()));
+                            redraw(app);
+                        } else {
+                            extra_put("listening", |v| {
+                                if !v["calls"].is_object() {
+                                    v["calls"] = serde_json::json!({});
+                                }
+                                v["calls"]["downloading"] = serde_json::json!(model.clone());
+                            });
+                            redraw(app);
+                            let a = app.clone();
+                            tauri::async_runtime::spawn(async move {
+                                let r = crate::voice::download(&a, &model).await;
+                                extra_put("listening", |v| {
+                                    v["calls"]["downloading"] = serde_json::Value::Null;
+                                    v["calls"]["message"] = serde_json::json!(match r {
+                                        Ok(()) => t("Model ready. Say “Hey Groovy”."),
+                                        Err(e) => tf("Could not download: {error}", &[("error", &e)]),
+                                    });
+                                });
+                                let b = a.clone();
+                                let _ = a.run_on_main_thread(move || {
+                                    if win::page_id() == Some("listening") {
+                                        redraw(&b);
+                                    }
+                                });
+                            });
+                        }
                     } else if other == "skills-pick" {
                         // The system's folder picker, as the web's Pick a folder… (skills_pick_project remembers it).
                         let a = app.clone();
