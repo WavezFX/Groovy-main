@@ -78,7 +78,7 @@ pub const HIDDEN: &[NavPage] = &[
 ];
 
 /// The pages drawn natively so far; the others open the web Settings on that page.
-pub const NATIVE: &[&str] = &["island", "general", "sounds", "about", "quick", "speaking", "listening", "brains", "permissions", "skills", "memory", "system", "reminders", "browser", "accounts", "wardrobe"];
+pub const NATIVE: &[&str] = &["island", "general", "sounds", "about", "quick", "speaking", "listening", "brains", "permissions", "skills", "memory", "system", "reminders", "browser", "accounts", "wardrobe", "dictation"];
 
 pub fn is_native(page: &str) -> bool {
     NATIVE.contains(&page)
@@ -240,6 +240,7 @@ pub fn page(id: &str, s: &Value, f: &Facts) -> Option<Page> {
         "browser" => browser(s, f),
         "accounts" => accounts(s, f),
         "wardrobe" => wardrobe(s, f),
+        "dictation" => dictation(s, f),
         _ => return None,
     };
     Some(Page { id: def.id, title: t(def.title), subtitle: t(def.subtitle), cards })
@@ -1391,6 +1392,90 @@ fn wardrobe(s: &Value, f: &Facts) -> Vec<Card> {
     ]
 }
 
+/// Voice → Dictation (hub/pages/dictation.ts and its Settings tab, flowsettings.ts): Flow's prefs as
+/// `/_flow/…`, the history with Copy and Delete, the Dictionary's words. The Notetaker and Statistics
+/// stay in the web Settings. `f.flow`: flow_status; `f.extra`: {"history": [Entry…], "words": n,
+/// "deepgram": the key is stored, "erase": "history" | "everything" pressed once, "message"}.
+fn dictation(s: &Value, f: &Facts) -> Vec<Card> {
+    let x = &f.extra;
+    let p = &s["_flow"];
+    let mut mics = vec![(json!(""), t("System default"))];
+    for m in f.flow["mics"].as_array().into_iter().flatten() {
+        if let Some(n) = m["name"].as_str() {
+            mics.push((json!(n), n.to_string()));
+        }
+    }
+    if let Some(m) = p["mic"].as_str().filter(|m| !m.is_empty() && !mics.iter().any(|(v, _)| v == m)) {
+        mics.push((json!(m), m.to_string()));
+    }
+    let keys = vec![
+        (json!("right_ctrl"), tf("Right {0}", &[("0", "Ctrl")])),
+        (json!("right_alt"), tf("Right {0}", &[("0", "Alt")])),
+        (json!("right_shift"), tf("Right {0}", &[("0", "Shift")])),
+        (json!("left_ctrl_super"), "Ctrl + Win".to_string()),
+    ];
+    let alt = (p["key"] == "right_alt").then_some("On a keyboard with AltGr, the right Alt types characters: pick another key.");
+    let cloud = p["cloudSpeech"] == true;
+    let mut top = vec![
+        row("Hold a key to dictate anywhere", None, toggle(s, "/_flow/enabled")),
+        row("Hold to dictate", alt, choice(s, "/_flow/key", keys.clone())),
+        row("Paste the last dictation again", Some("When the words went to the wrong place."), button("flow:paste", "Paste again", false)),
+        row("Microphone", Some("The one Groovy listens to for dictation and calls."), choice(s, "/_flow/mic", mics)),
+    ];
+    if let Some(m) = x["message"].as_str().filter(|m| !m.is_empty()) {
+        top.insert(0, Row { name: m.to_string(), detail: None, ctl: Ctl::None });
+    }
+    let mut speech = vec![
+        row("Speech engine", Some("Whisper (light) knows about 99 languages and uses the model and language picked in Groovy → Voice calls. Parakeet is more accurate in 25 European languages but uses about 670 MB, over Groovy's 400 MB limit."), choice(s, "/_flow/engine", vec![(json!("whisper"), "Whisper".into()), (json!("parakeet"), "Parakeet".into())])),
+        row("Cloud speech first", Some("With a Deepgram, OpenAI, ElevenLabs or Google AI key, dictation goes to that service first: it hears names and model numbers better. This computer's engine takes over without a key or a network."), toggle(s, "/_flow/cloudSpeech")),
+    ];
+    if cloud {
+        speech.push(Row { name: t("Deepgram key"), detail: None, ctl: secret("deepgram-api-key", x["deepgram"] == true, "Deepgram key") });
+        speech.push(Row { name: String::new(), detail: None, ctl: button("open:deepgram", "Get a key ↗", false) });
+    }
+    speech.push(row(
+        "Learn names from my corrections",
+        Some(if cloud { "With a key, the recording goes to that service only, to be turned into text, then is dropped. Without one, it never leaves this computer." } else { "Your voice never leaves this computer: Parakeet or Whisper turns it into text here, and the recording is dropped as soon as it is pasted." }),
+        toggle(s, "/_flow/learnWords"),
+    ));
+    let erase = x["erase"].as_str().unwrap_or("");
+    let keep = [("0", "Don't keep"), ("7", "7 days"), ("30", "30 days"), ("365", "1 year"), ("-1", "Forever")].iter().map(|(v, l)| (json!(v.parse::<i64>().unwrap_or(0)), t(l))).collect();
+    let other = vec![
+        row("Summaries", None, choice(s, "/_flow/summaryEngine", opts(&[("ai", "Groovy's AI (local by default)"), ("off", "No summary")]))),
+        row("Open this window when you open Groovy", Some("Not when Groovy starts with the computer."), toggle(s, "/_flow/openAtLaunch")),
+        row("Keep the history", Some("The history, the statistics and your notes stay on this computer, in Groovy's folder. Dictations are never saved as audio; a call's audio is deleted as soon as its transcript is written."), choice(s, "/_flow/keepDays", keep)),
+        row("Erase the history", None, button("flow:erase:history", if erase == "history" { "Sure?" } else { "Erase the history" }, erase == "history")),
+        row(if erase == "everything" { "Erase the history and the statistics?" } else { "Erase everything" }, None, button("flow:erase:everything", "Erase everything", erase == "everything")),
+    ];
+    let mut history = Vec::new();
+    let list = x["history"].as_array().cloned().unwrap_or_default();
+    if p["keepDays"] == 0 {
+        history.push(row("The history is off. Turn it on in Settings → Privacy.", None, Ctl::None));
+    } else if list.is_empty() {
+        let key = keys.iter().find(|(v, _)| *v == p["key"]).map_or_else(|| keys[0].1.clone(), |k| k.1.clone());
+        history.push(Row { name: tf("Your dictations will show here. Hold {0} in any app and speak.", &[("0", &key)]), detail: None, ctl: Ctl::None });
+    }
+    for e in list.iter().take(12) {
+        let (Some(id), Some(text)) = (e["id"].as_str(), e["text"].as_str()) else { continue };
+        let short: String = text.chars().take(90).collect();
+        let short = if short.len() < text.len() { format!("{short}…") } else { short };
+        history.push(Row { name: short, detail: e["app"].as_str().map(str::to_string), ctl: button(&format!("flow:copy:{id}"), "Copy", false) });
+        history.push(Row { name: String::new(), detail: None, ctl: button(&format!("flow:delete:{id}"), "Delete", false) });
+    }
+    let words = vec![
+        Row { name: t("Dictionary"), detail: Some(t("When Groovy hears the words on the left, it writes the ones on the right.")), ctl: field("flow:word", "", "Dictionary") },
+        // Snippets, Styles, the Notetaker and Statistics: the web's tabs.
+        row("Snippets", None, button("web", "Open in the full Settings", false)),
+    ];
+    vec![
+        Card { title: Some(t("Keys")), rows: top },
+        Card { title: Some(t("Recognition")), rows: speech },
+        Card { title: Some(t("Privacy")), rows: other },
+        Card { title: Some(t("History")), rows: history },
+        Card { title: None, rows: words },
+    ]
+}
+
 /// The island's quick settings (views/views.ts's buildSettings).
 fn quick(s: &Value, f: &Facts) -> Vec<Card> {
     let closes = AUTO_CLOSE.iter().map(|c| (json!(c), if *c == 0.0 { t("When I leave") } else if *c < 0.0 { t("Click away") } else { format!("{c} s") })).collect();
@@ -1676,7 +1761,7 @@ mod tests {
             let p = page(id, &s, &f).unwrap_or_else(|| panic!("{id}"));
             assert!(!p.cards.is_empty(), "{id}");
         }
-        assert!(page("dictation", &s, &f).is_none());
+        assert!(page("notes", &s, &f).is_none(), "the Notetaker stays web");
         assert!(page("nowhere", &s, &f).is_none());
     }
 
@@ -1990,6 +2075,9 @@ mod tests {
                 || w.starts_with("Connect ")
                 || w.starts_with("iCloud needs")
                 || w.starts_with("Turn on any service")
+                || w.starts_with("Right ")
+                || w.starts_with("Your dictations will show here.")
+                || ["Ctrl + Win", "Whisper", "Parakeet"].contains(&w)
                 || ["Fish Audio", "DuckDuckGo", "Ivy", "Leo", "ElevenLabs", "Claude", "Gemini", "OpenAI", "OpenRouter", "Claude Code", "Codex", "Gemini (sign-in)"].contains(&w)
         };
         let mut missing = Vec::new();
@@ -2000,7 +2088,7 @@ mod tests {
                 }
             }
         }
-        for key in ["in {n} min", "Tomorrow {time}", "Every {0} min", "in {h} h {m} min", "in {n} days", "overdue · {date}", "Connect {name}", "{name} needs its key to show anything: paste it here.", "iCloud needs an app-specific password, not your Apple ID password: ", "how to make one", " (Sign-In and Security → App-Specific Passwords).", "Turn on any service: each one gets a tile on the island, in the order set in My island. Keys are stored in the {store}, never on disk."] {
+        for key in ["in {n} min", "Tomorrow {time}", "Every {0} min", "in {h} h {m} min", "in {n} days", "overdue · {date}", "Right {0}", "Your dictations will show here. Hold {0} in any app and speak.", "Connect {name}", "{name} needs its key to show anything: paste it here.", "iCloud needs an app-specific password, not your Apple ID password: ", "how to make one", " (Sign-In and Security → App-Specific Passwords).", "Turn on any service: each one gets a tile on the island, in the order set in My island. Keys are stored in the {store}, never on disk."] {
             for lang in crate::i18n::LANGUAGES.iter().filter(|l| **l != "en") {
                 if !crate::i18n::has(lang, key) {
                     missing.push(format!("{lang}: {key}"));

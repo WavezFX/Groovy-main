@@ -84,6 +84,14 @@ mod os {
                 let d = tauri::async_runtime::block_on(crate::discord::discord_state());
                 x["discord"] = serde_json::json!({ "authorised": d.authorised, "status": d.status, "configured": d.set_up, "secret": crate::discord::discord_has_secret() });
             }
+            "dictation" => {
+                if let Some(flow) = app.try_state::<Arc<crate::flow::Flow>>() {
+                    let store = flow.store.lock().unwrap();
+                    x["history"] = serde_json::to_value(store.history.iter().take(12).collect::<Vec<_>>()).unwrap_or_default();
+                    x["words"] = serde_json::json!(store.words.words.len());
+                }
+                x["deepgram"] = serde_json::json!(crate::secrets::present("deepgram-api-key"));
+            }
             "browser" => {
                 x["browsers"] = crate::browser::browsers();
                 x["agents"] = serde_json::to_value(crate::agents::list()).unwrap_or_default();
@@ -383,6 +391,42 @@ mod os {
                     redraw(app);
                 }
             }
+            Act::Set(key, value) if key == "flow:word" => {
+                // A word for the Dictionary (words.ts's Add), every engine told it.
+                let w = value.as_str().unwrap_or("").trim().to_string();
+                if let (false, Some(flow)) = (w.is_empty(), app.try_state::<Arc<crate::flow::Flow>>()) {
+                    let mut words = flow.store.lock().unwrap().words.clone();
+                    if !words.words.contains(&w) {
+                        words.words.push(w);
+                        crate::flow::flow_set_words(flow, words);
+                    }
+                }
+                redraw(app);
+            }
+            Act::Press(id) if id.starts_with("flow:") => {
+                let Some(flow) = app.try_state::<Arc<crate::flow::Flow>>() else { return true };
+                let rest = id.trim_start_matches("flow:");
+                if rest == "paste" {
+                    crate::flow::flow_paste_again(app.clone(), flow);
+                } else if let Some(e) = rest.strip_prefix("copy:") {
+                    let text = flow.store.lock().unwrap().history.iter().find(|x| x.id == e).map(|x| x.text.clone());
+                    if let Some(text) = text {
+                        crate::flow::flow_copy(text);
+                    }
+                } else if let Some(e) = rest.strip_prefix("delete:") {
+                    crate::flow::flow_delete(flow, e.to_string());
+                } else if let Some(which) = rest.strip_prefix("erase:") {
+                    // Twice, as the web asks again before erasing.
+                    if extra_of("dictation")["erase"] == which {
+                        crate::flow::flow_clear(flow, which == "everything");
+                        extra_put("dictation", |v| v["erase"] = serde_json::Value::Null);
+                    } else {
+                        extra_put("dictation", |v| v["erase"] = serde_json::json!(which));
+                    }
+                }
+                redraw(app);
+            }
+            Act::Press(id) if id == "open:deepgram" => crate::platform::open_url("https://console.deepgram.com/"),
             Act::Press(id) if id == "agent:cancel" => {
                 extra_put("browser", |v| v["plan"] = serde_json::Value::Null);
                 redraw(app);
@@ -661,7 +705,7 @@ mod os {
     }
 
     fn build(app: &AppHandle, id: &str) -> model::Page {
-        let mut f = facts(app, id == "quick", matches!(id, "speaking" | "listening"), id == "brains", id == "permissions", id == "skills", id == "memory");
+        let mut f = facts(app, id == "quick", matches!(id, "speaking" | "listening" | "dictation"), id == "brains", id == "permissions", id == "skills", id == "memory");
         f.extra = page_extra(app, id);
         model::page(id, &settings_json(app), &f).unwrap_or_else(|| model::web_page(id))
     }
@@ -675,6 +719,14 @@ mod os {
     /// Opens the Settings window on `page` (the web hub's page ids), centred on
     /// the pill's display. Main thread. False: no window (the caller opens the web one).
     pub fn open(app: &AppHandle, page: Option<&str>) -> bool {
+        // A tab drawn as a card of its page here (nav.ts's TABS / ALIASES).
+        let page = page.map(|p| match p {
+            "flowsettings" | "dictionary" => "dictation",
+            "breaks" => "reminders",
+            "agents" | "phone" => "browser",
+            "mail" => "accounts",
+            other => other,
+        });
         // Pages the native Settings doesn't know (the hub's Home, old links) stay web.
         let id = match page {
             None => "island",
