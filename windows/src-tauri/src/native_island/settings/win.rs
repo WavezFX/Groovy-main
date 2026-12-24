@@ -117,6 +117,13 @@ pub fn page_id() -> Option<&'static str> {
     with(|s| s.page.id)
 }
 
+/// The page shown, from any thread (the accounts' reader stops when Brains is left).
+pub fn page_id_any() -> Option<String> {
+    SHOWN.lock().ok().and_then(|g| g.clone())
+}
+
+static SHOWN: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
 pub fn frames() -> u64 {
     with(|s| s.frames).unwrap_or(0)
 }
@@ -231,6 +238,9 @@ unsafe fn replace(s: &mut State, page: Page, nav: &'static str) {
 /// Closes the window: its pixels and fonts go.
 pub fn close() {
     let gone = STATE.with(|s| s.try_borrow_mut().ok().and_then(|mut b| b.take()));
+    if let Ok(mut g) = SHOWN.lock() {
+        *g = None;
+    }
     if let Some(s) = gone {
         unsafe {
             let _ = DestroyWindow(s.hwnd);
@@ -242,6 +252,9 @@ pub fn close() {
 }
 
 unsafe fn title(s: &State) {
+    if let Ok(mut g) = SHOWN.lock() {
+        *g = Some(s.page.id.to_string());
+    }
     let name: Vec<u16> = format!("Groovy · {}", s.page.title).encode_utf16().chain(std::iter::once(0)).collect();
     let _ = SetWindowTextW(s.hwnd, windows::core::PCWSTR(name.as_ptr()));
 }

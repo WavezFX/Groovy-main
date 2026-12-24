@@ -34,6 +34,38 @@ mod os {
 
     const RELEASES: &str = "https://github.com/WavezFX/Groovy-main/releases";
 
+    /// brain_accounts' last answer (it runs the tools, so it is read off the main thread)
+    /// and a sign-out pressed once.
+    static ACCOUNTS: std::sync::Mutex<Option<serde_json::Value>> = std::sync::Mutex::new(None);
+    static SIGN_OUT: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+    const KEY_IDS: [(&str, &str); 4] = [("anthropic", "anthropic-api-key"), ("google", "google-api-key"), ("openai", "openai-api-key"), ("openrouter", "openrouter-api-key")];
+
+    /// Reads the accounts again in the background; the page is drawn again when they come.
+    /// `follow`: a sign-in is under way, read every second until it ends (at most 3 minutes).
+    fn read_accounts(app: &AppHandle, follow: Option<String>) {
+        let app = app.clone();
+        let _ = std::thread::Builder::new().name("groovy-settings-accounts".into()).spawn(move || {
+            let mut rounds = if follow.is_some() { 180 } else { 1 };
+            while rounds > 0 {
+                rounds -= 1;
+                let list = tauri::async_runtime::block_on(crate::brains::signin::brain_accounts());
+                let json = serde_json::to_value(list).unwrap_or_default();
+                let busy = follow.as_ref().is_some_and(|id| json.as_array().into_iter().flatten().any(|a| a["id"] == id.as_str() && a["signingIn"] == true));
+                *ACCOUNTS.lock().unwrap() = Some(json);
+                let a = app.clone();
+                let _ = app.run_on_main_thread(move || {
+                    if win::page_id() == Some("brains") {
+                        redraw(&a);
+                    }
+                });
+                if !busy || win::page_id_any().as_deref() != Some("brains") {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_secs(1));
+            }
+        });
+    }
+
     /// The settings' JSON, Flow's prefs beside them as "_flow" (the voice pages edit both).
     fn settings_json(app: &AppHandle) -> serde_json::Value {
         let s = app.state::<crate::Shared>().settings.lock().unwrap().clone();
@@ -50,7 +82,7 @@ mod os {
     }
 
     /// Quick settings' words: views.ts's AI line and voice line, from quick_status.
-    fn facts(app: &AppHandle, quick: bool, voice: bool) -> Facts {
+    fn facts(app: &AppHandle, quick: bool, voice: bool, brains: bool) -> Facts {
         let mut f = Facts { version: env!("CARGO_PKG_VERSION").to_string(), ..Default::default() };
         if voice {
             // What the voice pages show (hub/pages/voice.ts's ctx.refresh, ttsStatus, okStatus).
@@ -59,6 +91,12 @@ mod os {
             }
             f.tts = serde_json::to_value(crate::speech::tts::tts_status(app.clone())).unwrap_or_default();
             f.ok = serde_json::to_value(crate::okgroovy::okgroovy_status(app.clone())).unwrap_or_default();
+            return f;
+        }
+        if brains {
+            f.keys = serde_json::Value::Object(KEY_IDS.iter().map(|(id, key)| (id.to_string(), serde_json::json!(crate::secrets::present(key)))).collect());
+            f.accounts = ACCOUNTS.lock().unwrap().clone().unwrap_or(serde_json::Value::Null);
+            f.sign_out = SIGN_OUT.lock().unwrap().clone();
             return f;
         }
         if !quick {
@@ -91,7 +129,7 @@ mod os {
     }
 
     fn build(app: &AppHandle, id: &str) -> model::Page {
-        model::page(id, &settings_json(app), &facts(app, id == "quick", matches!(id, "speaking" | "listening"))).unwrap_or_else(|| model::web_page(id))
+        model::page(id, &settings_json(app), &facts(app, id == "quick", matches!(id, "speaking" | "listening"), id == "brains")).unwrap_or_else(|| model::web_page(id))
     }
 
     fn config(app: &AppHandle, scale: f32) -> Config {
@@ -111,6 +149,9 @@ mod os {
         };
         let Some((_, area, scale)) = crate::island::native_spot(app) else { return false };
         let scale = scale as f32;
+        if id == "brains" {
+            read_accounts(app, None);
+        }
         let p = build(app, id);
         let (w, h) = ((view::W * scale) as f64, (view::H * scale) as f64);
         let pos = ((area.0 + (area.2 - w) / 2.0).round() as i32, (area.1 + (area.3 - h) / 2.0).max(area.1).round() as i32);
@@ -151,6 +192,10 @@ mod os {
                 crate::log::line(format!("native settings: closed ({frames} frames drawn while open)"));
             }
             Act::Go(id) => {
+                if id == "brains" {
+                    *SIGN_OUT.lock().unwrap() = None;
+                    read_accounts(app, None);
+                }
                 win::show(build(app, id), model::sidebar_of(id));
             }
             Act::Set("wake", _) => {
@@ -189,7 +234,7 @@ mod os {
                 }
                 redraw(app);
             }
-            Act::Press(id) => match id {
+            Act::Press(id) => match id.as_str() {
                 "web" => {
                     let page = win::page_id().unwrap_or("island");
                     web(app, page);
@@ -211,7 +256,43 @@ mod os {
                     redraw(app);
                 }
                 other => {
-                    if let Some(page) = other.strip_prefix("web:") {
+                    if let Some(id) = other.strip_prefix("up:") {
+                        on_act(app, Act::Set("brainOrder:up", serde_json::json!(id)));
+                    } else if let Some(id) = other.strip_prefix("signin:") {
+                        // The tool's own sign-in, in the browser (signin.rs); no password goes through Groovy.
+                        let id = id.to_string();
+                        let a = app.clone();
+                        tauri::async_runtime::spawn(async move {
+                            match crate::brains::signin::brain_sign_in(id.clone()).await {
+                                Ok(()) => {
+                                    crate::log::line(format!("native settings: sign-in started for {id}"));
+                                    read_accounts(&a, Some(id));
+                                }
+                                Err(e) => crate::log::line(format!("native settings: sign-in for {id} didn't start: {e}")),
+                            }
+                        });
+                    } else if let Some(id) = other.strip_prefix("cancel:") {
+                        let _ = crate::brains::signin::brain_sign_in_cancel(id.to_string());
+                        read_accounts(app, None);
+                    } else if let Some(id) = other.strip_prefix("signout:") {
+                        // Twice: "Sign out" asks "Sign out?", as the web page does.
+                        let mut pending = SIGN_OUT.lock().unwrap();
+                        if pending.as_deref() == Some(id) {
+                            *pending = None;
+                            drop(pending);
+                            let (id, a) = (id.to_string(), app.clone());
+                            tauri::async_runtime::spawn(async move {
+                                if let Err(e) = crate::brains::signin::brain_sign_out(id.clone()).await {
+                                    crate::log::line(format!("native settings: sign-out of {id}: {e}"));
+                                }
+                                read_accounts(&a, None);
+                            });
+                        } else {
+                            *pending = Some(id.to_string());
+                            drop(pending);
+                            redraw(app);
+                        }
+                    } else if let Some(page) = other.strip_prefix("web:") {
                         web(app, page);
                     } else if let Some(page) = other.strip_prefix("page:") {
                         if win::open_mode() == Some(Mode::Full) {

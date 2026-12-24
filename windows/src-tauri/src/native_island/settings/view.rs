@@ -524,6 +524,9 @@ mod tests {
             flow: serde_json::json!({ "mics": [{ "name": "Microphone (USB Audio)", "default": true }], "models": { "parakeet": { "state": "ready" } } }),
             tts: serde_json::json!({ "speaking": "kokoro", "kokoro": { "state": "ready" }, "light": { "state": "missing" }, "fishKey": false }),
             ok: serde_json::json!({ "on": true, "listening": true, "speech": true, "mic": "Microphone (USB Audio)", "micError": null, "ai": "Claude" }),
+            keys: serde_json::json!({ "anthropic": true }),
+            accounts: serde_json::json!([{ "id": "claude-code", "installed": true, "signedIn": true, "account": "me@example.com" }, { "id": "codex", "installed": true }, { "id": "gemini-cli" }]),
+            sign_out: None,
         };
         model::page(id, &s, &f)
             .or_else(|| Some(model::web_page(id)))
@@ -532,7 +535,7 @@ mod tests {
 
     #[test]
     fn everything_fits_the_window_and_nothing_overlaps() {
-        for id in model::NATIVE.iter().chain(&["brains", "speaking"]) {
+        for id in model::NATIVE.iter().chain(&["memory"]) {
             let mode = if *id == "quick" { Mode::Quick } else { Mode::Full };
             for rtl in [false, true] {
                 let p = page(id);

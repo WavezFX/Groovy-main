@@ -78,7 +78,7 @@ pub const HIDDEN: &[NavPage] = &[
 ];
 
 /// The pages drawn natively so far; the others open the web Settings on that page.
-pub const NATIVE: &[&str] = &["island", "general", "sounds", "about", "quick", "speaking", "listening"];
+pub const NATIVE: &[&str] = &["island", "general", "sounds", "about", "quick", "speaking", "listening", "brains"];
 
 pub fn is_native(page: &str) -> bool {
     NATIVE.contains(&page)
@@ -111,7 +111,7 @@ pub enum Ctl {
     /// One of several (a segmented control; the web's selects too, when short).
     Choice { key: &'static str, options: Vec<(Value, String)>, at: usize },
     /// A button: what it does is `Act::Press(id)`, the glue's.
-    Button { id: &'static str, label: String, primary: bool },
+    Button { id: String, label: String, primary: bool },
     None,
 }
 
@@ -148,6 +148,11 @@ pub struct Facts {
     pub flow: Value,
     pub tts: Value,
     pub ok: Value,
+    /// Brains: which API keys are stored ({"anthropic": true, …}) and brain_accounts' list (null while it is read).
+    pub keys: Value,
+    pub accounts: Value,
+    /// A sign-out pressed once, waiting for the second press.
+    pub sign_out: Option<String>,
 }
 
 fn row(name: &str, detail: Option<&str>, ctl: Ctl) -> Row {
@@ -168,8 +173,8 @@ fn opts(list: &[(&str, &str)]) -> Vec<(Value, String)> {
     list.iter().map(|(v, l)| (json!(v), t(l))).collect()
 }
 
-fn button(id: &'static str, label: &str, primary: bool) -> Ctl {
-    Ctl::Button { id, label: t(label), primary }
+fn button(id: &str, label: &str, primary: bool) -> Ctl {
+    Ctl::Button { id: id.to_string(), label: t(label), primary }
 }
 
 /// core/autoclose.ts's AUTO_CLOSE_CHOICES (CLICK_AWAY = -1).
@@ -204,6 +209,7 @@ pub fn page(id: &str, s: &Value, f: &Facts) -> Option<Page> {
         "quick" => quick(s, f),
         "speaking" => speaking(s, f),
         "listening" => listening(s, f),
+        "brains" => brains(s, f),
         _ => return None,
     };
     Some(Page { id: def.id, title: t(def.title), subtitle: t(def.subtitle), cards })
@@ -221,7 +227,7 @@ pub fn web_page(id: &str) -> Page {
             rows: vec![Row {
                 name: t("This page is still drawn by the web Settings. It opens there, on this page."),
                 detail: None,
-                ctl: Ctl::Button { id: "web", label: t("Open in the full Settings"), primary: true },
+                ctl: button("web", n_("Open in the full Settings"), true),
             }],
         }],
     }
@@ -499,7 +505,123 @@ fn listening(s: &Value, f: &Facts) -> Vec<Card> {
                 row("An email is never sent by Groovy: your mail app opens with it written, and you send it.", None, Ctl::None),
             ],
         },
-        Card { title: Some(t("Calls and recognition")), rows: vec![row("Calls and recognition", None, button("web:listening", "Open in the full Settings", false))] },
+        Card { title: Some(t("Calls and recognition")), rows: vec![row("Calls and recognition", None, button("web:listening", n_("Open in the full Settings"), false))] },
+    ]
+}
+
+// ── Brains (settings/brains.ts, settings/signin.ts) ──────────────────────────
+
+/// settings/brains.ts's CLOUDS: the brains of the Auto order, and what kind each is.
+pub const CLOUDS: [(&str, &str, &str); 7] = [
+    ("anthropic", "Claude", n_("cloud")),
+    ("google", "Gemini", n_("free")),
+    ("openai", "OpenAI", n_("cloud")),
+    ("openrouter", "OpenRouter", n_("cloud")),
+    ("claude-code", "Claude Code", n_("subscription")),
+    ("codex", "Codex", n_("subscription")),
+    ("gemini-cli", "Gemini (sign-in)", n_("subscription")),
+];
+
+/// The API-key brains: id, name, line.
+const KEYED: [(&str, &str, &str); 4] = [
+    ("anthropic", "Claude", n_("Your API key · the chat and quick jobs")),
+    ("google", "Gemini", n_("Free tier · resets daily")),
+    ("openai", "OpenAI", n_("Your API key")),
+    ("openrouter", "OpenRouter", n_("Many models with one key")),
+];
+
+/// The subscriptions (signin.ts's ACCOUNTS): id, name, line, the tool.
+const PLANS: [(&str, &str, &str, &str); 3] = [
+    ("claude-code", n_("Claude subscription"), n_("Used through Claude Code"), "Claude Code"),
+    ("codex", n_("ChatGPT subscription"), n_("Used through Codex"), "Codex"),
+    ("gemini-cli", n_("Google account (Gemini)"), n_("Used through the Gemini command-line tool"), "Gemini CLI"),
+];
+
+/// brains.ts's autoOrder: the user's order, then any brain not in it.
+pub fn auto_order(saved: &[String]) -> Vec<&'static str> {
+    let mut out: Vec<&'static str> = saved.iter().filter_map(|id| CLOUDS.iter().find(|c| c.0 == id).map(|c| c.0)).collect();
+    out.dedup();
+    out.extend(CLOUDS.iter().map(|c| c.0).filter(|id| !saved.iter().any(|s| s == id)));
+    out
+}
+
+/// brains.ts's moveUp: `id` one place earlier.
+pub fn move_up(order: &[&'static str], id: &str) -> Vec<&'static str> {
+    let mut o = order.to_vec();
+    if let Some(i) = o.iter().position(|x| *x == id).filter(|i| *i > 0) {
+        o.swap(i - 1, i);
+    }
+    o
+}
+
+fn saved_order(s: &Value) -> Vec<String> {
+    s["assistant"]["brainOrder"].as_array().map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect()).unwrap_or_default()
+}
+
+/// AI → Brains: keys, subscriptions and their sign-in, the Auto order, switching and the brain per job.
+fn brains(s: &Value, f: &Facts) -> Vec<Card> {
+    let keyed = KEYED
+        .iter()
+        .map(|(id, name, line)| {
+            let has = f.keys[*id] == true;
+            Row {
+                name: format!("{name} · {}", if has { t("Connected") } else { t("Not set up") }),
+                detail: Some(t(line)),
+                ctl: button(&format!("web:brains"), if has { "Manage" } else { "Add key" }, false),
+            }
+        })
+        .collect();
+    let plans = PLANS
+        .iter()
+        .map(|(id, name, line, tool)| {
+            let a = f.accounts.as_array().and_then(|l| l.iter().find(|a| a["id"] == *id));
+            let (detail, ctl) = match a {
+                None => (t("Loading…"), Ctl::None),
+                Some(a) if a["signingIn"] == true => (t("Finish signing in in your browser. Groovy notices by itself."), button(&format!("cancel:{id}"), "Cancel", false)),
+                Some(a) if a["signedIn"] == true => {
+                    let who = match a["account"].as_str() {
+                        Some(acc) => tf("Signed in as {account}", &[("account", acc)]),
+                        None => t("Signed in"),
+                    };
+                    let plan = a["plan"].as_str().map(|p| format!(" · {p}")).unwrap_or_default();
+                    let sure = f.sign_out.as_deref() == Some(*id);
+                    (format!("{who}{plan}"), button(&format!("signout:{id}"), if sure { "Sign out?" } else { "Sign out" }, sure))
+                }
+                Some(a) if a["installed"] == true => (t(line), button(&format!("signin:{id}"), "Sign in", true)),
+                // Installing first takes the user's yes and its steps: the web page does it.
+                Some(_) => (tf("{tool} isn't on this PC yet. To sign in, Groovy installs it with its maker's official installer:", &[("tool", tool)]), button("web:brains", "Install and sign in", false)),
+            };
+            Row { name: t(name), detail: Some(detail), ctl }
+        })
+        .collect();
+    let order = auto_order(&saved_order(s));
+    let mut steps: Vec<Row> = order
+        .iter()
+        .enumerate()
+        .map(|(i, id)| {
+            let (_, name, kind) = CLOUDS.iter().find(|c| c.0 == *id).copied().unwrap_or(("", "", ""));
+            Row { name: format!("{}. {name}", i + 1), detail: Some(t(kind)), ctl: if i == 0 { Ctl::None } else { button(&format!("up:{id}"), "Move up", false) } }
+        })
+        .collect();
+    steps.push(Row { name: format!("{}. {}", order.len() + 1, t("On this PC")), detail: Some(t("this PC")), ctl: Ctl::None });
+    let mut jobs_brains = vec![(json!("auto"), t("Auto order"))];
+    jobs_brains.extend(CLOUDS.iter().map(|(id, name, _)| (json!(id), name.to_string())));
+    jobs_brains.push((json!("local"), t("On this PC")));
+    let chat = vec![(json!("anthropic"), "Claude".to_string()), (json!("google"), "Gemini".into()), (json!("openai"), "OpenAI".into()), (json!("openrouter"), "OpenRouter".into()), (json!("llamacpp"), t("On this PC"))];
+    vec![
+        Card { title: Some(t("Cloud")), rows: keyed },
+        Card { title: Some(t("Subscriptions")), rows: plans },
+        Card { title: Some(t("Auto order")), rows: steps },
+        Card {
+            title: Some(t("Model per job")),
+            rows: vec![
+                row("Switch when a limit is hit", Some("Moves to the next brain and tells you"), toggle(s, "/assistant/switchOnLimit")),
+                row("Chat", None, choice(s, "/chatProvider", chat)),
+                row("Writing", Some("Dictation clean-up, notes and call summaries"), choice(s, "/assistant/jobBrains/writing", jobs_brains.clone())),
+                row("Commands", Some("« Hey Groovy »"), choice(s, "/assistant/jobBrains/commands", jobs_brains)),
+            ],
+        },
+        Card { title: Some(t("On this PC")), rows: vec![row("Local models", None, button("web:brains", n_("Open in the full Settings"), false))] },
     ]
 }
 
@@ -555,6 +677,9 @@ pub fn get(s: &Value, key: &str) -> Value {
         }
         "/_flow/voiceMode" => json!(if s["_flow"]["voiceMode"] == "cloud" { "cloud" } else { "local" }),
         "/_flow/offlineVoice" => json!(if s["_flow"]["offlineVoice"] == "kokoro" { "kokoro" } else { "light" }),
+        "/assistant/switchOnLimit" => json!(s["assistant"]["switchOnLimit"] != false),
+        "/chatProvider" => json!(s["chatProvider"].as_str().filter(|p| ["anthropic", "google", "openai", "openrouter"].contains(p)).unwrap_or("llamacpp")),
+        "/assistant/jobBrains/writing" | "/assistant/jobBrains/commands" => json!(s.pointer(key).and_then(Value::as_str).unwrap_or("auto")),
         "/autoCloseInterval" => json!(nearest_close(s["autoCloseInterval"].as_f64().unwrap_or(0.0))),
         // Defaults as the web reads them (`!== false`).
         "/keepVisible" | "/quietDuringGames" | "/openOnHover" => json!(s.pointer(key).and_then(Value::as_bool) != Some(false)),
@@ -585,6 +710,15 @@ pub fn set(s: &mut Value, key: &str, v: Value) -> bool {
             }
         }
         "volume" => s["soundVolume"] = v,
+        // The Auto order's Move up (brains.ts: past the hidden ones; all are shown here).
+        "brainOrder:up" => {
+            let order = auto_order(&saved_order(s));
+            let next = move_up(&order, v.as_str().unwrap_or(""));
+            if next == order {
+                return false;
+            }
+            s["assistant"]["brainOrder"] = json!(next);
+        }
         "speed" => s["_flow"]["voiceSpeed"] = v,
         "voice" => {
             let p = &mut s["_flow"];
@@ -637,7 +771,7 @@ fn pointer_slot<'a>(s: &'a mut Value, key: &str) -> Option<&'a mut Value> {
 pub enum Act {
     Set(&'static str, Value),
     /// A button: the glue's (`web:<page>`, `page:<page>`, `releases`, …).
-    Press(&'static str),
+    Press(String),
     /// A sidebar page.
     Go(&'static str),
     Close,
@@ -651,7 +785,7 @@ pub fn act_of(ctl: &Ctl, pick: Option<usize>) -> Option<Act> {
             let i = pick.unwrap_or((at + 1) % options.len().max(1));
             options.get(i).map(|(v, _)| Act::Set(key, v.clone()))
         }
-        Ctl::Button { id, .. } => Some(Act::Press(id)),
+        Ctl::Button { id, .. } => Some(Act::Press(id.clone())),
         Ctl::None => None,
     }
 }
@@ -690,7 +824,7 @@ mod tests {
             let p = page(id, &s, &f).unwrap_or_else(|| panic!("{id}"));
             assert!(!p.cards.is_empty(), "{id}");
         }
-        assert!(page("brains", &s, &f).is_none());
+        assert!(page("memory", &s, &f).is_none());
         assert!(page("nowhere", &s, &f).is_none());
     }
 
@@ -764,6 +898,49 @@ mod tests {
     }
 
     #[test]
+    fn the_auto_order_is_the_web_one() {
+        let o = auto_order(&["codex".into(), "nope".into(), "google".into()]);
+        assert_eq!(o, ["codex", "google", "anthropic", "openai", "openrouter", "claude-code", "gemini-cli"]);
+        assert_eq!(move_up(&o, "google"), ["google", "codex", "anthropic", "openai", "openrouter", "claude-code", "gemini-cli"]);
+        assert_eq!(move_up(&o, "codex"), o);
+        let mut s = defaults();
+        assert!(set(&mut s, "brainOrder:up", json!("openai")));
+        let back: Settings = serde_json::from_value(s.clone()).unwrap();
+        assert_eq!(back.assistant.brain_order[..3], ["anthropic", "openai", "google"]);
+        assert!(!set(&mut s, "brainOrder:up", json!("anthropic")), "the first stays first");
+        assert_eq!(get(&s, "/assistant/switchOnLimit"), json!(true));
+        assert!(set(&mut s, "/assistant/jobBrains/writing", json!("codex")));
+        let back: Settings = serde_json::from_value(s).unwrap();
+        assert_eq!(back.assistant.job_brains.get("writing").map(String::as_str), Some("codex"));
+    }
+
+    #[test]
+    fn subscriptions_show_their_sign_in() {
+        let s = defaults();
+        let mut f = Facts { keys: json!({ "anthropic": true }), ..Default::default() };
+        let p = page("brains", &s, &f).unwrap();
+        assert!(p.cards[1].rows.iter().all(|r| r.ctl == Ctl::None), "nothing to press while the accounts are read");
+        f.accounts = json!([
+            { "id": "claude-code", "installed": true, "signedIn": true, "account": "me@example.com", "plan": "Max" },
+            { "id": "codex", "installed": true, "signedIn": false },
+            { "id": "gemini-cli", "installed": false, "signedIn": false }
+        ]);
+        let p = page("brains", &s, &f).unwrap();
+        let press = |r: &Row| match &r.ctl {
+            Ctl::Button { id, .. } => id.clone(),
+            _ => String::new(),
+        };
+        assert_eq!(p.cards[0].rows[0].name, "Claude · Connected");
+        assert_eq!(p.cards[1].rows[0].detail.as_deref(), Some("Signed in as me@example.com · Max"));
+        assert_eq!(press(&p.cards[1].rows[0]), "signout:claude-code");
+        assert_eq!(press(&p.cards[1].rows[1]), "signin:codex");
+        assert_eq!(press(&p.cards[1].rows[2]), "web:brains");
+        f.sign_out = Some("claude-code".into());
+        let p = page("brains", &s, &f).unwrap();
+        assert!(matches!(&p.cards[1].rows[0].ctl, Ctl::Button { label, primary: true, .. } if label == "Sign out?"));
+    }
+
+    #[test]
     fn controls_act_on_their_keys() {
         let s = defaults();
         let p = page("island", &s, &Facts::default()).unwrap();
@@ -784,7 +961,7 @@ mod tests {
         let s = defaults();
         let f = Facts { version: "1".into(), ..Default::default() };
         let mut words = vec![];
-        for id in NATIVE.iter().chain(&["brains"]) {
+        for id in NATIVE.iter().chain(&["memory"]) {
             let p = page(id, &s, &f).unwrap_or_else(|| web_page(id));
             words.push(p.title.clone());
             words.push(p.subtitle.clone());
@@ -807,7 +984,9 @@ mod tests {
         }
         // Names, numbers and lines made of other translated lines (the check's ✓ / ✗) are not keys.
         let own = |w: &str| {
-            w.is_empty() || w == "Groovy" || w.starts_with("Groovy ") || w.contains(" s after") || w.ends_with(" s") || w.ends_with('×') || w.starts_with(['✓', '✗']) || ["Fish Audio", "Ivy", "Leo", "ElevenLabs"].contains(&w)
+            w.is_empty() || w == "Groovy" || w.starts_with("Groovy ") || w.contains(" s after") || w.ends_with(" s") || w.ends_with('×') || w.starts_with(['✓', '✗']) || w.contains(" · ")
+                || w.starts_with(|c: char| c.is_ascii_digit())
+                || ["Fish Audio", "Ivy", "Leo", "ElevenLabs", "Claude", "Gemini", "OpenAI", "OpenRouter", "Claude Code", "Codex", "Gemini (sign-in)"].contains(&w)
         };
         let mut missing = Vec::new();
         for lang in crate::i18n::LANGUAGES.iter().filter(|l| **l != "en") {
