@@ -25,7 +25,7 @@ use windows::Win32::Graphics::DirectWrite::{
 };
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 use windows::Win32::Graphics::Gdi::{
-    BitBlt, BeginPaint, CombineRgn, CreatePolygonRgn, CreateRectRgn, DeleteDC, DeleteObject, EndPaint, GetDC, ReleaseDC, SetWindowRgn, HBITMAP, HDC, HGDIOBJ, HRGN,
+    BitBlt, BeginPaint, CombineRgn, GdiFlush, CreatePolygonRgn, CreateRectRgn, DeleteDC, DeleteObject, EndPaint, GetDC, ReleaseDC, SetWindowRgn, HBITMAP, HDC, HGDIOBJ, HRGN,
     PAINTSTRUCT, RGN_OR, SRCCOPY, WINDING,
 };
 use windows::Win32::System::LibraryLoader::LoadLibraryW;
@@ -33,7 +33,7 @@ use windows::Win32::UI::Controls::RichEdit::{CFM_COLOR, CFM_FACE, CFM_SIZE, CHAR
 use windows::Win32::UI::Controls::EM_SETCUEBANNER;
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, ReleaseCapture, SetCapture, SetFocus, VK_ESCAPE, VK_RETURN, VK_SHIFT};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CallWindowProcW, CreateWindowExW, DefWindowProcW, DestroyWindow, GetCursorPos, GetWindowRect, GetWindowTextLengthW, GetWindowTextW, LoadCursorW, PostMessageW,
+    CallWindowProcW, CreateWindowExW, DefWindowProcW, DestroyWindow, GetClientRect, GetCursorPos, GetWindowRect, GetWindowTextLengthW, GetWindowTextW, LoadCursorW, PostMessageW,
     RegisterClassW, SendMessageW, SetForegroundWindow, SetWindowLongPtrW, SetWindowTextW, ShowWindow, CS_DBLCLKS, GWLP_WNDPROC, IDC_ARROW, SW_SHOW, WA_INACTIVE,
     WINDOW_EX_STYLE, WINDOW_STYLE, WM_ACTIVATE, WM_CAPTURECHANGED, WM_CHAR, WM_COMMAND, WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEHWHEEL,
     WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT, WNDCLASSW, WNDPROC, WS_CHILD, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP, WS_VISIBLE,
@@ -645,7 +645,53 @@ unsafe extern "system" fn edit_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam
         _ => {}
     }
     let old = EDIT_PROC.with(|p| *p.borrow());
-    CallWindowProcW(old, hwnd, msg, wparam, lparam)
+    let r = CallWindowProcW(old, hwnd, msg, wparam, lparam);
+    if repaints(msg) || (msg == WM_MOUSEMOVE && wparam.0 & 1 != 0) {
+        opaque(hwnd);
+    }
+    r
+}
+
+/// Messages after which RichEdit may have drawn into the field.
+fn repaints(msg: u32) -> bool {
+    const WM_IME_COMPOSITION: u32 = 0x010F;
+    const WM_IME_ENDCOMPOSITION: u32 = 0x010E;
+    const WM_SETFOCUS: u32 = 0x0007;
+    const WM_KILLFOCUS: u32 = 0x0008;
+    const WM_KEYUP: u32 = 0x0101;
+    const WM_PASTE: u32 = 0x0302;
+    const WM_SETTEXT: u32 = 0x000C;
+    matches!(msg, WM_PAINT | WM_CHAR | WM_KEYDOWN | WM_KEYUP | WM_LBUTTONDOWN | WM_LBUTTONUP | WM_SETFOCUS | WM_KILLFOCUS | WM_IME_COMPOSITION | WM_IME_ENDCOMPOSITION | WM_PASTE | WM_SETTEXT)
+}
+
+/// GDI leaves the field's alpha at 0, and DWM composes the chat with its
+/// pixels' alpha: a zero alpha *adds* the field's colour to what is behind
+/// the window, so the field showed lighter than the bar around it (the
+/// first call shot). Its pixels are read back and made opaque.
+unsafe fn opaque(hwnd: HWND) {
+    let mut rc = RECT::default();
+    if GetClientRect(hwnd, &mut rc).is_err() || rc.right <= 0 || rc.bottom <= 0 {
+        return;
+    }
+    let (w, h) = (rc.right as u32, rc.bottom as u32);
+    let Some((mdc, bitmap, bits)) = crate::native_island::win::section(w, h) else { return };
+    let dc = GetDC(Some(hwnd));
+    let _ = BitBlt(mdc, 0, 0, w as i32, h as i32, Some(dc), 0, 0, SRCCOPY);
+    let _ = GdiFlush();
+    let px = std::slice::from_raw_parts_mut(bits, (w * h * 4) as usize);
+    let mut changed = false;
+    for a in px.iter_mut().skip(3).step_by(4) {
+        if *a != 255 {
+            *a = 255;
+            changed = true;
+        }
+    }
+    if changed {
+        let _ = BitBlt(dc, 0, 0, w as i32, h as i32, Some(mdc), 0, 0, SRCCOPY);
+    }
+    ReleaseDC(Some(hwnd), dc);
+    let _ = DeleteObject(HGDIOBJ(bitmap.0));
+    let _ = DeleteDC(mdc);
 }
 
 fn act_at(s: &mut State, x: f32, y: f32) -> Option<Act> {
