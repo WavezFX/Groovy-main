@@ -54,6 +54,9 @@ pub enum Target {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Fill {
+    /// A meter's track, and its filled part (not a control of its own).
+    Gauge,
+    Bar,
     /// A text field's capsule (the RichEdit sits in it while it is edited).
     Field,
     Chip,
@@ -199,6 +202,7 @@ pub fn layout(mode: Mode, page: &Page, nav: &str, text: &mut dyn Text, k: f32, r
                 Ctl::Button { label, .. } => (width(text, label, Font::Button, k) + 24.0, vec![]),
                 // A field is as wide as the card, under its words.
                 Ctl::Field { .. } => (inner, vec![]),
+                Ctl::Meter { .. } => (140.0, vec![]),
                 Ctl::None => (0.0, vec![]),
             };
             let below = ctl_w > inner * 0.5;
@@ -251,6 +255,18 @@ pub fn layout(mode: Mode, page: &Page, nav: &str, text: &mut dyn Text, k: f32, r
                     stops.push(j);
                     f.words.push(Words { s: label.clone(), font: Font::Button, r, ink: if *primary { Ink::Dark } else { Ink::Fg1 }, scroll: true, centre: true });
                     bottom = bottom.max(r.y + r.h);
+                }
+                Ctl::Meter { value, label } => {
+                    // Its reading above a thin capsule, filled to the value; never a tab stop.
+                    let words = Rect { x: cx, y: ctl_y, w: ctl_w, h: 14.0 };
+                    f.words.push(Words { s: label.clone(), font: Font::Sub, r: words, ink: Ink::Fg2, scroll: true, centre: false });
+                    let track = Rect { x: cx, y: ctl_y + 18.0, w: ctl_w, h: 6.0 };
+                    push(&mut f, Item { target: Target::Ctl(ci, ri, None), r: track, rad: 3.0, fill: Some(Fill::Gauge), scroll: true, label: row.name.clone() });
+                    let w = (ctl_w * value.clamp(0.0, 1.0)).max(6.0);
+                    // Arabic: the whole frame is mirrored at the end, so it fills from the right.
+                    let bar = Rect { w, ..track };
+                    push(&mut f, Item { target: Target::Ctl(ci, ri, None), r: bar, rad: 3.0, fill: Some(Fill::Bar), scroll: true, label: String::new() });
+                    bottom = bottom.max(track.y + track.h);
                 }
                 Ctl::Field { value, hint, secret, stored, .. } => {
                     let r = Rect { x: x0 + CARD_PAD, y: ty + 4.0, w: inner, h: FIELD_H };
@@ -363,6 +379,8 @@ pub fn paint(c: &mut Canvas, f: &Frame, look: &Look, k: f32, rtl: bool, scroll: 
             let r = sc(on_screen(f, it, scroll), k);
             let lit = hover == Some(i);
             match it.fill {
+                Some(Fill::Gauge) => c.squircle(r, it.rad * k, it.rad * k, Rgba(1.0, 1.0, 1.0, 0.1)),
+                Some(Fill::Bar) => c.squircle(r, it.rad * k, it.rad * k, look.accent),
                 Some(Fill::Field) => {
                     c.squircle(r, it.rad * k, it.rad * k, Rgba(0.0, 0.0, 0.0, if lit { 0.34 } else { 0.28 }));
                     c.squircle_rim(r, it.rad * k, it.rad * k, Rgba(1.0, 1.0, 1.0, if lit { 0.2 } else { 0.12 }));
@@ -454,6 +472,10 @@ pub fn tree(page: &Page, f: &Frame, k: f32, scroll: f32, focus: Option<usize>) -
         }
     };
     for (i, it) in f.items.iter().enumerate() {
+        // A meter's filled part is its track's: one node.
+        if it.fill == Some(Fill::Bar) {
+            continue;
+        }
         let id = item_id(i);
         let mut n = match it.target {
             Target::Close => Node::new(Role::Button),
@@ -474,6 +496,14 @@ pub fn tree(page: &Page, f: &Frame, k: f32, scroll: f32, focus: Option<usize>) -
                 Ctl::Choice { at, .. } => {
                     let mut n = Node::new(Role::RadioButton);
                     n.set_toggled(if opt == Some(*at) { Toggled::True } else { Toggled::False });
+                    n
+                }
+                Ctl::Meter { value, label } => {
+                    let mut n = Node::new(Role::Meter);
+                    n.set_numeric_value((*value as f64 * 100.0).round());
+                    n.set_min_numeric_value(0.0);
+                    n.set_max_numeric_value(100.0);
+                    n.set_value(label.clone());
                     n
                 }
                 Ctl::Field { value, secret, .. } => {
@@ -572,6 +602,8 @@ mod tests {
             extra: serde_json::json!({
                 "tasks": [{ "id": 1, "text": "Call the dentist", "dueAt": 1_000_600, "done": false }, { "id": 2, "text": "Buy milk", "dueAt": null, "done": true }],
                 "now": 1_000_000, "offset": 0, "due": 1, "delete": 2,
+                "status": { "cpuName": "AMD Ryzen 7", "cpus": 16, "cpuUsage": 12.5, "memoryTotal": 16_000_000_000u64, "memoryAvailable": 9_000_000_000u64, "groovyMemory": 19_000_000, "groovyPeak": 60_000_000, "groovyCeiling": 400.0 },
+                "history": [{ "id": "a", "text": "Send the report to Sam by Friday", "app": "Slack" }],
                 "browsers": { "installed": [{ "id": "chrome", "name": "Google Chrome" }, { "id": "edge", "name": "Microsoft Edge" }], "default": "edge", "engines": [{ "id": "duckduckgo", "name": "DuckDuckGo" }, { "id": "google", "name": "Google" }] },
                 "agents": [{ "id": "codex", "name": "Codex", "installed": true, "path": "C:\\Users\\me\\.codex\\config.toml", "hookReady": true, "approvals": true }, { "id": "gemini", "name": "Gemini CLI", "installed": false, "path": "C:\\Users\\me\\.gemini\\settings.json", "hookReady": true, "approvals": false }],
                 "plan": { "agent": "gemini", "install": true, "diff": "+ \"hooks\": {}", "backup": "", "fingerprint": "x" }
@@ -598,6 +630,10 @@ mod tests {
                 }
                 for (a, x) in f.items.iter().enumerate() {
                     for y in f.items.iter().skip(a + 1) {
+                        // A meter's filled part lies on its track.
+                        if y.fill == Some(Fill::Bar) && x.fill == Some(Fill::Gauge) {
+                            continue;
+                        }
                         let o = x.scroll == y.scroll && x.r.x < y.r.x + y.r.w && y.r.x < x.r.x + x.r.w && x.r.y < y.r.y + y.r.h && y.r.y < x.r.y + x.r.h;
                         assert!(!o, "{id}: {:?} and {:?} overlap", x.label, y.label);
                     }

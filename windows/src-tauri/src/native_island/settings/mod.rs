@@ -92,6 +92,13 @@ mod os {
                 }
                 x["deepgram"] = serde_json::json!(crate::secrets::present("deepgram-api-key"));
             }
+            "system" => {
+                // Read off the main thread (system_status samples the CPU), then drawn again.
+                if x["status"].is_null() && x["reading"] != true {
+                    extra_put("system", |v| v["reading"] = serde_json::json!(true));
+                    system_read(app);
+                }
+            }
             "browser" => {
                 x["browsers"] = crate::browser::browsers();
                 x["agents"] = serde_json::to_value(crate::agents::list()).unwrap_or_default();
@@ -426,6 +433,7 @@ mod os {
                 }
                 redraw(app);
             }
+            Act::Press(id) if id == "system:refresh" => system_read(app),
             Act::Press(id) if id == "open:deepgram" => crate::platform::open_url("https://console.deepgram.com/"),
             Act::Press(id) if id == "agent:cancel" => {
                 extra_put("browser", |v| v["plan"] = serde_json::Value::Null);
@@ -434,6 +442,24 @@ mod os {
             _ => return false,
         }
         true
+    }
+
+    /// system.ts's meters, read once (no timer: Refresh reads them again).
+    fn system_read(app: &AppHandle) {
+        let a = app.clone();
+        let _ = std::thread::Builder::new().name("groovy-settings-system".into()).spawn(move || {
+            let st = tauri::async_runtime::block_on(crate::system::system_status());
+            extra_put("system", |v| {
+                v["status"] = serde_json::to_value(st).unwrap_or_default();
+                v["reading"] = serde_json::Value::Null;
+            });
+            let b = a.clone();
+            let _ = a.run_on_main_thread(move || {
+                if win::page_id() == Some("system") {
+                    redraw(&b);
+                }
+            });
+        });
     }
 
     /// A wardrobe edit (model::wardrobe_edit) saved as the web's commit() saves it.
