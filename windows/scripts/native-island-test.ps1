@@ -264,6 +264,13 @@ try {
   Start-Sleep -Seconds 10
   $cpuChat = [math]::Round(100.0 * ((Get-CpuSeconds $proc.Id) - $c0) / (((Get-Date) - $t0).TotalSeconds * [Environment]::ProcessorCount), 3)
   Write-Host "native chat: $chatOpen; UI Automation: $(Uia-Names $c.handle)"
+  # The model picker floats under the model button; Esc closes it.
+  $ck = ($c.rect.Right - $c.rect.Left) / 440.0
+  Click-At ([int]($c.rect.Left + 60 * $ck)) ([int]($c.rect.Top + 29 * $ck))
+  Start-Sleep -Seconds 4
+  Shot "5-chat-picker.png" $c.rect
+  [System.Windows.Forms.SendKeys]::SendWait("{ESC}")
+  Start-Sleep -Seconds 1
   # Typed into the RichEdit field, Enter sends: the same Rust chat as the web chat answers (no AI on the runner: its error capsule).
   $ck = ($c.rect.Right - $c.rect.Left) / 440.0
   Click-At ([int]($c.rect.Left + 200 * $ck)) ([int]($c.rect.Top + 508 * $ck))
@@ -298,10 +305,13 @@ try {
       $c = Get-Chat
       $mbDemo, $nDemo = Get-Mb $proc.Id
       Shot "6-chat-states.png" $c.rect
+      # Up to the start: the Markdown answer and its code block.
       $ck = ($c.rect.Right - $c.rect.Left) / 440.0
-      Click-At ([int]($c.rect.Left + 60 * $ck)) ([int]($c.rect.Top + 29 * $ck))
-      Start-Sleep -Seconds 4
-      Shot "6-chat-picker.png" $c.rect
+      [System.Windows.Forms.Cursor]::Position = New-Object System.Drawing.Point ([int]($c.rect.Left + 220 * $ck)), ([int]($c.rect.Top + 250 * $ck))
+      Start-Sleep -Milliseconds 300
+      for ($i = 0; $i -lt 12; $i++) { [NativeWin]::mouse_event(0x0800, 0, 0, 120, [System.UIntPtr]::Zero); Start-Sleep -Milliseconds 80 }
+      Start-Sleep -Seconds 1
+      Shot "6-chat-states-top.png" $c.rect
       Write-Host "native chat (every state): UI Automation: $(Uia-Names $c.handle)"
       $rows += "| native chat open with every state (Markdown, code, approval, error, streaming) | $mbDemo ($nDemo proc) | | |"
     } else {

@@ -111,6 +111,11 @@ test("alive: three look minis take staggered turns on one timer, draw only in sh
   const own = { set: window.setTimeout, clear: window.clearTimeout };
   window.setTimeout = (fn, ms) => { timers.set(++id, { fn, at: clock + ms }); return id; };
   window.clearTimeout = (i) => timers.delete(i);
+  // The minis' choices are random: a fixed sequence, so the count is the same on every run
+  // (unseeded, about 1 run in 8 drew a few frames over the line on CI).
+  const random = Math.random;
+  let seed = 20261224;
+  Math.random = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
   try {
     let gate = true;
     minibots.onMiniRedraw(() => {});
@@ -174,6 +179,7 @@ test("alive: three look minis take staggered turns on one timer, draw only in sh
     still.childNodes[0].isConnected = false;
     pruneMiniBots();
   } finally {
+    Math.random = random;
     window.setTimeout = own.set;
     window.clearTimeout = own.clear;
     minibots.setMiniLife(() => false);

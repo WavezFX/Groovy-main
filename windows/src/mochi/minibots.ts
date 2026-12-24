@@ -51,6 +51,8 @@ const life = new LifeClock<HTMLCanvasElement>({
   now: () => now(),
   set: (fn, ms) => window.setTimeout(fn, ms),
   clear: (id) => window.clearTimeout(id as number),
+  // Read at each turn (not captured at load), so a test can make it repeatable.
+  rnd: () => Math.random(),
 });
 /** Whether the minis may move now (set by the page: folded, shown, awake, the setting on). */
 let lifeGate: () => boolean = () => false;

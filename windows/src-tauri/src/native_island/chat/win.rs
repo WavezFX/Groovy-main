@@ -348,9 +348,8 @@ pub fn open(cfg: Config, chat: Chat, pos: (i32, i32)) -> bool {
         .unwrap_or_default();
         if !edit.is_invalid() {
             // Its own glass colour (a child window can't be see-through), white text, the UI font.
-            let bg = cfg.look.cap();
-            let to = |c: f32| ((c * bg.3 + 0.08 * (1.0 - bg.3)) * 255.0).round().clamp(0.0, 255.0) as u32;
-            let back = to(bg.0) | (to(bg.1) << 8) | (to(bg.2) << 16);
+            // The bar's glass as it shows over the dark backdrop or Windows' blur (BGR).
+            let back: u32 = if cfg.look.backdrop == crate::native_island::home::paint::Backdrop::Solid { 0x0022_1E1C } else { 0x001C_1614 };
             SendMessageW(edit, EM_SETBKGNDCOLOR, Some(WPARAM(0)), Some(LPARAM(back as isize)));
             let mut cf = CHARFORMAT2W::default();
             cf.Base.cbSize = std::mem::size_of::<CHARFORMAT2W>() as u32;
