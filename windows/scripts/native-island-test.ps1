@@ -41,6 +41,7 @@ public static class NativeWin {
   [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
   [DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint dx, uint dy, uint data, System.UIntPtr extra);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern System.IntPtr FindWindowW(string cls, string title);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "FindWindowW")] public static extern System.IntPtr FindClass(string cls, System.IntPtr title);
   [DllImport("user32.dll")] public static extern bool IsWindowVisible(System.IntPtr h);
   [DllImport("user32.dll")] public static extern bool GetWindowRect(System.IntPtr h, out RECT r);
   [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
@@ -461,7 +462,8 @@ try {
   # page in turn, sets the Backdrop to Solid and back as a click does, then the quick settings),
   # Arabic mirrored, and the web Settings on the same page (native island off) for its MB.
   function Get-Settings {
-    $h = [NativeWin]::FindWindowW("GroovyNativeSettings", $null)
+    # By its class alone: the title follows the page ("Groovy · Layout & tiles"), and PowerShell passes $null as "".
+    $h = [NativeWin]::FindClass("GroovyNativeSettings", [System.IntPtr]::Zero)
     $r = New-Object NativeWin+RECT
     if ($h -ne [System.IntPtr]::Zero) { [NativeWin]::GetWindowRect($h, [ref]$r) | Out-Null }
     return @{ handle = $h; rect = $r }
