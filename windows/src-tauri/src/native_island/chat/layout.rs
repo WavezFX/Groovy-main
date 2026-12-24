@@ -628,7 +628,12 @@ fn picker(b: &mut Build, v: &View, models: &Models, anchor: Rect) {
         Models::Failed(why) => Some((why.clone(), true)),
         Models::List(_) => None,
     };
-    let list_h = if status.is_some() { 2.0 * ROW_H + 4.0 } else { rows.len().max(1) as f32 * ROW_H };
+    // A status line can wrap (a long reason): the button goes under all of it.
+    let status_h = status.as_ref().map_or(0.0, |(line, _)| b.m.size(&TextSpec::plain(line, Style::Small, inner, rtl)).1);
+    let list_h = match &status {
+        Some((_, settings)) => 6.0 + status_h + if *settings { 8.0 + BUTTON_H } else { 0.0 } + 4.0,
+        None => rows.len().max(1) as f32 * ROW_H,
+    };
     let r = Rect { x: x0, y: top, w: PICKER_W, h: 10.0 + chips_h + 10.0 + 1.0 + 6.0 + list_h + 8.0 };
     b.shape(Shape::Cap { r, rad: R_CAP, fill: Fill::Glass });
     for (cr, id, spec, color) in chips {
@@ -645,7 +650,7 @@ fn picker(b: &mut Build, v: &View, models: &Models, anchor: Rect) {
     if let Some((line, settings)) = status {
         b.text(TextSpec::plain(&line, Style::Small, inner, rtl), x0 + 12.0, y + 6.0, Ink::Fg3, None);
         if settings {
-            b.labelled(x0 + 10.0, y + ROW_H, &t("Open Settings"), None, Act::OpenSettings, Fill::Quiet(false), v.hover);
+            b.labelled(x0 + 10.0, y + 6.0 + status_h + 8.0, &t("Open Settings"), None, Act::OpenSettings, Fill::Quiet(false), v.hover);
         }
         return;
     }
@@ -871,9 +876,15 @@ pub mod tests {
         chat.picker = Some(Models::Loading);
         let f = frame(&view(&chat, false, &none, &providers), &mut Fake);
         assert!(f.texts.iter().any(|p| p.spec.text() == "Loading models…"));
-        chat.picker = Some(Models::NoKey);
+        chat.picker = Some(Models::Failed("No local model yet: download one in Settings, Models, then pick it here in the chat.".into()));
         let f = frame(&view(&chat, false, &none, &providers), &mut Fake);
-        assert!(f.buttons.iter().any(|(_, a)| *a == Act::OpenSettings));
+        let open = f.buttons.iter().find(|(_, a)| *a == Act::OpenSettings).unwrap().0;
+        let line = f.texts.iter().find(|p| p.spec.text().starts_with("No local model")).unwrap();
+        let (_, lh) = Fake.size(&line.spec);
+        assert!(lh > Style::Small.line(), "the reason wraps");
+        assert!(open.y >= line.y + lh, "the button sits under the whole reason");
+        let panel = f.shapes.iter().filter_map(|(s, _)| if let Shape::Cap { r, fill: Fill::Glass, .. } = s { Some(*r) } else { None }).last().unwrap();
+        assert!(open.y + open.h <= panel.y + panel.h, "inside the picker");
         chat.picker = Some(Models::List(vec![("claude-opus-5".into(), "Claude Opus 5".into()), ("claude-haiku".into(), "Claude Haiku".into())]));
         let f = frame(&view(&chat, false, &none, &providers), &mut Fake);
         let model = f.buttons.iter().find(|(_, a)| *a == Act::Model("claude-haiku".into())).unwrap().0;
