@@ -144,6 +144,51 @@ body[data-backdrop="soft"] #island.caps #pill-edge {
   margin: 0 var(--s-1);
 }
 
+/* Something listening (a call, dictation): its badge takes the model chip's
+   place in the top bar (island.ts syncLive), never over it. */
+#header.live-in-bar .header-slot {
+  display: none;
+}
+.live-home {
+  display: contents;
+}
+#live.badge.in-bar {
+  position: static;
+  margin: 0 var(--s-1);
+}
+#live.in-bar .live-badge {
+  height: 24px;
+}
+#live.in-bar .live-text {
+  max-width: 180px;
+}
+
+/* The conversation scrolls on under the floating top bar and fades out at
+   its edge; the bar stays above it and only the bar takes clicks. */
+#header {
+  position: relative;
+  z-index: 6;
+}
+#views .chat-view {
+  --under-bar: calc(34px + var(--s-2));
+}
+#views .chat-view .chat-logwrap {
+  margin-top: calc(-1 * var(--under-bar));
+}
+#views .chat-view .chat-log {
+  padding-top: calc(var(--under-bar) + var(--s-1));
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, transparent 12px, #000 calc(var(--under-bar) + 14px));
+  mask-image: linear-gradient(to bottom, transparent 0, transparent 12px, #000 calc(var(--under-bar) + 14px));
+}
+/* A dropped file's chip sits above the log: the log starts under it as before. */
+#views .chat-view .chat-body:has(.chip-row:not(:empty)) {
+  --under-bar: 0px;
+}
+#views .chat-view .chat-body:has(.chip-row:not(:empty)) .chat-log {
+  -webkit-mask-image: none;
+  mask-image: none;
+}
+
 /* The model chip, its dot in the look's accent. */
 .model-btn {
   display: inline-flex;

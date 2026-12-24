@@ -176,6 +176,8 @@ export function buildHeader(actions: ViewActions): ViewHost {
     h("div", { class: "top-cap" },
       h("div", { class: "tabs" }, tabHome, tabChat, tabDrop),
       slot,
+      // While something listens, its badge sits here in the chip's place (island.ts syncLive).
+      h("div", { class: "live-home" }),
       h("div", { class: "header-actions" }, planPills, h("div", { class: "gear-group" }, gearBtn), soundBtn),
     ),
   );
