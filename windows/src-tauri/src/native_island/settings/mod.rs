@@ -1512,7 +1512,14 @@ mod os {
             win::close();
             open(a, Some("dictation"));
         }));
-        wait(2000);
+        wait(1500);
+        // The key's field shows only with "Cloud speech first" on: turned on as its switch's
+        // click does, and back off at the end if it was off.
+        let cloud_before = settings_json(app)["_flow"]["cloudSpeech"] == true;
+        if !cloud_before {
+            main(Box::new(|a| on_act(a, Act::Set("/_flow/cloudSpeech".into(), serde_json::json!(true)))));
+        }
+        wait(1500);
         const KEY: &str = "deepgram-api-key";
         let before = crate::secrets::present(KEY);
         say(&format!("secret ready (kept before: {before})"));
@@ -1528,6 +1535,10 @@ mod os {
         if kept && !before {
             let removed = crate::secret_set(app.clone(), KEY.into(), String::new()).is_ok() && !crate::secrets::present(KEY);
             say(&format!("secret removed: {removed}"));
+        }
+        if !cloud_before {
+            main(Box::new(|a| on_act(a, Act::Set("/_flow/cloudSpeech".into(), serde_json::json!(false)))));
+            wait(500);
         }
         main(Box::new(|_| win::close()));
         wait(1000);
