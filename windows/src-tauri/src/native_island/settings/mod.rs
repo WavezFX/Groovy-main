@@ -118,6 +118,15 @@ mod os {
                 c["installed"] = serde_json::json!(installed);
                 c["whisper"] = serde_json::json!(crate::flow::uses_whisper(app));
             }
+            // Dictation's tabs: Flow's lists and the Notetaker's state, as their pages get them.
+            "snippets" => x["list"] = serde_json::to_value(crate::flow::flow_snippets(app.state::<Arc<crate::flow::Flow>>())).unwrap_or_default(),
+            "styles" => {
+                x["list"] = serde_json::to_value(crate::flow::flow_styles(app.state::<Arc<crate::flow::Flow>>())).unwrap_or_default();
+                // The apps with a window now (styles.ts's Add an app), read off the main thread.
+                load_async(app, "styles", &x, || serde_json::json!({ "running": tauri::async_runtime::block_on(crate::flow::flow_running_apps()) }));
+            }
+            "insights" => x["stats"] = serde_json::to_value(crate::flow::flow_stats(app.state::<Arc<crate::flow::Flow>>())).unwrap_or_default(),
+            "notes" => x["state"] = serde_json::to_value(crate::notes::notes_state(app.state::<Arc<crate::notes::NoteTaker>>())).unwrap_or_default(),
             "browser" => load_async(app, "browser", &x, || serde_json::json!({ "browsers": crate::browser::browsers(), "agents": serde_json::to_value(crate::agents::list()).unwrap_or_default() })),
             _ => {}
         }
@@ -222,6 +231,138 @@ mod os {
                 };
                 crate::log::line(format!("native settings: pairing code shown natively{}", if renew { " (new)" } else { "" }));
                 extra_put("browser", |v| v["pairing"] = pairing);
+                redraw(app);
+            }
+            Act::Set(key, value) if key == "snip:trigger" || key == "snip:text" => {
+                let k = if key == "snip:text" { "text" } else { "trigger" };
+                extra_put("snippets", |v| v[k] = value.clone());
+                redraw(app);
+            }
+            Act::Press(id) if id.starts_with("snip:") => {
+                // words.ts's snippetsPage: Save adds or replaces, Edit fills the form, Delete removes.
+                let flow = app.state::<Arc<crate::flow::Flow>>();
+                let mut list = crate::flow::flow_snippets(flow.clone());
+                let x = extra_of("snippets");
+                let clear = |v: &mut serde_json::Value| {
+                    v["trigger"] = serde_json::Value::Null;
+                    v["text"] = serde_json::Value::Null;
+                    v["editing"] = serde_json::Value::Null;
+                };
+                if id == "snip:save" {
+                    let tr = x["trigger"].as_str().unwrap_or("").trim().to_string();
+                    let tx = x["text"].as_str().unwrap_or("").to_string();
+                    if tr.is_empty() || tx.trim().is_empty() {
+                        return true;
+                    }
+                    match x["editing"].as_str().and_then(|e| list.iter_mut().find(|s| s.id == e)) {
+                        Some(sn) => {
+                            sn.trigger = tr;
+                            sn.text = tx;
+                        }
+                        None => list.push(crate::flow::text::Snippet { id: crate::flow::text::new_id(), trigger: tr, text: tx }),
+                    }
+                    crate::flow::flow_set_snippets(flow, list);
+                    extra_put("snippets", clear);
+                } else if id == "snip:cancel" {
+                    extra_put("snippets", clear);
+                } else if let Some(e) = id.strip_prefix("snip:edit:") {
+                    if let Some(sn) = list.iter().find(|s| s.id == e) {
+                        let (tr, tx, e) = (sn.trigger.clone(), sn.text.clone(), e.to_string());
+                        extra_put("snippets", |v| {
+                            v["trigger"] = serde_json::json!(tr);
+                            v["text"] = serde_json::json!(tx);
+                            v["editing"] = serde_json::json!(e);
+                        });
+                    }
+                } else if let Some(d) = id.strip_prefix("snip:delete:") {
+                    list.retain(|s| s.id != d);
+                    crate::flow::flow_set_snippets(flow, list);
+                }
+                redraw(app);
+            }
+            Act::Set(key, value) if key.starts_with("style:") => {
+                // styles.ts: an app's own style.
+                let flow = app.state::<Arc<crate::flow::Flow>>();
+                let app_id = key.trim_start_matches("style:");
+                let mut list = crate::flow::flow_styles(flow.clone());
+                let Ok(style) = serde_json::from_value::<crate::flow::store::Style>(value.clone()) else { return true };
+                if let Some(a) = list.iter_mut().find(|a| a.id == app_id) {
+                    a.style = style;
+                }
+                crate::flow::flow_set_styles(flow, list);
+                redraw(app);
+            }
+            Act::Press(id) if id.starts_with("style:") => {
+                let flow = app.state::<Arc<crate::flow::Flow>>();
+                let mut list = crate::flow::flow_styles(flow.clone());
+                if let Some(d) = id.strip_prefix("style:delete:") {
+                    list.retain(|a| a.id != d);
+                } else if let Some(a) = id.strip_prefix("style:add:") {
+                    let running = extra_of("styles")["running"].clone();
+                    let name = running.as_array().into_iter().flatten().find(|r| r["id"] == a).and_then(|r| r["name"].as_str()).unwrap_or(a).to_string();
+                    let style = flow.store.lock().unwrap().prefs.default_style;
+                    if !list.iter().any(|x| x.id == a) {
+                        list.push(crate::flow::store::AppStyle { id: a.to_string(), name, style });
+                    }
+                }
+                crate::flow::flow_set_styles(flow, list);
+                redraw(app);
+            }
+            Act::Set(key, value) if key == "stats:period" => {
+                extra_put("insights", |v| v["period"] = value.clone());
+                redraw(app);
+            }
+            Act::Set(key, value) if key.starts_with("note:") => {
+                let taker = app.state::<Arc<crate::notes::NoteTaker>>();
+                if let Some(id) = key.strip_prefix("note:rename:") {
+                    crate::notes::notes_rename(app.clone(), taker, id.to_string(), value.as_str().unwrap_or("").trim().to_string());
+                } else if let Some((id, todo)) = key.strip_prefix("note:todo:").and_then(|r| r.split_once(':')) {
+                    crate::notes::notes_toggle_todo(app.clone(), taker, id.to_string(), todo.to_string());
+                }
+                redraw(app);
+            }
+            Act::Press(id) if id.starts_with("note:") => {
+                // notes.ts's buttons, through the same commands.
+                let taker = app.state::<Arc<crate::notes::NoteTaker>>();
+                let mut parts = id.splitn(3, ':').skip(1);
+                let (op, nid) = (parts.next().unwrap_or(""), parts.next().unwrap_or("").to_string());
+                match op {
+                    "start" => {
+                        let a = app.clone();
+                        tauri::async_runtime::spawn(async move {
+                            let r = crate::notes::notes_start(a.clone()).await;
+                            extra_put("notes", |v| v["message"] = serde_json::json!(r.err().unwrap_or_default()));
+                            let b = a.clone();
+                            let _ = a.run_on_main_thread(move || {
+                                if win::page_id() == Some("notes") {
+                                    redraw(&b);
+                                }
+                            });
+                        });
+                    }
+                    "stop" => crate::notes::notes_stop(app.clone()),
+                    "summarize" => crate::notes::notes_summarize(app.clone(), nid),
+                    "retry" => crate::notes::notes_retry(app.clone(), nid),
+                    "copy" => {
+                        let md = crate::notes::notes_markdown(taker, nid.clone()).unwrap_or_default();
+                        let ok = arboard::Clipboard::new().and_then(|mut c| c.set_text(md)).is_ok();
+                        extra_put("notes", |v| v["copied"] = if ok { serde_json::json!(nid) } else { serde_json::Value::Null });
+                    }
+                    "export" => {
+                        let r = crate::notes::notes_export(taker, nid);
+                        extra_put("notes", |v| v["message"] = serde_json::json!(r.err().unwrap_or_default()));
+                    }
+                    "delete" => {
+                        // Twice: the second press is "Delete this call and its notes?", as the web asks.
+                        if extra_of("notes")["delete"] == nid.as_str() {
+                            crate::notes::notes_delete(app.clone(), taker, nid);
+                            extra_put("notes", |v| v["delete"] = serde_json::Value::Null);
+                        } else {
+                            extra_put("notes", |v| v["delete"] = serde_json::json!(nid));
+                        }
+                    }
+                    _ => {}
+                }
                 redraw(app);
             }
             Act::Set(key, value) if key == "phone:on" => {
@@ -810,7 +951,7 @@ mod os {
     }
 
     fn build(app: &AppHandle, id: &str) -> model::Page {
-        let mut f = facts(app, id == "quick", matches!(id, "speaking" | "listening" | "dictation"), id == "brains", id == "permissions", id == "skills", id == "memory");
+        let mut f = facts(app, id == "quick", matches!(id, "speaking" | "listening" | "dictation" | "styles"), id == "brains", id == "permissions", id == "skills", id == "memory");
         f.extra = page_extra(app, id);
         model::page(id, &settings_json(app), &f).unwrap_or_else(|| model::web_page(id))
     }

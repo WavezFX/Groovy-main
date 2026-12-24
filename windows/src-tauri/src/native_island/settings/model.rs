@@ -75,10 +75,15 @@ pub const HIDDEN: &[NavPage] = &[
     p("sounds", n_("Sounds"), n_("The little sounds the island makes.")),
     p("about", n_("About & updates"), n_("Version, licences and credits.")),
     p("quick", n_("Quick settings"), ""),
+    // Dictation's tabs (hub/nav.ts's TABS; notes and insights are its HIDDEN too).
+    p("snippets", n_("Snippets"), n_("Say the trigger while dictating: Groovy pastes the whole text in its place.")),
+    p("styles", n_("Styles"), n_("Groovy's AI cleans up what you say, in the style of the app you write in.")),
+    p("notes", n_("Notetaker"), n_("Record meetings and calls, with a summary.")),
+    p("insights", n_("Statistics"), n_("How much you dictated, and when.")),
 ];
 
 /// The pages drawn natively so far; the others open the web Settings on that page.
-pub const NATIVE: &[&str] = &["island", "general", "sounds", "about", "quick", "speaking", "listening", "brains", "permissions", "skills", "memory", "system", "reminders", "browser", "accounts", "wardrobe", "dictation"];
+pub const NATIVE: &[&str] = &["island", "general", "sounds", "about", "quick", "speaking", "listening", "brains", "permissions", "skills", "memory", "system", "reminders", "browser", "accounts", "wardrobe", "dictation", "snippets", "styles", "notes", "insights"];
 
 pub fn is_native(page: &str) -> bool {
     NATIVE.contains(&page)
@@ -98,6 +103,7 @@ pub fn sidebar_of(id: &str) -> &'static str {
     match id {
         "sounds" => "speaking",
         "about" => "general",
+        "snippets" | "styles" | "notes" | "insights" => "dictation",
         _ => nav_pages().find(|p| p.id == id).map(|p| p.id).unwrap_or("island"),
     }
 }
@@ -246,6 +252,10 @@ pub fn page(id: &str, s: &Value, f: &Facts) -> Option<Page> {
         "accounts" => accounts(s, f),
         "wardrobe" => wardrobe(s, f),
         "dictation" => dictation(s, f),
+        "snippets" => snippets(f),
+        "styles" => styles(s, f),
+        "notes" => notes(f),
+        "insights" => insights(f),
         _ => return None,
     };
     Some(Page { id: def.id, title: t(def.title), subtitle: t(def.subtitle), cards })
@@ -1538,6 +1548,180 @@ fn pairing_rows(s: &Value, p: &Value) -> Vec<Row> {
     rows
 }
 
+// ── Dictation's tabs (hub/pages/words.ts, styles.ts, notes.ts, insights.ts) ──
+
+/// Snippets: the form (You say, the text, Save; Cancel while editing one), then each snippet with
+/// Edit and Delete. `f.extra`: {"list": [Snippet…], "trigger", "text" (the form's), "editing": id}.
+fn snippets(f: &Facts) -> Vec<Card> {
+    let x = &f.extra;
+    let editing = x["editing"].as_str().is_some();
+    let field = |key: &str, v: &Value, hint: &str| Ctl::Field { key: key.into(), value: v.as_str().unwrap_or("").to_string(), hint: t(hint), secret: false, stored: false };
+    let mut form = vec![
+        row("You say", None, field("snip:trigger", &x["trigger"], "What you say, e.g. my signature")),
+        row("The text Groovy pastes", None, field("snip:text", &x["text"], "The text Groovy pastes")),
+        row("Save", None, button("snip:save", "Save", true)),
+    ];
+    if editing {
+        form.push(row("Cancel", None, button("snip:cancel", "Cancel", false)));
+    }
+    let mut list = vec![];
+    for sn in x["list"].as_array().into_iter().flatten() {
+        let (Some(id), Some(tr)) = (sn["id"].as_str(), sn["trigger"].as_str()) else { continue };
+        let text: String = sn["text"].as_str().unwrap_or("").chars().take(120).collect();
+        list.push(Row { name: format!("« {tr} »"), detail: Some(text), ctl: button(&format!("snip:edit:{id}"), "Edit", false) });
+        list.push(Row { name: String::new(), detail: None, ctl: button(&format!("snip:delete:{id}"), "Delete", false) });
+    }
+    if list.is_empty() {
+        list.push(row("No snippet yet. Your booking link, your signature, your address: say a few words, get the whole text.", None, Ctl::None));
+    }
+    vec![Card { title: Some(t(if editing { "Edit the snippet" } else { "New snippet" })), rows: form }, Card { title: None, rows: list }]
+}
+
+/// styles.ts's styleOptions.
+fn style_opts() -> Vec<(Value, String)> {
+    opts(&[("verbatim", "As said"), ("natural", "Natural"), ("polished", "Polished")])
+}
+
+/// Styles: the clean-up and the other apps' style (Flow's prefs), then each app's own style with
+/// Delete, and the apps open now to add. `f.flow`: flow_status; `f.extra`: {"list": [AppStyle…], "running": [{id, name}…]}.
+fn styles(s: &Value, f: &Facts) -> Vec<Card> {
+    let x = &f.extra;
+    let mut top = vec![row("Clean up with AI", Some("Removes the “um”, the repeats and the corrections you made while speaking, and fixes the punctuation."), toggle(s, "/_flow/cleanup"))];
+    if f.flow["aiReady"] == false {
+        top.push(row("The clean-up needs an AI: download a local model in Groovy → Models, or add a Claude key.", None, Ctl::None));
+    }
+    top.push(row("Other apps", None, choice(s, "/_flow/defaultStyle", style_opts())));
+    top.push(row("With a local model, the clean-up stays on this computer. Only if you chose Claude as the brain does the text (never your voice) go to Anthropic.", None, Ctl::None));
+    let list: Vec<Value> = x["list"].as_array().cloned().unwrap_or_default();
+    let mut apps = vec![];
+    for a in &list {
+        let (Some(id), Some(name)) = (a["id"].as_str(), a["name"].as_str()) else { continue };
+        let options = style_opts();
+        let at = options.iter().position(|(v, _)| *v == a["style"]).unwrap_or(0);
+        apps.push(Row { name: name.to_string(), detail: None, ctl: Ctl::Choice { key: format!("style:{id}"), options, at } });
+        apps.push(Row { name: String::new(), detail: None, ctl: button(&format!("style:delete:{id}"), "Delete", false) });
+    }
+    let mut add = vec![];
+    let running: Vec<&Value> = x["running"].as_array().into_iter().flatten().filter(|r| !list.iter().any(|a| a["id"] == r["id"])).collect();
+    if running.is_empty() {
+        add.push(row("No other open app", None, Ctl::None));
+    }
+    for (i, r) in running.iter().enumerate().take(12) {
+        let Some(name) = r["name"].as_str() else { continue };
+        let _ = i;
+        add.push(Row { name: name.to_string(), detail: None, ctl: Ctl::Button { id: format!("style:add:{}", r["id"].as_str().unwrap_or("")), label: t("Add an app"), primary: false } });
+    }
+    vec![Card { title: None, rows: top }, Card { title: Some(t("Style per app")), rows: apps }, Card { title: Some(t("Add an app")), rows: add }]
+}
+
+/// insights.ts's duration.
+fn duration(minutes: f64) -> String {
+    let m = minutes.round() as i64;
+    if m >= 60 {
+        tf("{0} h {1}", &[("0", &(m / 60).to_string()), ("1", &format!("{:02}", m % 60))])
+    } else {
+        tf("{0} min", &[("0", &m.to_string())])
+    }
+}
+
+/// Statistics: the period, its four numbers, the words of each day (the last 7 as meters, the
+/// web's bars) and where you dictate. `f.extra`: {"stats": flow_stats, "period": week | month | all}.
+fn insights(f: &Facts) -> Vec<Card> {
+    let x = &f.extra;
+    let period = x["period"].as_str().filter(|p| ["week", "month", "all"].contains(p)).unwrap_or("month");
+    let st = &x["stats"];
+    let tot = &st[period];
+    let n = |k: &str| tot[k].as_f64().unwrap_or(0.0);
+    let options = opts(&[("week", "Week"), ("month", "Month"), ("all", "All")]);
+    let at = ["week", "month", "all"].iter().position(|p| *p == period).unwrap_or(1);
+    let top = vec![
+        Row { name: t("Statistics"), detail: None, ctl: Ctl::Choice { key: "stats:period".into(), options, at } },
+        Row { name: t("Words dictated"), detail: Some(format!("{}", n("words") as u64)), ctl: Ctl::None },
+        Row { name: t("Time saved"), detail: Some(format!("{} · {}", duration(n("minutesSaved")), t("vs typing at 45 words/min"))), ctl: Ctl::None },
+        Row { name: t("Speed"), detail: Some(format!("{} {}", n("wordsPerMinute") as u64, t("words/min"))), ctl: Ctl::None },
+        Row { name: t("Dictations"), detail: Some(format!("{}", n("dictations") as u64)), ctl: Ctl::None },
+    ];
+    let days: Vec<(String, f64)> = st["daily"].as_array().into_iter().flatten().filter_map(|d| Some((d[0].as_str()?.to_string(), d[1].as_f64()?))).collect();
+    let last: Vec<&(String, f64)> = days.iter().rev().take(7).rev().collect();
+    let max = last.iter().map(|d| d.1).fold(1.0, f64::max);
+    let per_day = last.iter().map(|(k, w)| Row { name: k.clone(), detail: None, ctl: Ctl::Meter { value: (w / max) as f32, label: format!("{}", *w as u64) } }).collect();
+    let mut apps: Vec<(String, f64)> = st["apps"].as_object().into_iter().flatten().filter_map(|(k, v)| Some((k.clone(), v.as_f64()?))).collect();
+    apps.sort_by(|a, b| b.1.total_cmp(&a.1));
+    apps.truncate(8);
+    let total: f64 = apps.iter().map(|a| a.1).sum();
+    let mut where_ = vec![];
+    for (name, w) in &apps {
+        let share = if total > 0.0 { w / total } else { 0.0 };
+        where_.push(Row { name: name.clone(), detail: None, ctl: Ctl::Meter { value: share as f32, label: format!("{} %", (share * 100.0).round()) } });
+    }
+    if where_.is_empty() {
+        where_.push(row("Dictate in an app and it shows here.", None, Ctl::None));
+    }
+    where_.push(row("Counted on this computer, never sent anywhere.", None, Ctl::None));
+    vec![Card { title: None, rows: top }, Card { title: Some(t("Words per day")), rows: per_day }, Card { title: Some(t("Where you dictate")), rows: where_ }]
+}
+
+/// Notetaker: Record a call or Stop, then each call: its state, summary, to-dos (each a switch),
+/// Write the summary, Copy as Markdown, Export as Markdown…, Delete (twice). `f.extra`:
+/// {"state": notes_state, "delete": id pressed once, "message"}.
+fn notes(f: &Facts) -> Vec<Card> {
+    let x = &f.extra;
+    let st = &x["state"];
+    let recording = st["recording"].as_str().is_some();
+    let mut top = vec![row(
+        "Your calls transcribed person by person, with a summary and the to-dos. No bot in the meeting.",
+        Some("Everything stays on this computer. Tell the people in the call that you are recording."),
+        if recording { button("note:stop", "Stop", true) } else { button("note:start", "Record a call", true) },
+    )];
+    if recording {
+        top.push(row("Recording…", None, Ctl::None));
+    }
+    if let Some(m) = x["message"].as_str().filter(|m| !m.is_empty()) {
+        top.push(Row { name: m.to_string(), detail: None, ctl: Ctl::None });
+    }
+    let mut cards = vec![Card { title: None, rows: top }];
+    let list = st["notes"].as_array().cloned().unwrap_or_default();
+    if list.is_empty() {
+        cards.push(Card { title: None, rows: vec![row("Your calls will show here. Click Record a call when one starts.", None, Ctl::None)] });
+    }
+    let working: Vec<&str> = st["working"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+    for note in list.iter().take(20) {
+        let Some(id) = note["id"].as_str() else { continue };
+        let mut rows = vec![];
+        let when = note["startLocal"].as_str().unwrap_or("").to_string();
+        let mins = note["end"].as_i64().zip(note["start"].as_i64()).map(|(e, s)| duration(((e - s) as f64 / 60.0).max(0.0)));
+        let status = match note["status"].as_str() {
+            Some("recording") => t("Recording…"),
+            Some("processing") => t("Groovy is writing the transcript, person by person…"),
+            Some("failed") => note["error"].as_str().map(str::to_string).unwrap_or_else(|| t("The transcript could not be written.")),
+            _ => [Some(when), mins].into_iter().flatten().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · "),
+        };
+        rows.push(Row { name: t("Name"), detail: Some(status), ctl: Ctl::Field { key: format!("note:rename:{id}"), value: note["title"].as_str().unwrap_or("").to_string(), hint: t("Name"), secret: false, stored: false } });
+        let summary = note["summary"].as_str().filter(|s| !s.is_empty());
+        rows.push(Row { name: t("Summary"), detail: Some(summary.map(str::to_string).unwrap_or_else(|| t(if working.contains(&id) { "Writing the summary…" } else { "No summary yet." }))), ctl: Ctl::None });
+        for k in note["keyPoints"].as_array().into_iter().flatten().filter_map(Value::as_str).take(6) {
+            rows.push(Row { name: format!("• {k}"), detail: None, ctl: Ctl::None });
+        }
+        for td in note["todos"].as_array().into_iter().flatten() {
+            let (Some(tid), Some(text)) = (td["id"].as_str(), td["text"].as_str()) else { continue };
+            rows.push(Row { name: text.to_string(), detail: td["owner"].as_str().map(str::to_string), ctl: Ctl::Toggle { key: format!("note:todo:{id}:{tid}"), on: td["done"] == true } });
+        }
+        if note["status"] == "ready" {
+            let again = if summary.is_some() { "Write the summary again" } else { "Write the summary" };
+            rows.push(row(again, None, button(&format!("note:summarize:{id}"), again, false)));
+            rows.push(row("Copy as Markdown", None, button(&format!("note:copy:{id}"), if x["copied"] == id { "Copied" } else { "Copy as Markdown" }, false)));
+            rows.push(row("Export as Markdown…", None, button(&format!("note:export:{id}"), "Export as Markdown…", false)));
+        }
+        if note["status"] == "failed" {
+            rows.push(row("Retry", None, button(&format!("note:retry:{id}"), "Retry", false)));
+        }
+        let sure = x["delete"] == id;
+        rows.push(row(if sure { "Delete this call and its notes?" } else { "Delete" }, None, button(&format!("note:delete:{id}"), "Delete", sure)));
+        cards.push(Card { title: Some(note["title"].as_str().unwrap_or("").to_string()).filter(|t| !t.is_empty()), rows });
+    }
+    cards
+}
+
 /// main.ts's INTEGRATIONS: the pill, its name, its keys (secret store key, label, secret), its hint.
 pub const SERVICES: [(&str, &str, &[(&str, &str, bool)], &str); 9] = [
     ("integration_stripe", "Stripe", &[("stripe-api-key", n_("Secret key"), true)], ""),
@@ -1811,8 +1995,11 @@ fn dictation(s: &Value, f: &Facts) -> Vec<Card> {
     }
     let words = vec![
         Row { name: t("Dictionary"), detail: Some(t("When Groovy hears the words on the left, it writes the ones on the right.")), ctl: field("flow:word", "", "Dictionary") },
-        // Snippets, Styles, the Notetaker and Statistics: the web's tabs.
-        row("Snippets", None, button("web", "Open in the full Settings", false)),
+        // Dictation's other tabs, native pages of their own.
+        row("Snippets", None, button("page:snippets", "Open", false)),
+        row("Styles", None, button("page:styles", "Open", false)),
+        row("Notetaker", None, button("page:notes", "Open", false)),
+        row("Statistics", None, button("page:insights", "Open", false)),
     ];
     vec![
         Card { title: Some(t("Keys")), rows: top },
@@ -2095,12 +2282,13 @@ mod tests {
         assert_eq!(ids, ["wardrobe", "brains", "memory", "skills", "speaking", "listening", "dictation", "island", "accounts", "reminders", "browser", "permissions", "general", "system"]);
         let web = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../src/hub/nav.ts")).unwrap();
         for p in nav_pages().chain(HIDDEN.iter().filter(|p| p.id != "quick")) {
-            assert!(web.contains(&format!("p(\"{}\"", p.id)), "{} is a web page", p.id);
+            assert!(web.contains(&format!("p(\"{}\"", p.id)) || web.contains(&format!("{{ id: \"{}\"", p.id)), "{} is a web page", p.id);
             assert!(web.contains(&format!("N_(\"{}\")", p.title)), "{}'s title is the web's", p.id);
         }
         assert_eq!(sidebar_of("sounds"), "speaking");
         assert_eq!(sidebar_of("about"), "general");
         assert_eq!(sidebar_of("brains"), "brains");
+        assert_eq!(sidebar_of("notes"), "dictation");
     }
 
     #[test]
@@ -2111,7 +2299,25 @@ mod tests {
             let p = page(id, &s, &f).unwrap_or_else(|| panic!("{id}"));
             assert!(!p.cards.is_empty(), "{id}");
         }
-        assert!(page("notes", &s, &f).is_none(), "the Notetaker stays web");
+        assert!(page("notes", &s, &f).is_some(), "the Notetaker is native now");
+        assert!(page("speechsetup", &s, &f).is_none(), "Set up speech stays web");
+        // Dictation's tabs: each page reads its own state, none opens the web Settings.
+        let x = Facts { extra: json!({
+            "list": [{ "id": "a", "trigger": "sig", "text": "Best, Sam", "name": "Word", "style": "polished" }],
+            "running": [{ "id": "code", "name": "Code" }],
+            "stats": { "month": { "words": 1200, "minutesSaved": 75.0, "wordsPerMinute": 140, "dictations": 9 }, "daily": [["2026-12-23", 300], ["2026-12-24", 600]], "apps": { "Word": 900, "Code": 300 } },
+            "state": { "notes": [{ "id": "n1", "title": "Standup", "status": "ready", "start": 0, "end": 600, "startLocal": "Today 09:00", "summary": "Shipped.", "keyPoints": ["QR"], "todos": [{ "id": "t1", "text": "Test it", "done": false }] }], "recording": null, "working": [] },
+        }), ..Default::default() };
+        for id in ["dictation", "snippets", "styles", "notes", "insights"] {
+            let p = page(id, &s, &x).unwrap();
+            assert!(!format!("{p:?}").contains("\"web"), "{id} has no web hop");
+            assert_eq!(sidebar_of(id), "dictation");
+        }
+        let all = |id: &str| format!("{:?}", page(id, &s, &x).unwrap());
+        assert!(all("snippets").contains("snip:edit:a") && all("snippets").contains("« sig »"));
+        assert!(all("styles").contains("style:a") && all("styles").contains("style:add:code"));
+        assert!(all("insights").contains("1 h 15") && all("insights").contains("75 %"), "{}", all("insights"));
+        assert!(all("notes").contains("note:todo:n1:t1") && all("notes").contains("note:summarize:n1"));
         assert!(page("nowhere", &s, &f).is_none());
     }
 
