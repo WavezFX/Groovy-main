@@ -305,11 +305,11 @@ fn island(s: &Value) -> Vec<Card> {
 // overwrites another, and Custom is only changed by the user.
 
 fn preset_tiles(name: &str) -> Value {
-    let t = |kind: &str, size: &str| json!({ "id": kind, "kind": kind, "target": "", "label": "", "size": size });
+    let mk = |kind: &str, size: &str| json!({ "id": kind, "kind": kind, "target": "", "label": "", "size": size });
     if name == "everyday" {
-        json!([t("mail", "expanded"), t("music", "compact"), t("reminders", "compact"), t("system", "compact")])
+        json!([mk("mail", "expanded"), mk("music", "compact"), mk("reminders", "compact"), mk("system", "compact")])
     } else {
-        json!([t("agents", "expanded"), t("music", "compact"), t("system", "compact")])
+        json!([mk("agents", "expanded"), mk("music", "compact"), mk("system", "compact")])
     }
 }
 
