@@ -530,6 +530,7 @@ mod tests {
             tools: serde_json::json!([{ "id": "open_url", "label": "Open web pages", "description": "", "permission": "allow", "default": "allow" }, { "id": "close_app", "label": "Close apps", "description": "", "permission": "ask", "default": "allow", "alwaysAsks": true }]),
             log: serde_json::json!([{ "tool": "open_url", "args": "https://example.com", "outcome": "done", "at": 1 }]),
             clear_log: false,
+            memory: serde_json::json!({ "memories": [{ "kind": "fact", "content": "Likes Kokoro" }], "conversations": [{ "title": "Plans for Friday" }] }),
             skills: serde_json::json!({ "projects": ["C:\\code\\groovy"], "project": "C:\\code\\groovy", "list": [{ "name": "pdf", "description": "Read and fill PDFs", "source": "anthropics/skills" }] }),
         };
         model::page(id, &s, &f)
@@ -539,7 +540,7 @@ mod tests {
 
     #[test]
     fn everything_fits_the_window_and_nothing_overlaps() {
-        for id in model::NATIVE.iter().chain(&["memory"]) {
+        for id in model::NATIVE.iter().chain(&["system"]) {
             let mode = if *id == "quick" { Mode::Quick } else { Mode::Full };
             for rtl in [false, true] {
                 let p = page(id);

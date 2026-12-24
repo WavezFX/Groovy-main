@@ -78,7 +78,7 @@ pub const HIDDEN: &[NavPage] = &[
 ];
 
 /// The pages drawn natively so far; the others open the web Settings on that page.
-pub const NATIVE: &[&str] = &["island", "general", "sounds", "about", "quick", "speaking", "listening", "brains", "permissions", "skills"];
+pub const NATIVE: &[&str] = &["island", "general", "sounds", "about", "quick", "speaking", "listening", "brains", "permissions", "skills", "memory"];
 
 pub fn is_native(page: &str) -> bool {
     NATIVE.contains(&page)
@@ -159,6 +159,8 @@ pub struct Facts {
     pub clear_log: bool,
     /// Skills: {"projects": [..], "project": "..", "list": [SkillView…] | null while read, "message": "..", "remove": name pressed once}.
     pub skills: Value,
+    /// Memory: memory_list and history_list (their JSON), the folder, which Clear is pressed once, the last message.
+    pub memory: Value,
 }
 
 fn row(name: &str, detail: Option<&str>, ctl: Ctl) -> Row {
@@ -218,6 +220,7 @@ pub fn page(id: &str, s: &Value, f: &Facts) -> Option<Page> {
         "brains" => brains(s, f),
         "permissions" => permissions(s, f),
         "skills" => skills(f),
+        "memory" => memory(s, f),
         _ => return None,
     };
     Some(Page { id: def.id, title: t(def.title), subtitle: t(def.subtitle), cards })
@@ -900,6 +903,43 @@ fn skills(f: &Facts) -> Vec<Card> {
     vec![Card { title: None, rows: head }, Card { title: Some(t("Installed")), rows: list }, Card { title: None, rows: tools }]
 }
 
+// ── Memory (settings/memory.ts) ──────────────────────────────────────────────
+
+/// memory.ts's RETENTION (0: forever).
+pub const RETENTION: [u64; 5] = [7, 30, 90, 365, 0];
+
+/// AI → Memory: what he remembers and the chat history, each on or off, each cleared apart (twice).
+/// Adding and editing a memory, the folder and export open the web page.
+fn memory(s: &Value, f: &Facts) -> Vec<Card> {
+    let m = &f.memory;
+    let mut keep: Vec<(Value, String)> = RETENTION.iter().map(|d| (json!(d), if *d == 0 { t("Forever") } else { tf("{days} days", &[("days", &d.to_string())]) })).collect();
+    if let Some(d) = s["assistant"]["historyRetentionDays"].as_u64().filter(|d| !RETENTION.contains(d)) {
+        keep.push((json!(d), tf("{days} days", &[("days", &d.to_string())])));
+    }
+    let mut mem = vec![
+        row("Remember things", Some("What Groovy remembers goes into every chat, with any provider, so he can use it. Things that look like passwords or keys are refused. It is stored only on this computer."), toggle(s, "/assistant/memoryEnabled")),
+    ];
+    if let Some(msg) = m["message"].as_str().filter(|x| !x.is_empty()) {
+        mem.push(Row { name: msg.to_string(), detail: None, ctl: Ctl::None });
+    }
+    for e in m["memories"].as_array().into_iter().flatten().take(12) {
+        let text: String = e["content"].as_str().unwrap_or("").chars().take(160).collect();
+        mem.push(Row { name: text, detail: e["kind"].as_str().map(str::to_string), ctl: Ctl::None });
+    }
+    let armed = m["armed"].as_str();
+    mem.push(row("Every memory is a markdown note in this folder. Open it in Obsidian or any editor; [[links]] connect notes.", None, button("web:memory", "Open in the full Settings", false)));
+    mem.push(row("Clear all memories", None, button("memory-clear", if armed == Some("memory") { "Click again: chats are kept" } else { "Clear all memories" }, armed == Some("memory"))));
+    let mut chats = vec![
+        row("Save conversations", None, toggle(s, "/assistant/historyEnabled")),
+        row("Keep them for", None, choice(s, "/assistant/historyRetentionDays", keep)),
+    ];
+    for c in m["conversations"].as_array().into_iter().flatten().take(8) {
+        chats.push(Row { name: c["title"].as_str().unwrap_or("").to_string(), detail: None, ctl: Ctl::None });
+    }
+    chats.push(row("Clear chat history", None, button("history-clear", if armed == Some("history") { "Click again: memories are kept" } else { "Clear chat history" }, armed == Some("history"))));
+    vec![Card { title: Some(t("Memory")), rows: mem }, Card { title: Some(t("Chat history")), rows: chats }]
+}
+
 /// The island's quick settings (views/views.ts's buildSettings).
 fn quick(s: &Value, f: &Facts) -> Vec<Card> {
     let closes = AUTO_CLOSE.iter().map(|c| (json!(c), if *c == 0.0 { t("When I leave") } else if *c < 0.0 { t("Click away") } else { format!("{c} s") })).collect();
@@ -1108,7 +1148,7 @@ mod tests {
             let p = page(id, &s, &f).unwrap_or_else(|| panic!("{id}"));
             assert!(!p.cards.is_empty(), "{id}");
         }
-        assert!(page("memory", &s, &f).is_none());
+        assert!(page("system", &s, &f).is_none());
         assert!(page("nowhere", &s, &f).is_none());
     }
 
@@ -1310,7 +1350,7 @@ mod tests {
         let s = defaults();
         let f = Facts { version: "1".into(), ..Default::default() };
         let mut words = vec![];
-        for id in NATIVE.iter().chain(&["memory"]) {
+        for id in NATIVE.iter().chain(&["system"]) {
             let p = page(id, &s, &f).unwrap_or_else(|| web_page(id));
             words.push(p.title.clone());
             words.push(p.subtitle.clone());

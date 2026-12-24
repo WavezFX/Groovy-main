@@ -81,6 +81,8 @@ mod os {
     }
 
     static CLEAR_LOG: std::sync::Mutex<bool> = std::sync::Mutex::new(false);
+    /// The Memory page: which Clear is pressed once ("memory" / "history") and the last message.
+    static MEMORY: std::sync::Mutex<Option<serde_json::Value>> = std::sync::Mutex::new(None);
     /// The Skills page: its projects, the one shown, its list (None while read), the last message, a Remove pressed once.
     static SKILLS: std::sync::Mutex<Option<serde_json::Value>> = std::sync::Mutex::new(None);
 
@@ -132,7 +134,7 @@ mod os {
     }
 
     /// Quick settings' words: views.ts's AI line and voice line, from quick_status.
-    fn facts(app: &AppHandle, quick: bool, voice: bool, brains: bool, perms: bool, id_skills: bool) -> Facts {
+    fn facts(app: &AppHandle, quick: bool, voice: bool, brains: bool, perms: bool, id_skills: bool, id_memory: bool) -> Facts {
         let mut f = Facts { version: env!("CARGO_PKG_VERSION").to_string(), ..Default::default() };
         if voice {
             // What the voice pages show (hub/pages/voice.ts's ctx.refresh, ttsStatus, okStatus).
@@ -141,6 +143,16 @@ mod os {
             }
             f.tts = serde_json::to_value(crate::speech::tts::tts_status(app.clone())).unwrap_or_default();
             f.ok = serde_json::to_value(crate::okgroovy::okgroovy_status(app.clone())).unwrap_or_default();
+            return f;
+        }
+        if id_memory {
+            f.memory = MEMORY.lock().unwrap().clone().unwrap_or_else(|| serde_json::json!({}));
+            if let Ok(l) = crate::memory::memory_list(None) {
+                f.memory["memories"] = serde_json::to_value(l).unwrap_or_default();
+            }
+            if let Ok(l) = crate::memory::history_list() {
+                f.memory["conversations"] = serde_json::to_value(l).unwrap_or_default();
+            }
             return f;
         }
         if id_skills {
@@ -189,7 +201,7 @@ mod os {
     }
 
     fn build(app: &AppHandle, id: &str) -> model::Page {
-        model::page(id, &settings_json(app), &facts(app, id == "quick", matches!(id, "speaking" | "listening"), id == "brains", id == "permissions", id == "skills")).unwrap_or_else(|| model::web_page(id))
+        model::page(id, &settings_json(app), &facts(app, id == "quick", matches!(id, "speaking" | "listening"), id == "brains", id == "permissions", id == "skills", id == "memory")).unwrap_or_else(|| model::web_page(id))
     }
 
     fn config(app: &AppHandle, scale: f32) -> Config {
@@ -347,7 +359,30 @@ mod os {
                     redraw(app);
                 }
                 other => {
-                    if let Some(which) = other.strip_prefix("layout-reset:") {
+                    if other == "memory-clear" || other == "history-clear" {
+                        // Twice, as the web's confirmClick; each clears its own and says how many went.
+                        let which = if other == "memory-clear" { "memory" } else { "history" };
+                        let mut g = MEMORY.lock().unwrap();
+                        let st = g.get_or_insert_with(|| serde_json::json!({}));
+                        if st["armed"] == which {
+                            st["armed"] = serde_json::Value::Null;
+                            st["message"] = serde_json::json!(if which == "memory" {
+                                match crate::memory::memory_clear(None) {
+                                    Ok(n) => tf("{count} memories deleted. Chat history was not touched.", &[("count", &n.to_string())]),
+                                    Err(e) => e,
+                                }
+                            } else {
+                                match crate::memory::history_clear() {
+                                    Ok(n) => tf("{count} conversations deleted. Memories were not touched.", &[("count", &n.to_string())]),
+                                    Err(e) => e,
+                                }
+                            });
+                        } else {
+                            st["armed"] = serde_json::json!(which);
+                        }
+                        drop(g);
+                        redraw(app);
+                    } else if let Some(which) = other.strip_prefix("layout-reset:") {
                         on_act(app, Act::Set("layout-reset".into(), serde_json::json!(which)));
                     } else if let Some(name) = other.strip_prefix("skill-remove:") {
                         let sure = skills_state()["remove"] == name;
@@ -520,7 +555,7 @@ mod os {
             }));
             std::thread::sleep(std::time::Duration::from_secs(3));
             say("island");
-            for page in ["general", "sounds", "about", "speaking", "listening", "brains", "permissions", "skills"] {
+            for page in ["general", "sounds", "about", "speaking", "listening", "brains", "permissions", "skills", "memory"] {
                 std::thread::sleep(std::time::Duration::from_secs(4));
                 main(&app, Box::new(move |a| on_act(a, Act::Go(page))));
                 std::thread::sleep(std::time::Duration::from_millis(800));
