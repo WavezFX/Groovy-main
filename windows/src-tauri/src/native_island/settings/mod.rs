@@ -344,6 +344,45 @@ mod os {
                     crate::platform::open_url(u);
                 }
             }
+            Act::Set(key, value) if key == "wardrobe:name" => {
+                // naming.ts's checkName, then the same assistant.name the web page writes.
+                match model::check_name(value.as_str().unwrap_or("")) {
+                    Ok(name) => {
+                        extra_put("wardrobe", |v| v["name_error"] = serde_json::Value::Null);
+                        let mut json = settings_json(app);
+                        json["assistant"]["name"] = serde_json::json!(name);
+                        if let Ok(next) = serde_json::from_value::<crate::settings::Settings>(json) {
+                            crate::save_settings(app.clone(), app.state::<crate::Shared>(), next);
+                        }
+                    }
+                    Err(why) => extra_put("wardrobe", |v| v["name_error"] = serde_json::json!(why)),
+                }
+                redraw(app);
+            }
+            Act::Set(key, value) if key == "wardrobe:preset" => {
+                let name = value.as_str().unwrap_or("").trim().to_string();
+                wardrobe_save(app, "preset", &name, Some(tf("Saved “{name}”.", &[("name", &name)])));
+            }
+            Act::Press(id) if id.starts_with("wardrobe:") => {
+                let rest = id.trim_start_matches("wardrobe:");
+                let (what, arg) = rest.split_once(':').unwrap_or((rest, ""));
+                // Reset and Delete ask twice, as the web's confirmClick.
+                let x = extra_of("wardrobe");
+                let armed = match what {
+                    "reset" => x["reset"] == true,
+                    "delete" => x["delete"].as_u64().map(|n| n.to_string()).as_deref() == Some(arg),
+                    _ => true,
+                };
+                extra_put("wardrobe", |v| {
+                    v["reset"] = serde_json::json!(what == "reset" && !armed);
+                    v["delete"] = if what == "delete" && !armed { serde_json::json!(arg.parse::<u64>().ok()) } else { serde_json::Value::Null };
+                });
+                if armed {
+                    wardrobe_save(app, what, arg, None);
+                } else {
+                    redraw(app);
+                }
+            }
             Act::Press(id) if id == "agent:cancel" => {
                 extra_put("browser", |v| v["plan"] = serde_json::Value::Null);
                 redraw(app);
@@ -351,6 +390,19 @@ mod os {
             _ => return false,
         }
         true
+    }
+
+    /// A wardrobe edit (model::wardrobe_edit) saved as the web's commit() saves it.
+    fn wardrobe_save(app: &AppHandle, what: &str, arg: &str, message: Option<String>) {
+        let mut json = settings_json(app);
+        if model::wardrobe_edit(&mut json, what, arg) {
+            if let Ok(next) = serde_json::from_value::<crate::settings::Settings>(json) {
+                crate::log::line(format!("native settings: wardrobe {what}"));
+                crate::save_settings(app.clone(), app.state::<crate::Shared>(), next);
+                extra_put("wardrobe", |v| v["message"] = serde_json::json!(message.unwrap_or_default()));
+            }
+        }
+        redraw(app);
     }
 
     /// Connects a mail account off the main thread (mail.ts's done()).

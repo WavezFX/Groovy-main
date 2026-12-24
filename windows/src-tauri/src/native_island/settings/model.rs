@@ -78,7 +78,7 @@ pub const HIDDEN: &[NavPage] = &[
 ];
 
 /// The pages drawn natively so far; the others open the web Settings on that page.
-pub const NATIVE: &[&str] = &["island", "general", "sounds", "about", "quick", "speaking", "listening", "brains", "permissions", "skills", "memory", "system", "reminders", "browser", "accounts"];
+pub const NATIVE: &[&str] = &["island", "general", "sounds", "about", "quick", "speaking", "listening", "brains", "permissions", "skills", "memory", "system", "reminders", "browser", "accounts", "wardrobe"];
 
 pub fn is_native(page: &str) -> bool {
     NATIVE.contains(&page)
@@ -239,6 +239,7 @@ pub fn page(id: &str, s: &Value, f: &Facts) -> Option<Page> {
         "reminders" => reminders(s, f),
         "browser" => browser(s, f),
         "accounts" => accounts(s, f),
+        "wardrobe" => wardrobe(s, f),
         _ => return None,
     };
     Some(Page { id: def.id, title: t(def.title), subtitle: t(def.subtitle), cards })
@@ -1346,6 +1347,50 @@ fn accounts(s: &Value, f: &Facts) -> Vec<Card> {
     ]
 }
 
+/// Groovy → Character & wardrobe (settings/wardrobe.ts): his name, the look he wears, presets.
+/// The studio's catalogue, colours and live preview stay in the web Settings.
+/// `f.extra`: {"name_error": why the name typed was refused, "reset": pressed once, "delete": a preset pressed once, "message"}.
+fn wardrobe(s: &Value, f: &Facts) -> Vec<Card> {
+    let x = &f.extra;
+    let name = s["assistant"]["name"].as_str().filter(|n| !n.is_empty()).unwrap_or("Groovy");
+    let mut look = vec![
+        Row { name: t("His name"), detail: x["name_error"].as_str().filter(|e| !e.is_empty()).map(t), ctl: field("wardrobe:name", name, "Groovy") },
+        row("Wear this look", None, choice(s, "/groovyLook", opts(&[("night", "Night"), ("ember", "Ember"), ("frost", "Frost")]))),
+    ];
+    let worn = s["wardrobe"]["appearance"]["layers"].as_array().map_or(0, Vec::len);
+    if worn > 0 {
+        look.push(row("Wearing", None, button("wardrobe:off", "Remove all", false)));
+    }
+    look.push(Row { name: t("Dress for the season: on its first day he puts on one of its hats."), detail: None, ctl: Ctl::Toggle { key: "/wardrobe/autoSeason".into(), on: get(s, "/wardrobe/autoSeason") == true } });
+    let sure = x["reset"] == true;
+    look.push(row("Reset to default", None, button("wardrobe:reset", if sure { "Click again: presets are kept" } else { "Reset to default" }, sure)));
+    let mut presets = Vec::new();
+    if let Some(m) = x["message"].as_str().filter(|m| !m.is_empty()) {
+        presets.push(Row { name: m.to_string(), detail: None, ctl: Ctl::None });
+    }
+    presets.push(Row { name: t("Preset name"), detail: None, ctl: field("wardrobe:preset", "", "Preset name") });
+    let list = s["wardrobe"]["presets"].as_array().cloned().unwrap_or_default();
+    if list.is_empty() {
+        presets.push(row("No presets yet.", None, Ctl::None));
+    }
+    for (i, p) in list.iter().enumerate() {
+        let look = match p["look"].as_str() {
+            Some("ember" | "blaze") => t("Ember"),
+            Some("frost" | "tide") => t("Frost"),
+            _ => t("Night"),
+        };
+        presets.push(Row { name: format!("{} · {look}", p["name"].as_str().unwrap_or("")), detail: None, ctl: button(&format!("wardrobe:wear:{i}"), "Wear", false) });
+        let sure = x["delete"].as_u64() == Some(i as u64);
+        presets.push(Row { name: String::new(), detail: None, ctl: button(&format!("wardrobe:delete:{i}"), if sure { "Click again to delete" } else { "Delete" }, sure) });
+    }
+    vec![
+        Card { title: Some(t("Look")), rows: look },
+        Card { title: Some(t("Presets")), rows: presets },
+        // The catalogue of items, the colours and his live preview: the web's Wardrobe Studio.
+        Card { title: None, rows: vec![row("Wardrobe Studio", None, button("web", "Open in the full Settings", false))] },
+    ]
+}
+
 /// The island's quick settings (views/views.ts's buildSettings).
 fn quick(s: &Value, f: &Facts) -> Vec<Card> {
     let closes = AUTO_CLOSE.iter().map(|c| (json!(c), if *c == 0.0 { t("When I leave") } else if *c < 0.0 { t("Click away") } else { format!("{c} s") })).collect();
@@ -1414,8 +1459,83 @@ pub fn get(s: &Value, key: &str) -> Value {
         "/islandShape" => json!(if s["islandShape"] == "classic" { "classic" } else { "pill" }),
         "/islandDepth" => json!(s["islandDepth"].as_str().filter(|v| ["compact", "tall"].contains(v)).unwrap_or("normal")),
         "/islandBackdrop" => json!(s["islandBackdrop"].as_str().filter(|v| ["soft", "solid"].contains(v)).unwrap_or("none")),
+        "/wardrobe/autoSeason" => json!(s["wardrobe"]["autoSeason"] != false),
+        // skins.ts's parseSkin: the grown looks of earlier versions are their base look's.
+        "/groovyLook" => json!(match s["groovyLook"].as_str() {
+            Some("ember" | "blaze") => "ember",
+            Some("frost" | "tide") => "frost",
+            _ => "night",
+        }),
         _ => s.pointer(key).cloned().unwrap_or(Value::Null),
     }
+}
+
+/// naming.ts's checkName: the name as kept, or why not (a key of t()).
+pub fn check_name(raw: &str) -> Result<String, &'static str> {
+    let name = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    if name.is_empty() {
+        return Err("Give him a name: one letter at least.");
+    }
+    if name.chars().count() > 20 {
+        return Err("20 characters at most.");
+    }
+    let allowed = |c: char| c.is_alphanumeric() || " .,'’-!?".contains(c) || matches!(c as u32, 0x0300..=0x036F | 0x0900..=0x097F | 0x0980..=0x09FF | 0x0610..=0x061A | 0x064B..=0x065F);
+    if !name.chars().all(allowed) || !name.chars().any(char::is_alphanumeric) {
+        return Err("Letters, numbers, spaces and simple punctuation only.");
+    }
+    Ok(name)
+}
+
+/// The wardrobe's edits (wardrobe.ts), on the settings' JSON: `off` (everything taken off),
+/// `reset` (the default look and colours, presets kept), `preset` (the look worn saved as `arg`),
+/// `wear` / `delete` (preset number `arg`). False: nothing changed.
+pub fn wardrobe_edit(s: &mut Value, what: &str, arg: &str) -> bool {
+    if !s["wardrobe"].is_object() {
+        s["wardrobe"] = json!({});
+    }
+    let w = &mut s["wardrobe"];
+    let blank = json!({ "body": "", "body2": "", "glow": "", "eyes": "", "layers": [] });
+    if !w["appearance"].is_object() {
+        w["appearance"] = blank.clone();
+    }
+    let n: Option<usize> = arg.parse().ok();
+    match what {
+        "off" => {
+            if w["appearance"]["layers"].as_array().is_none_or(|l| l.is_empty()) {
+                return false;
+            }
+            w["appearance"]["layers"] = json!([]);
+        }
+        "reset" => {
+            w["appearance"] = blank;
+            s["groovyLook"] = json!("night");
+        }
+        "preset" => {
+            let name = arg.trim();
+            if name.is_empty() {
+                return false;
+            }
+            let look = get(s, "/groovyLook");
+            let w = &mut s["wardrobe"];
+            let mut list: Vec<Value> = w["presets"].as_array().cloned().unwrap_or_default().into_iter().filter(|p| p["name"] != name).collect();
+            list.push(json!({ "name": name, "look": look, "outfit": "none", "appearance": w["appearance"].clone() }));
+            // appearance.ts's MAX_PRESETS.
+            let keep = list.len().saturating_sub(24);
+            w["presets"] = json!(list[keep..].to_vec());
+        }
+        "wear" => {
+            let Some(p) = n.and_then(|i| w["presets"].get(i)).cloned() else { return false };
+            w["appearance"] = p["appearance"].clone();
+            s["groovyLook"] = p["look"].clone();
+        }
+        "delete" => {
+            let Some(list) = w["presets"].as_array_mut() else { return false };
+            let Some(i) = n.filter(|i| *i < list.len()) else { return false };
+            list.remove(i);
+        }
+        _ => return false,
+    }
+    true
 }
 
 /// Writes a control's value as the web page does. False: nothing changed.
@@ -1804,6 +1924,30 @@ mod tests {
         assert!(matches!(&p.cards[1].rows[1].ctl, Ctl::Button { label, primary: true, .. } if label == "Click again to delete"));
         // Breaks write the web's keys.
         assert!(matches!(&p.cards[2].rows[0].ctl, Ctl::Choice { key, .. } if key == "/breakWater"));
+    }
+
+    #[test]
+    fn the_wardrobe_edits_as_the_web_does() {
+        assert_eq!(check_name("  Mochi   Two "), Ok("Mochi Two".into()));
+        assert_eq!(check_name("  "), Err("Give him a name: one letter at least."));
+        assert_eq!(check_name("A name far too long for him"), Err("20 characters at most."));
+        assert_eq!(check_name("<b>"), Err("Letters, numbers, spaces and simple punctuation only."));
+        assert!(check_name("غروفي").is_ok());
+        let mut s = defaults();
+        s["groovyLook"] = json!("blaze");
+        s["wardrobe"] = json!({ "appearance": { "body": "#fff", "body2": "", "glow": "", "eyes": "", "layers": ["hat_beanie"] } });
+        assert_eq!(get(&s, "/groovyLook"), json!("ember"));
+        assert!(wardrobe_edit(&mut s, "preset", "Cosy"));
+        assert_eq!(s["wardrobe"]["presets"][0]["look"], "ember");
+        assert!(wardrobe_edit(&mut s, "off", ""));
+        assert!(!wardrobe_edit(&mut s, "off", ""), "nothing left to take off");
+        assert!(wardrobe_edit(&mut s, "reset", ""));
+        assert_eq!(s["groovyLook"], "night");
+        assert_eq!(s["wardrobe"]["presets"].as_array().unwrap().len(), 1, "presets are kept");
+        assert!(wardrobe_edit(&mut s, "wear", "0"));
+        assert_eq!(s["wardrobe"]["appearance"]["layers"], json!(["hat_beanie"]));
+        assert!(wardrobe_edit(&mut s, "delete", "0"));
+        assert!(serde_json::from_value::<crate::settings::Settings>(s).is_ok(), "still the settings");
     }
 
     #[test]
