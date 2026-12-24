@@ -118,6 +118,9 @@ pub enum Ctl {
     Field { key: String, value: String, hint: String, secret: bool, stored: bool },
     /// A meter (0..1) and its reading: shown, never pressed.
     Meter { value: f32, label: String },
+    /// A QR code (the phone's pairing): its side in modules and each module, row by row (true:
+    /// dark). Drawn black on white with its quiet zone, never mirrored; shown, never pressed.
+    Qr { side: usize, dark: Vec<bool> },
     None,
 }
 
@@ -1500,11 +1503,39 @@ fn browser(s: &Value, f: &Facts) -> Vec<Card> {
                 row("Send your agents' sessions to Groovy for Android and answer permission requests from the phone. Off by default; it only listens on your local network.", None, Ctl::None),
                 // Its own switch (phone_link_set_enabled starts or stops the server), not a plain setting.
                 Row { name: t("Phone link"), detail: Some(t("Allow on the phone asks for the fingerprint or the screen lock. Deny does not.")), ctl: Ctl::Toggle { key: "phone:on".into(), on: get(s, "/phoneLink") == true } },
-                // The pairing code is a QR picture: the web page shows it.
-                row("Show pairing code", Some("If Windows asks about the firewall, allow Groovy on private networks. The phone and this computer must be on the same Wi-Fi."), button("web:phone", "Show pairing code", false)),
-            ],
+            ]
+            .into_iter()
+            .chain(pairing_rows(s, &f.extra["pairing"]))
+            .collect(),
         },
     ]
+}
+
+/// phone.ts's pairing rows, only when asked for (the code lets a phone in): Show pairing code,
+/// then the QR drawn here, Copy link and Pair again, where the phone connects. `p`: {"side",
+/// "dark", "host", "port", "relay", "copied", "error"} from phone_link's pairing_native.
+fn pairing_rows(s: &Value, p: &Value) -> Vec<Row> {
+    let hint = "If Windows asks about the firewall, allow Groovy on private networks. The phone and this computer must be on the same Wi-Fi.";
+    if get(s, "/phoneLink") != true {
+        return vec![];
+    }
+    let mut rows = vec![];
+    if let Some(e) = p["error"].as_str() {
+        rows.push(Row { name: e.to_string(), detail: None, ctl: Ctl::None });
+    }
+    let (Some(side), Some(dark)) = (p["side"].as_u64(), p["dark"].as_array()) else {
+        rows.push(row("Show pairing code", Some(hint), button("phone:pair", "Show pairing code", false)));
+        return rows;
+    };
+    let dark: Vec<bool> = dark.iter().map(|d| d == true).collect();
+    let address = match p["relay"].as_str() {
+        Some(r) => r.to_string(),
+        None => format!("{}:{}", p["host"].as_str().unwrap_or(""), p["port"]),
+    };
+    rows.push(Row { name: t("In Groovy for Android, scan this code with the camera or paste the link."), detail: Some(tf("The phone connects to {address}", &[("address", &address)])), ctl: Ctl::Qr { side: side as usize, dark } });
+    rows.push(row(if p["copied"] == true { "Copied" } else { "Copy link" }, None, button("phone:copy", "Copy link", false)));
+    rows.push(row("Pair again", Some(hint), button("phone:renew", "Pair again", false)));
+    rows
 }
 
 /// main.ts's INTEGRATIONS: the pill, its name, its keys (secret store key, label, secret), its hint.
@@ -2042,7 +2073,7 @@ pub fn act_of(ctl: &Ctl, pick: Option<usize>) -> Option<Act> {
         }
         Ctl::Button { id, .. } => Some(Act::Press(id.clone())),
         // A field is edited in the window (win.rs), which then sends its Set.
-        Ctl::Field { .. } | Ctl::Meter { .. } | Ctl::None => None,
+        Ctl::Field { .. } | Ctl::Meter { .. } | Ctl::Qr { .. } | Ctl::None => None,
     }
 }
 
@@ -2400,6 +2431,23 @@ mod tests {
         assert!(!rows.iter().any(|r| matches!(&r.ctl, Ctl::Button { id, .. } if id == "tile:remove:mail")), "Groovy's own tiles hide, never go");
         assert!(rows.iter().any(|r| matches!(&r.ctl, Ctl::Button { id, .. } if id == "tile:show:clipboard")));
         *TILE_MENU.lock().unwrap() = None;
+    }
+
+    #[test]
+    fn the_pairing_code_is_a_native_qr() {
+        let mut s = defaults();
+        assert!(pairing_rows(&s, &Value::Null).is_empty(), "nothing while the phone link is off");
+        s["phoneLink"] = json!(true);
+        let ask = pairing_rows(&s, &Value::Null);
+        assert!(matches!(&ask[0].ctl, Ctl::Button { id, .. } if id == "phone:pair"), "only when asked for");
+        let p = json!({ "side": 21, "dark": vec![true; 441], "host": "192.168.1.2", "port": 47821, "relay": null });
+        let rows = pairing_rows(&s, &p);
+        assert!(matches!(&rows[0].ctl, Ctl::Qr { side: 21, dark } if dark.len() == 441));
+        assert_eq!(rows[0].detail.as_deref(), Some("The phone connects to 192.168.1.2:47821"));
+        assert!(rows.iter().any(|r| matches!(&r.ctl, Ctl::Button { id, .. } if id == "phone:renew")));
+        assert!(rows.iter().any(|r| matches!(&r.ctl, Ctl::Button { id, .. } if id == "phone:copy")));
+        let f = Facts { extra: json!({ "pairing": p }), ..Default::default() };
+        assert!(!format!("{:?}", page("browser", &s, &f)).contains("web:phone"), "no hop to the web page");
     }
 
     #[test]

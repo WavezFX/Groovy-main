@@ -21,7 +21,7 @@ mod discovery;
 mod hub;
 #[cfg(test)]
 mod interop;
-mod pairing;
+pub mod pairing;
 mod relay_client;
 mod relay_crypto;
 mod server;
@@ -342,6 +342,25 @@ pub fn phone_link_set_enabled(
     only_settings(&window)?;
     switch(&app, &link, &shared, enabled)?;
     Ok(status_of(&link, enabled))
+}
+
+/// The pairing for the native Settings (in this process, so no window to check): the current
+/// code, or with `renew` a new one that disconnects the phones (phone_link_new_pairing).
+#[cfg(windows)]
+pub fn pairing_native(app: &AppHandle, renew: bool) -> Result<Pairing, String> {
+    let link = app.state::<Lazy>();
+    let running = link.running.lock().unwrap();
+    let r = running.as_ref().ok_or("the phone link is off")?;
+    if renew {
+        renew_pairing(&link.hub, &r.shared.token, &*link.store)?;
+        log::line("phone link: new pairing code, phones disconnected");
+    }
+    let result = pairing_of(&link, r);
+    drop(running);
+    if renew {
+        link.sync_relay();
+    }
+    result
 }
 
 /// The native Settings' switch (it is the Settings window itself): the same start or stop and save.

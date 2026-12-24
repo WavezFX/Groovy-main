@@ -24392,6 +24392,17 @@
    "pt-BR": "Quando",
    "ru": "Когда",
    "id": "Kapan"
+  },
+  "Could not show the pairing code.": {
+   "zh-Hans": "无法显示配对码。",
+   "hi": "पेयरिंग कोड नहीं दिखाया जा सका।",
+   "es": "No se pudo mostrar el código de emparejamiento.",
+   "ar": "تعذّر عرض رمز الاقتران.",
+   "fr": "Impossible d'afficher le code d'appairage.",
+   "bn": "পেয়ারিং কোড দেখানো গেল না।",
+   "pt-BR": "Não foi possível mostrar o código de pareamento.",
+   "ru": "Не удалось показать код сопряжения.",
+   "id": "Kode pemasangan tidak dapat ditampilkan."
   }
  }
 }

@@ -130,6 +130,15 @@ fn percent_encode(s: &str) -> String {
     out
 }
 
+/// The link as a QR code's modules for the native Settings to draw: its side and each module
+/// (row by row, true is dark), the same code as qr_svg's. The quiet zone is the drawer's.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn qr_modules(link: &str) -> Option<(usize, Vec<bool>)> {
+    let code = qrcode::QrCode::new(link.as_bytes()).ok()?;
+    let side = code.width();
+    Some((side, code.to_colors().into_iter().map(|c| c == qrcode::Color::Dark).collect()))
+}
+
 /// The link as a QR code, an SVG the settings window shows.
 pub fn qr_svg(link: &str) -> Option<String> {
     let code = qrcode::QrCode::new(link.as_bytes()).ok()?;
@@ -323,7 +332,15 @@ pub mod tests {
 
     #[test]
     fn the_qr_is_an_svg_of_the_link() {
-        let svg = qr_svg(&pairing_link("192.168.1.20", 47821, &"ab".repeat(32), &"t".repeat(32), "PC")).unwrap();
+        let link = pairing_link("192.168.1.20", 47821, &"ab".repeat(32), &"t".repeat(32), "PC");
+        // The native Settings draws the same code from its modules: a square, its finder patterns' corners dark.
+        let (side, dark) = qr_modules(&link).unwrap();
+        assert!(side >= 21 && dark.len() == side * side);
+        for (x, y) in [(0, 0), (side - 1, 0), (0, side - 1), (6, 6)] {
+            assert!(dark[y * side + x], "finder corner {x},{y}");
+        }
+        assert!(!dark[7 * side + 7], "the finder's white separator");
+        let svg = qr_svg(&link).unwrap();
         assert!(svg.starts_with("<?xml") || svg.contains("<svg"));
         assert!(!svg.contains("script"));
     }

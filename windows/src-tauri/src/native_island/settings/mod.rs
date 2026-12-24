@@ -204,10 +204,31 @@ mod os {
                 }
                 redraw(app);
             }
+            Act::Press(id) if matches!(id.as_str(), "phone:pair" | "phone:renew" | "phone:copy") => {
+                // phone.ts's reveal: the code only when asked for, drawn here as a QR (no web page).
+                if id == "phone:copy" {
+                    let r = crate::phone_link::pairing_native(app, false).and_then(|p| arboard::Clipboard::new().and_then(|mut c| c.set_text(p.link)).map_err(|e| e.to_string()));
+                    extra_put("browser", |v| v["pairing"]["copied"] = serde_json::json!(r.is_ok()));
+                    redraw(app);
+                    return true;
+                }
+                let renew = id == "phone:renew";
+                let pairing = match crate::phone_link::pairing_native(app, renew) {
+                    Ok(p) => match crate::phone_link::pairing::qr_modules(&p.link) {
+                        Some((side, dark)) => serde_json::json!({ "side": side, "dark": dark, "host": p.host, "port": p.port, "relay": p.relay }),
+                        None => serde_json::json!({ "error": t("Could not show the pairing code.") }),
+                    },
+                    Err(e) => serde_json::json!({ "error": e }),
+                };
+                crate::log::line(format!("native settings: pairing code shown natively{}", if renew { " (new)" } else { "" }));
+                extra_put("browser", |v| v["pairing"] = pairing);
+                redraw(app);
+            }
             Act::Set(key, value) if key == "phone:on" => {
                 if let Err(e) = crate::phone_link::set_enabled_native(app, value == true) {
                     crate::log::line(format!("native settings: phone link: {e}"));
                 }
+                extra_put("browser", |v| v["pairing"] = serde_json::Value::Null);
                 redraw(app);
             }
             Act::Press(id) if id.starts_with("task:delete:") => {
@@ -889,6 +910,12 @@ mod os {
             }
             Act::Go(id) => {
                 stale(id);
+                // The pairing code lets a phone in: shown only until the page is left (phone.ts).
+                extra_put("browser", |v| {
+                    if v.is_object() {
+                        v["pairing"] = serde_json::Value::Null;
+                    }
+                });
                 if id == "brains" {
                     *SIGN_OUT.lock().unwrap() = None;
                     read_accounts(app, None);

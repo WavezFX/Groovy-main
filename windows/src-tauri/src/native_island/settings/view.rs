@@ -27,6 +27,8 @@ const CHIP_H: f32 = 26.0;
 const TOGGLE: (f32, f32) = (36.0, 20.0);
 /// A text field's height.
 pub const FIELD_H: f32 = 30.0;
+/// A QR code's white square (logical px): big enough for a phone's camera at arm's length.
+pub const QR_SIDE: f32 = 220.0;
 /// Most a quick settings window grows to before it scrolls.
 const QUICK_MAX_H: f32 = 420.0;
 
@@ -63,6 +65,8 @@ pub enum Fill {
     ChipOn,
     Primary,
     Track(bool),
+    /// A QR code's white square; its modules are the row's (Ctl::Qr), painted over it.
+    Qr,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -109,6 +113,8 @@ pub struct Frame {
     pub content_h: f32,
     /// The items Tab stops at, in order (a choice stops once, at its chosen option).
     pub stops: Vec<usize>,
+    /// Each QR code's item and its modules (side, dark), painted on its white square.
+    pub qr: Vec<(usize, usize, Vec<bool>)>,
 }
 
 impl Frame {
@@ -133,7 +139,7 @@ fn width(text: &mut dyn Text, s: &str, f: Font, k: f32) -> f32 {
 pub fn layout(mode: Mode, page: &Page, nav: &str, text: &mut dyn Text, k: f32, rtl: bool) -> Frame {
     let w = if mode == Mode::Full { W } else { QW };
     let zero = Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 };
-    let mut f = Frame { w, h: 0.0, cards: Vec::new(), items: Vec::new(), words: Vec::new(), view: zero, content_h: 0.0, stops: Vec::new() };
+    let mut f = Frame { w, h: 0.0, cards: Vec::new(), items: Vec::new(), words: Vec::new(), view: zero, content_h: 0.0, stops: Vec::new(), qr: Vec::new() };
     let push = |f: &mut Frame, it: Item| {
         f.items.push(it);
         f.items.len() - 1
@@ -203,6 +209,8 @@ pub fn layout(mode: Mode, page: &Page, nav: &str, text: &mut dyn Text, k: f32, r
                 // A field is as wide as the card, under its words.
                 Ctl::Field { .. } => (inner, vec![]),
                 Ctl::Meter { .. } => (140.0, vec![]),
+                // Under the words, as wide as the card allows (a phone's camera wants it big).
+                Ctl::Qr { .. } => (inner, vec![]),
                 Ctl::None => (0.0, vec![]),
             };
             let below = ctl_w > inner * 0.5;
@@ -267,6 +275,14 @@ pub fn layout(mode: Mode, page: &Page, nav: &str, text: &mut dyn Text, k: f32, r
                     let bar = Rect { w, ..track };
                     push(&mut f, Item { target: Target::Ctl(ci, ri, None), r: bar, rad: 3.0, fill: Some(Fill::Bar), scroll: true, label: String::new() });
                     bottom = bottom.max(track.y + track.h);
+                }
+                Ctl::Qr { .. } => {
+                    let r = Rect { x: x0 + CARD_PAD, y: ty + 6.0, w: QR_SIDE, h: QR_SIDE };
+                    let j = push(&mut f, Item { target: Target::Ctl(ci, ri, None), r, rad: 6.0, fill: Some(Fill::Qr), scroll: true, label: row.name.clone() });
+                    if let Ctl::Qr { side, dark } = &row.ctl {
+                        f.qr.push((j, *side, dark.clone()));
+                    }
+                    bottom = bottom.max(r.y + r.h);
                 }
                 Ctl::Field { value, hint, secret, stored, .. } => {
                     let r = Rect { x: x0 + CARD_PAD, y: ty + 4.0, w: inner, h: FIELD_H };
@@ -401,6 +417,22 @@ pub fn paint(c: &mut Canvas, f: &Frame, look: &Look, k: f32, rtl: bool, scroll: 
                 Some(Fill::Primary) => {
                     c.squircle(r, it.rad * k, it.rad * k, if lit { look.accent.mix(Rgba(1.0, 1.0, 1.0, 1.0), 0.15) } else { look.accent });
                 }
+                Some(Fill::Qr) => {
+                    // Black modules on white, a 4-module quiet zone, whole pixels per module (sharp
+                    // for the camera); never mirrored, even in Arabic (only its place is).
+                    c.squircle(r, it.rad * k, it.rad * k, Rgba(1.0, 1.0, 1.0, 1.0));
+                    if let Some((_, side, dark)) = f.qr.iter().find(|q| q.0 == i) {
+                        let m = (r.w / (*side as f32 + 8.0)).floor().max(1.0);
+                        let ox = (r.x + (r.w - m * *side as f32) / 2.0).round();
+                        let oy = (r.y + (r.h - m * *side as f32) / 2.0).round();
+                        for (n, d) in dark.iter().enumerate() {
+                            if *d {
+                                let (col, row) = ((n % side) as f32, (n / side) as f32);
+                                c.rounded_rect(Rect { x: ox + col * m, y: oy + row * m, w: m, h: m }, 0.0, 0.0, Rgba(0.0, 0.0, 0.0, 1.0));
+                            }
+                        }
+                    }
+                }
                 Some(Fill::Track(on)) => {
                     let track = if on { look.accent } else { Rgba(1.0, 1.0, 1.0, if lit { 0.24 } else { 0.16 }) };
                     c.squircle(r, r.h / 2.0, r.h / 2.0, track);
@@ -504,6 +536,14 @@ pub fn tree(page: &Page, f: &Frame, k: f32, scroll: f32, focus: Option<usize>) -
                     n.set_min_numeric_value(0.0);
                     n.set_max_numeric_value(100.0);
                     n.set_value(label.clone());
+                    n
+                }
+                Ctl::Qr { .. } => {
+                    // A picture named by what to do with it; where it connects is its description.
+                    let mut n = Node::new(Role::Image);
+                    if let Some(d) = &page.cards[ci].rows[ri].detail {
+                        n.set_description(d.clone());
+                    }
                     n
                 }
                 Ctl::Field { value, secret, .. } => {
@@ -639,6 +679,22 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    #[test]
+    fn the_qr_code_is_square_whole_and_never_a_tab_stop() {
+        let mut p = page("about");
+        p.cards.push(model::Card { title: None, rows: vec![model::Row { name: "Scan".into(), detail: Some("The phone connects to x".into()), ctl: Ctl::Qr { side: 25, dark: vec![true; 625] } }] });
+        for rtl in [false, true] {
+            let f = layout(Mode::Full, &p, "general", &mut BoxText { scale: 1.0 }, 1.0, rtl);
+            let (j, side, _) = &f.qr[0];
+            let it = &f.items[*j];
+            assert_eq!((it.r.w, it.r.h, *side), (QR_SIDE, QR_SIDE, 25));
+            assert!(it.r.x >= f.view.x && it.r.x + it.r.w <= f.view.x + f.view.w, "inside the page");
+            assert!(!f.stops.contains(j), "shown, never pressed");
+            // Whole pixels per module, the quiet zone left around it.
+            assert!((QR_SIDE / (25.0 + 8.0)).floor() >= 6.0);
         }
     }
 
