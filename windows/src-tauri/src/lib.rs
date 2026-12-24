@@ -1214,6 +1214,7 @@ fn create_hub_window(app: &AppHandle, page: Option<&str>) {
     // Closed for sitting unused (round 4A item 3): back on the page it was on.
     let remembered = if page.is_none() { hub_idle::take_place() } else { None };
     let url = page_url(&app, "settings.html", hub_query(page.or(remembered.as_deref())).as_deref());
+    log::line(format!("webview: hub built (the web Settings, on {})", page.or(remembered.as_deref()).unwrap_or("home")));
     let _ = std::thread::Builder::new().name("groovy-hub-window".into()).spawn(move || {
         let built = WebviewWindowBuilder::new(&app, HUB_LABEL, url)
             .additional_browser_args(&browser_args())
@@ -1401,7 +1402,7 @@ pub fn show_hub(app: &AppHandle, page: Option<&str>) {
     // Rust UI stage 5: with the native island, Settings is native too (pages
     // not native yet open the web Settings from there).
     #[cfg(windows)]
-    if native_island::active() && page.is_none_or(|p| !matches!(p, "notes" | "insights" | "speechsetup")) {
+    if native_island::active() && page.is_none_or(|p| p != "speechsetup") {
         let handle = app.clone();
         let page = page.map(str::to_string);
         let _ = app.run_on_main_thread(move || {
@@ -2066,6 +2067,7 @@ pub fn run() {
                     // it paints before and behind the page) are both clear, so
                     // nothing dark shows before the page draws the capsules
                     // (the owner's photos, Dec 2026). See island_window_is_clear_from_the_first_frame.
+                    log::line("webview: island built (start, the web island)");
                     WebviewWindowBuilder::from_config(&handle, &conf)?.background_color(ISLAND_BACKGROUND).build()?;
                 }
             }

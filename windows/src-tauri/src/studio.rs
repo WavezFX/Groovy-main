@@ -897,6 +897,7 @@ pub fn show(app: &AppHandle) {
     }
     let app = app.clone();
     let url = crate::page_url(&app, "studio.html", None);
+    crate::log::line("webview: studio built (the Coding Studio)");
     let _ = std::thread::Builder::new().name("groovy-studio-window".into()).spawn(move || {
         match tauri::WebviewWindowBuilder::new(&app, LABEL, url)
             .additional_browser_args(&crate::browser_args())

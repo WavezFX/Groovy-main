@@ -358,6 +358,7 @@ fn ensure_window(app: &AppHandle, d: &Desktop) -> bool {
 }
 
 fn create_window(app: &AppHandle, _mode: DesktopMode) -> Option<WebviewWindow> {
+    crate::log::line("webview: desktop built (Groovy on the desktop)");
     let mut builder = WebviewWindowBuilder::new(app, LABEL, page_url(app))
         .additional_browser_args(&crate::browser_args())
         .title("Groovy")

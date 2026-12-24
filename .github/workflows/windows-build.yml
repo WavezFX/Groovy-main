@@ -310,6 +310,19 @@ jobs:
           if (Test-Path $f) { Get-Content $f } else { "not measured (see the native island step)" }
           exit 0
 
+      # Rust UI stage 6 prep: one run through everything native (home, chat, an
+      # approval card, every native Settings page, the pairing code, the quick
+      # settings) while a watcher records whether any WebView2 process starts,
+      # and why (Groovy's "webview: ... built" lines). The same run types a
+      # made-up key into the masked RichEdit and checks it is stored (read back
+      # from the store) and in no log. Report only: the script fails only with
+      # its own -FailOnWebView flag, which is not passed here.
+      - name: "Native tour (stage 6 prep): does any WebView2 start? and the masked key (report only)"
+        if: always()
+        continue-on-error: true
+        shell: pwsh
+        run: ./scripts/native-tour-test.ps1 -Exe release/test/groovy.exe -OutDir native-island-shots
+
       - name: Upload the native island screenshots
         if: always()
         uses: actions/upload-artifact@v7

@@ -318,6 +318,7 @@ pub fn open_web(app: &AppHandle, since: Instant) {
         return;
     };
     let app = app.clone();
+    crate::log::line("webview: island built (the native island woke the web island)");
     // Built from its own thread, as the Control Centre is (create_hub_window).
     let _ = std::thread::Builder::new().name("groovy-web-island".into()).spawn(move || {
         let built = tauri::WebviewWindowBuilder::from_config(&app, &conf).and_then(|b| b.background_color(crate::ISLAND_BACKGROUND).build());

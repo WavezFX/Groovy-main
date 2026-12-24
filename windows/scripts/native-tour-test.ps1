@@ -1,0 +1,170 @@
+# Rust UI stage 6 prep (docs/plan/RUST_UI_MIGRATION.md section 10): one run with
+# Settings -> Island -> "Native island (preview)" on, through everything native
+# (the ci build's GROOVY_SETTINGS_DEMO=tour: the home, the chat, an approval
+# card, every native Settings page, a tile's menu, the phone's pairing code, the
+# quick settings), while a watcher looks for WebView2 four times a second.
+# It records whether any WebView2 process of Groovy's ever started, when, during
+# which part of the tour, and Groovy's own reason (its "webview: ... built" and
+# "island: waking" log lines).
+#
+# The same run checks the masked RichEdit: the script clicks Dictation's
+# Deepgram key field and types a made-up key; Groovy must say it is kept (read
+# back from the system's store), and the key must appear in no log. Groovy
+# removes it again afterwards.
+#
+# Report only: it never fails unless -FailOnWebView is passed (a flag of this
+# script's own, which the workflow does not pass), and then only when a WebView2
+# process started. Writes stage6-tour.md into -OutDir.
+#   pwsh scripts/native-tour-test.ps1 -Exe release\test\groovy.exe -OutDir native-island-shots [-FailOnWebView]
+param(
+  [Parameter(Mandatory = $true)][string]$Exe,
+  [string]$OutDir = "native-island-shots",
+  [switch]$FailOnWebView
+)
+
+$ErrorActionPreference = "Stop"
+$Exe = (Resolve-Path $Exe).Path
+New-Item -ItemType Directory -Force $OutDir | Out-Null
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type -AssemblyName UIAutomationClient
+Add-Type -AssemblyName UIAutomationTypes
+Add-Type @"
+using System.Runtime.InteropServices;
+public static class TourWin {
+  [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+  [DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint dx, uint dy, uint data, System.UIntPtr extra);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "FindWindowW")] public static extern System.IntPtr FindClass(string cls, System.IntPtr title);
+}
+"@
+[TourWin]::SetProcessDPIAware() | Out-Null
+
+$local = Join-Path $env:LOCALAPPDATA "Groovy"
+$roaming = Join-Path $env:APPDATA "Groovy"
+$log = Join-Path $local "groovy.log"
+$settings = Join-Path $roaming "settings.json"
+$backup = "$settings.tour-test"
+$stageFile = Join-Path $env:TEMP "groovy-tour-stage.txt"
+$seenFile = Join-Path $env:TEMP "groovy-tour-webview.txt"
+
+function Stop-Groovy { Get-Process -Name groovy -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep -Seconds 1 }
+function Count-Log([string]$text) { if (-not (Test-Path $log)) { return 0 }; return @(Select-String -Path $log -SimpleMatch $text -ErrorAction SilentlyContinue).Count }
+function Wait-Log([string]$text, [int]$seconds) {
+  $deadline = (Get-Date).AddSeconds($seconds)
+  while ((Get-Date) -lt $deadline) { if ((Count-Log $text) -ge 1) { return $true }; Start-Sleep -Milliseconds 300 }
+  return $false
+}
+function Stage([string]$name) { Set-Content -Path $stageFile -Value $name -Encoding utf8 }
+
+$result = "not run"
+$exitCode = 0
+Stop-Groovy
+$had = Test-Path $settings
+if ($had) { Copy-Item $settings $backup -Force }
+$watcher = $null
+try {
+  New-Item -ItemType Directory -Force $roaming | Out-Null
+  $s = @{}
+  if ($had) { $s = Get-Content $settings -Raw | ConvertFrom-Json -AsHashtable }
+  $s["nativeIsland"] = $true
+  $s | ConvertTo-Json -Depth 40 | Set-Content -Path $settings -Encoding utf8
+  Remove-Item $log, $seenFile -Force -ErrorAction SilentlyContinue
+  Stage "start"
+
+  # The watcher: every WebView2 process whose command line names groovy.exe (WebView2 passes
+  # --webview-exe-name to each of its processes) or whose parent is groovy.exe, with the tour's
+  # part at the moment it was first seen.
+  $watcher = Start-ThreadJob -ArgumentList $stageFile, $seenFile -ScriptBlock {
+    param($stageFile, $seenFile)
+    $known = @{}
+    while ($true) {
+      $groovy = @(Get-CimInstance Win32_Process -Filter "Name='groovy.exe'" -ErrorAction SilentlyContinue | ForEach-Object { [int]$_.ProcessId })
+      foreach ($p in @(Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe'" -ErrorAction SilentlyContinue)) {
+        $ours = ($groovy -contains [int]$p.ParentProcessId) -or ("$($p.CommandLine)" -like "*webview-exe-name=groovy.exe*")
+        if ($ours -and -not $known.ContainsKey([int]$p.ProcessId)) {
+          $known[[int]$p.ProcessId] = $true
+          $stage = (Get-Content $stageFile -ErrorAction SilentlyContinue | Select-Object -First 1)
+          $type = if ("$($p.CommandLine)" -match "--type=([a-z-]+)") { $Matches[1] } else { "browser" }
+          Add-Content -Path $seenFile -Value ("{0:HH:mm:ss.fff} pid {1} ({2}) during '{3}'" -f (Get-Date), $p.ProcessId, $type, $stage)
+        }
+      }
+      Start-Sleep -Milliseconds 250
+    }
+  }
+
+  $env:GROOVY_SLEEP_TEST = "1"
+  $env:GROOVY_SETTINGS_DEMO = "tour"
+  $proc = Start-Process -FilePath $Exe -PassThru
+  Remove-Item Env:GROOVY_SLEEP_TEST; Remove-Item Env:GROOVY_SETTINGS_DEMO -ErrorAction SilentlyContinue
+  $on = Wait-Log "native island: on" 40
+  Write-Host "native island on: $on"
+  foreach ($part in @("home", "chat", "approval", "island", "general", "sounds", "about", "speaking", "listening", "brains", "permissions", "skills", "memory", "system", "wardrobe", "accounts", "reminders", "browser", "dictation", "snippets", "styles", "notes", "insights", "pairing", "quick")) {
+    Stage "before $part"
+    $seen = Wait-Log "native tour: $part" 40
+    Stage "after $part"
+    if (-not $seen) { Write-Host "tour: '$part' not seen in 40 s" }
+  }
+
+  # The masked RichEdit: Dictation's Deepgram key, clicked where the screen reader says it is.
+  Stage "secret"
+  $secretRow = "not run"
+  if (Wait-Log "native tour: secret ready" 30) {
+    Start-Sleep -Milliseconds 800
+    $h = [TourWin]::FindClass("GroovyNativeSettings", [System.IntPtr]::Zero)
+    $field = $null
+    if ($h -ne [System.IntPtr]::Zero) {
+      $el = [System.Windows.Automation.AutomationElement]::FromHandle($h)
+      $cond = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::IsPasswordProperty, $true)
+      $field = $el.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $cond)
+    }
+    if ($null -eq $field) {
+      $secretRow = "the masked field was not found by UI Automation"
+    } else {
+      $b = $field.Current.BoundingRectangle
+      [System.Windows.Forms.Cursor]::Position = New-Object System.Drawing.Point ([int]($b.X + $b.Width / 2)), ([int]($b.Y + $b.Height / 2))
+      Start-Sleep -Milliseconds 300
+      [TourWin]::mouse_event(0x0002, 0, 0, 0, [System.UIntPtr]::Zero)
+      [TourWin]::mouse_event(0x0004, 0, 0, 0, [System.UIntPtr]::Zero)
+      Start-Sleep -Milliseconds 800
+      # A made-up key, new each run: it must be kept and logged nowhere.
+      $key = "ci-test-" + [guid]::NewGuid().ToString("N").Substring(0, 16)
+      [System.Windows.Forms.SendKeys]::SendWait($key)
+      Start-Sleep -Milliseconds 300
+      [System.Windows.Forms.SendKeys]::SendWait("{ENTER}")
+      $stored = Wait-Log "native settings: deepgram-api-key stored (read back: true)" 15
+      $kept = Wait-Log "native tour: secret kept: true" 50
+      $removed = Wait-Log "native tour: secret removed: true" 10
+      Start-Sleep -Seconds 1
+      $leaked = @(Get-ChildItem -Path $local, $roaming -Recurse -File -Include *.log, *.txt, *.json -ErrorAction SilentlyContinue | Select-String -SimpleMatch $key -ErrorAction SilentlyContinue).Count
+      $secretRow = "typed into the masked RichEdit: stored and read back from the store: $stored; kept: $kept; removed after: $removed; found in Groovy's logs or files: $leaked time(s)"
+    }
+  } else {
+    $secretRow = "the tour never reached the key field"
+  }
+  Stage "end"
+  Wait-Log "native tour: done" 30 | Out-Null
+  Start-Sleep -Seconds 2
+  Stop-Groovy
+
+  $seenLines = @()
+  if (Test-Path $seenFile) { $seenLines = @(Get-Content $seenFile) }
+  $why = @()
+  if (Test-Path $log) { $why = @(Select-String -Path $log -Pattern "webview: |island: waking|native home: opens the web|opens the web Settings" | ForEach-Object { $_.Line }) }
+  $result = if ($seenLines.Count -eq 0) { "no WebView2 process started" } else { "$($seenLines.Count) WebView2 process(es) started" }
+  $md = @("| Stage 6 prep: a native tour | |", "|---|---|", "| WebView2 during the tour | $result |", "| masked key | $secretRow |")
+  foreach ($l in $seenLines) { $md += "| started | $l |" }
+  foreach ($l in $why) { $md += "| Groovy's reason | $l |" }
+  $md | Set-Content -Path (Join-Path $OutDir "stage6-tour.md") -Encoding utf8
+  $md | ForEach-Object { Write-Host $_ }
+  if (Test-Path $log) { Select-String -Path $log -Pattern "native tour|native settings: .* stored" | Select-Object -First 50 | ForEach-Object { "log: " + $_.Line } | Write-Host }
+  if ($FailOnWebView -and $seenLines.Count -gt 0) { $exitCode = 1 }
+}
+catch {
+  Write-Host "the tour stopped: $($_.Exception.Message)"
+}
+finally {
+  if ($null -ne $watcher) { Stop-Job $watcher -ErrorAction SilentlyContinue; Remove-Job $watcher -Force -ErrorAction SilentlyContinue }
+  Stop-Groovy
+  if ($had) { Move-Item $backup $settings -Force } else { Remove-Item $settings -Force -ErrorAction SilentlyContinue }
+  Remove-Item $stageFile, $seenFile -Force -ErrorAction SilentlyContinue
+}
+exit $exitCode

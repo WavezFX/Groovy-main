@@ -1138,7 +1138,8 @@ mod os {
                 let text = value.as_str().unwrap_or("").to_string();
                 drop(value);
                 match crate::secret_set(app.clone(), id.clone(), text) {
-                    Ok(()) => crate::log::line(format!("native settings: {id} stored")),
+                    // Read back from the store: whether it is kept, never what it is.
+                    Ok(()) => crate::log::line(format!("native settings: {id} stored (read back: {})", crate::secrets::present(&id))),
                     Err(e) => crate::log::line(format!("native settings: {id} not stored: {e}")),
                 }
                 redraw(app);
@@ -1444,6 +1445,95 @@ mod os {
 
     // ── CI ───────────────────────────────────────────────────────────────────
 
+    /// CI (GROOVY_SETTINGS_DEMO=tour, stage 6's check): everything native in one run, so the
+    /// script can watch for any WebView2 process: the home, the chat, an approval card (and the
+    /// turn's end taking it down), every native Settings page with a tile's menu and the call
+    /// options, the phone's pairing code, the quick settings; then a masked key typed by the
+    /// script into the RichEdit (Dictation's Deepgram key), read back from the store and removed.
+    #[cfg(feature = "ci")]
+    fn tour(app: &AppHandle) {
+        use tauri::Emitter;
+        let main = |f: Box<dyn FnOnce(&AppHandle) + Send>| {
+            let a = app.clone();
+            let _ = app.run_on_main_thread(move || f(&a));
+        };
+        let say = |what: &str| crate::log::line(format!("native tour: {what}"));
+        let wait = |ms: u64| std::thread::sleep(std::time::Duration::from_millis(ms));
+        let spot = |a: &AppHandle| crate::island::native_spot(a).map(|((cx, cy), _, k)| ((cx - 220.0 * k) as i32, (cy + 30.0 * k) as i32, k as f32));
+        main(Box::new(|a| {
+            crate::native_island::home::show(a);
+        }));
+        wait(3000);
+        say("home");
+        main(Box::new(move |a| {
+            crate::native_island::home::close();
+            if let Some((x, y, k)) = spot(a) {
+                crate::native_island::chat::open(a, (x, y), k);
+            }
+        }));
+        wait(3000);
+        say("chat");
+        main(Box::new(|_| crate::native_island::chat::close()));
+        let _ = app.emit("hook", serde_json::json!({ "hook_event_name": "PermissionRequest", "request_id": "ci-tour", "session_id": "ci-tour", "cwd": "C:\\Users\\me\\groovy", "tool_name": "Bash", "tool_input": { "command": "npm test" } }));
+        wait(3000);
+        say("approval");
+        let _ = app.emit("hook", serde_json::json!({ "hook_event_name": "Stop", "session_id": "ci-tour" }));
+        wait(1500);
+        main(Box::new(|a| {
+            open(a, Some("island"));
+        }));
+        wait(2500);
+        main(Box::new(|a| on_act(a, Act::Press("tile:more:music".into()))));
+        wait(1200);
+        say("island");
+        for page in ["general", "sounds", "about", "speaking", "listening", "brains", "permissions", "skills", "memory", "system", "wardrobe", "accounts", "reminders", "browser", "dictation", "snippets", "styles", "notes", "insights"] {
+            main(Box::new(move |a| on_act(a, Act::Go(page))));
+            wait(1500);
+            say(page);
+        }
+        main(Box::new(|a| {
+            on_act(a, Act::Go("browser"));
+            on_act(a, Act::Set("phone:on".into(), serde_json::json!(true)));
+            on_act(a, Act::Press("phone:pair".into()));
+        }));
+        wait(2500);
+        say("pairing");
+        main(Box::new(|a| on_act(a, Act::Set("phone:on".into(), serde_json::json!(false)))));
+        main(Box::new(move |a| {
+            win::close();
+            if let Some((x, y, k)) = spot(a) {
+                quick(a, (x + (220.0 * k) as i32 - (view::QW * k / 2.0) as i32, y), k);
+            }
+        }));
+        wait(2000);
+        say("quick");
+        // The masked key: the script clicks the field and types it; only whether it is kept is logged.
+        main(Box::new(|a| {
+            win::close();
+            open(a, Some("dictation"));
+        }));
+        wait(2000);
+        const KEY: &str = "deepgram-api-key";
+        let before = crate::secrets::present(KEY);
+        say(&format!("secret ready (kept before: {before})"));
+        let mut kept = false;
+        for _ in 0..90 {
+            wait(500);
+            if crate::secrets::present(KEY) {
+                kept = true;
+                break;
+            }
+        }
+        say(&format!("secret kept: {kept}"));
+        if kept && !before {
+            let removed = crate::secret_set(app.clone(), KEY.into(), String::new()).is_ok() && !crate::secrets::present(KEY);
+            say(&format!("secret removed: {removed}"));
+        }
+        main(Box::new(|_| win::close()));
+        wait(1000);
+        say("done");
+    }
+
     /// CI only (the `ci` feature): GROOVY_SETTINGS_DEMO=native opens the native
     /// Settings 8 s after start and shows each page in turn (a "native settings
     /// demo: <page>" line when it is drawn, 4 s each, for the screenshots), sets
@@ -1469,12 +1559,16 @@ mod os {
             if !crate::native_island::active() {
                 return;
             }
+            if mode == "tour" {
+                tour(&app);
+                return;
+            }
             main(&app, Box::new(|a| {
                 open(a, Some("island"));
             }));
             std::thread::sleep(std::time::Duration::from_secs(3));
             say("island");
-            for page in ["general", "sounds", "about", "speaking", "listening", "brains", "permissions", "skills", "memory", "system", "wardrobe", "accounts", "reminders", "browser", "dictation"] {
+            for page in ["general", "sounds", "about", "speaking", "listening", "brains", "permissions", "skills", "memory", "system", "wardrobe", "accounts", "reminders", "browser", "dictation", "snippets", "styles", "notes", "insights"] {
                 std::thread::sleep(std::time::Duration::from_secs(4));
                 main(&app, Box::new(move |a| on_act(a, Act::Go(page))));
                 std::thread::sleep(std::time::Duration::from_millis(800));
