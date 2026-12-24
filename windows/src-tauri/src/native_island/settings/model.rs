@@ -293,8 +293,108 @@ fn island(s: &Value) -> Vec<Card> {
                 ),
             ],
         },
-        Card { title: Some(t("Tiles")), rows: vec![row("Tiles", None, button("web:island", "Edit", false)), row("Accounts", None, button("web:accounts", "Edit", false))] },
+        Card { title: Some(t("Tiles")), rows: layout_rows(s) },
     ]
+}
+
+// ── Layouts (core/tiles.ts: applyPreset, resetPreset, presetEdited) ──────────
+// Developer, Everyday and Custom each keep their own tiles; switching never
+// overwrites another, and Custom is only changed by the user.
+
+fn preset_tiles(name: &str) -> Value {
+    let t = |kind: &str, size: &str| json!({ "id": kind, "kind": kind, "target": "", "label": "", "size": size });
+    if name == "everyday" {
+        json!([t("mail", "expanded"), t("music", "compact"), t("reminders", "compact"), t("system", "compact")])
+    } else {
+        json!([t("agents", "expanded"), t("music", "compact"), t("system", "compact")])
+    }
+}
+
+/// islandTiles as parseTiles reads it: its preset, the tiles on the island and each layout's saved list.
+fn tiles_now(raw: &Value) -> (String, Value, serde_json::Map<String, Value>) {
+    let preset = raw["preset"].as_str().filter(|p| ["developer", "everyday", "custom"].contains(p)).unwrap_or("developer").to_string();
+    let mut saved: serde_json::Map<String, Value> = raw["saved"].as_object().map(|m| m.iter().filter(|(_, v)| v.is_array()).map(|(k, v)| (k.clone(), v.clone())).collect()).unwrap_or_default();
+    let tiles = if raw["tiles"].is_array() {
+        // Settings from before `saved`: the list on the island is that layout's own.
+        if !raw["saved"].is_object() {
+            saved.insert(preset.clone(), raw["tiles"].clone());
+        }
+        raw["tiles"].clone()
+    } else {
+        saved.get(&preset).cloned().unwrap_or_else(|| preset_tiles(&preset))
+    };
+    (preset, tiles, saved)
+}
+
+/// applyPreset: the layout left is kept as it is, the one chosen comes back as it was left.
+pub fn apply_preset(raw: &Value, to: &str) -> Value {
+    let (preset, tiles, mut saved) = tiles_now(raw);
+    let mut out = raw.clone();
+    if to == preset {
+        return out;
+    }
+    saved.insert(preset, tiles.clone());
+    let next = saved.get(to).cloned().unwrap_or_else(|| if to == "custom" { tiles } else { preset_tiles(to) });
+    saved.insert(to.to_string(), next.clone());
+    out["preset"] = json!(to);
+    out["tiles"] = next;
+    out["saved"] = Value::Object(saved);
+    out
+}
+
+/// resetPreset: Developer or Everyday back to Groovy's own tiles (Custom is never reset).
+pub fn reset_preset(raw: &Value, which: &str) -> Value {
+    let (preset, _, mut saved) = tiles_now(raw);
+    let mut out = raw.clone();
+    let own = preset_tiles(which);
+    saved.insert(which.to_string(), own.clone());
+    if preset == which {
+        out["tiles"] = own;
+    }
+    out["saved"] = Value::Object(saved);
+    out
+}
+
+/// presetEdited: differs from Groovy's own, service tiles (and Music) left out.
+pub fn preset_edited(raw: &Value, which: &str) -> bool {
+    let (preset, tiles, saved) = tiles_now(raw);
+    let list = if preset == which { Some(tiles) } else { saved.get(which).cloned() };
+    let Some(list) = list else { return false };
+    let key = |v: &Value| {
+        v.as_array()
+            .into_iter()
+            .flatten()
+            .filter(|x| x["kind"] != "service" && x["kind"] != "music")
+            .map(|x| format!("{}|{}|{}", x["id"].as_str().unwrap_or(""), x["size"].as_str().unwrap_or("compact"), x["label"].as_str().unwrap_or("")))
+            .collect::<Vec<_>>()
+            .join(",")
+    };
+    key(&list) != key(&preset_tiles(which))
+}
+
+fn layout_rows(s: &Value) -> Vec<Row> {
+    let raw = &s["islandTiles"];
+    let (preset, _, _) = tiles_now(raw);
+    let mut rows = vec![row(
+        "Layout",
+        Some("Each layout keeps its own tiles. Switching never changes the others, and Custom is only ever changed by you."),
+        Ctl::Choice {
+            key: "layout".into(),
+            options: opts(&[("developer", "Developer"), ("everyday", "Everyday"), ("custom", "Custom")]),
+            at: ["developer", "everyday", "custom"].iter().position(|p| *p == preset).unwrap_or(0),
+        },
+    )];
+    if preset != "custom" && preset_edited(raw, &preset) {
+        let name = t(if preset == "everyday" { "Everyday" } else { "Developer" });
+        rows.push(Row {
+            name: t("Put {name} back to Groovy's own tiles? Your Custom layout isn't touched.").replace("{name}", &name),
+            detail: None,
+            ctl: Ctl::Button { id: format!("layout-reset:{preset}"), label: tf("Reset to Groovy's {name}", &[("name", &name)]), primary: false },
+        });
+    }
+    rows.push(row("Tap to show or hide · drag to reorder · this is the island's order", None, button("web:island", "Edit", false)));
+    rows.push(row("Accounts", None, button("web:accounts", "Edit", false)));
+    rows
 }
 
 /// Settings → App → General (settings/main.ts's generalSection, screenRows, languageRow): privacy and startup.
@@ -855,6 +955,7 @@ pub fn get(s: &Value, key: &str) -> Value {
         "/assistant/switchOnLimit" => json!(s["assistant"]["switchOnLimit"] != false),
         "/chatProvider" => json!(s["chatProvider"].as_str().filter(|p| ["anthropic", "google", "openai", "openrouter"].contains(p)).unwrap_or("llamacpp")),
         "/assistant/jobBrains/writing" | "/assistant/jobBrains/commands" => json!(s.pointer(key).and_then(Value::as_str).unwrap_or("auto")),
+        "layout" => json!(tiles_now(&s["islandTiles"]).0),
         "/autoCloseInterval" => json!(nearest_close(s["autoCloseInterval"].as_f64().unwrap_or(0.0))),
         // Defaults as the web reads them (`!== false`).
         "/keepVisible" | "/quietDuringGames" | "/openOnHover" => json!(s.pointer(key).and_then(Value::as_bool) != Some(false)),
@@ -885,6 +986,14 @@ pub fn set(s: &mut Value, key: &str, v: Value) -> bool {
             }
         }
         "volume" => s["soundVolume"] = v,
+        "layout" => {
+            let next = apply_preset(&s["islandTiles"], v.as_str().unwrap_or("developer"));
+            s["islandTiles"] = next;
+        }
+        "layout-reset" => {
+            let next = reset_preset(&s["islandTiles"], v.as_str().unwrap_or("developer"));
+            s["islandTiles"] = next;
+        }
         // The Auto order's Move up (brains.ts: past the hidden ones; all are shown here).
         "brainOrder:up" => {
             let order = auto_order(&saved_order(s));
@@ -1156,6 +1265,28 @@ mod tests {
         f.skills["remove"] = json!("pdf");
         let p = page("skills", &s, &f).unwrap();
         assert!(matches!(&p.cards[1].rows[0].ctl, Ctl::Button { label, primary: true, .. } if label == "Remove pdf?"));
+    }
+
+    #[test]
+    fn layouts_never_overwrite_each_other() {
+        let mut s = defaults();
+        let mine = json!([{ "id": "site:https://github.com", "kind": "site", "target": "https://github.com", "label": "GitHub", "size": "compact" }]);
+        s["islandTiles"] = json!({ "preset": "developer", "tiles": mine.clone(), "saved": { "developer": mine.clone() } });
+        assert!(preset_edited(&s["islandTiles"], "developer"));
+        assert!(set(&mut s, "layout", json!("everyday")));
+        assert_eq!(s["islandTiles"]["tiles"], preset_tiles("everyday"));
+        assert!(set(&mut s, "layout", json!("custom")));
+        assert_eq!(s["islandTiles"]["tiles"], preset_tiles("everyday"), "Custom starts as a copy of the layout left");
+        assert!(set(&mut s, "layout", json!("developer")));
+        assert_eq!(s["islandTiles"]["tiles"], mine, "Developer comes back as it was left");
+        // The Rust island reads the same tiles.
+        let ids: Vec<_> = crate::native_island::home::model::tiles_of(&s["islandTiles"]).into_iter().map(|t| t.id).collect();
+        assert_eq!(ids, ["site:https://github.com"]);
+        assert!(set(&mut s, "layout-reset", json!("developer")));
+        assert_eq!(s["islandTiles"]["tiles"], preset_tiles("developer"));
+        assert!(!preset_edited(&s["islandTiles"], "developer"));
+        assert_eq!(s["islandTiles"]["saved"]["everyday"], preset_tiles("everyday"));
+        let _: Settings = serde_json::from_value(s).unwrap();
     }
 
     #[test]

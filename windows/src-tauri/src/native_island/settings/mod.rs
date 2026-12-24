@@ -347,7 +347,9 @@ mod os {
                     redraw(app);
                 }
                 other => {
-                    if let Some(name) = other.strip_prefix("skill-remove:") {
+                    if let Some(which) = other.strip_prefix("layout-reset:") {
+                        on_act(app, Act::Set("layout-reset".into(), serde_json::json!(which)));
+                    } else if let Some(name) = other.strip_prefix("skill-remove:") {
                         let sure = skills_state()["remove"] == name;
                         let name = name.to_string();
                         skills_put(|v| v["remove"] = if sure { serde_json::Value::Null } else { serde_json::json!(name.clone()) });
