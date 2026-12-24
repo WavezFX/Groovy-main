@@ -2036,6 +2036,9 @@ pub fn run() {
             // it (`--native-island`, docs/plan/NATIVE_ISLAND.md): then the web
             // island is built only when the pill is clicked.
             let native = native_island::requested(&handle) && native_island::start(&handle);
+            // CI: the sheets' events (an approval) for the web island too, its MB beside the native card's.
+            #[cfg(all(windows, feature = "ci"))]
+            native_island::sheet::ci_demo(&handle);
             if !native {
                 if let Some(conf) = app.config().app.windows.iter().find(|w| w.label == island::WINDOW_LABEL).cloned() {
                     // Transparent from its first frame: the window's own

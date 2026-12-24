@@ -19,6 +19,8 @@ pub mod win;
 
 #[cfg(windows)]
 pub use os::{close_for_web, hand_to_web, notice, reopen, start};
+#[cfg(all(windows, feature = "ci"))]
+pub use os::ci_demo;
 
 #[cfg(windows)]
 mod os {
@@ -151,8 +153,6 @@ mod os {
                 crate::log::line("native island: files can be dropped on the pill".to_string());
             }
         }
-        #[cfg(feature = "ci")]
-        ci_demo(app);
     }
 
     // ── Approvals ────────────────────────────────────────────────────────────
@@ -504,10 +504,14 @@ mod os {
     /// after start, the way the real event would: "approval" and "question" (a hook
     /// event as pipe.rs emits it), "notice" (a notice with its button), "drop" (files
     /// over the pill, then one dropped).
+    /// Called at start whether the native island runs or not: with the web island, only "approval".
     #[cfg(feature = "ci")]
-    fn ci_demo(app: &AppHandle) {
+    pub fn ci_demo(app: &AppHandle) {
         use tauri::Emitter;
         let Ok(mode) = std::env::var("GROOVY_SHEET_DEMO") else { return };
+        if !crate::native_island::active() && mode != "approval" {
+            return;
+        }
         let app = app.clone();
         let _ = std::thread::Builder::new().name("groovy-sheet-demo".into()).spawn(move || {
             std::thread::sleep(Duration::from_secs(8));

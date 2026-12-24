@@ -9,6 +9,9 @@
 #   2-card.png    the Mail tile grown into its native card
 #   3-web-mail.png    the card's Open: the web island built and opened on its full card
 #   4-back.png    folded: 1.5 s later the web island is destroyed, the pill back
+#   8-approval.png, 8-approval-ar.png, 8-question.png, 8-notice.png, 8-drop.png, 8-drop-choose.png
+#                 stage 4's sheets under the pill (the ci build's GROOVY_SHEET_DEMO), Arabic mirrored;
+#                 8-web-approval.png the web island's card, for its MB
 #
 # Prints one table: total private working set (all of Groovy's processes, as
 # docs/GROOVY_SPEC.md section 8 counts) at 30 s and at 120 s (no growth at
@@ -364,6 +367,83 @@ try {
     }
     Stop-Groovy
   }
+
+  # Stage 4, the rest: the sheets under the pill. The ci build's GROOVY_SHEET_DEMO sends, 8 s after
+  # start, what the real event would: an agent's permission request or question (a hook event as
+  # pipe.rs emits it), a notice with its button, files dragged over the pill and one dropped.
+  # "web-approval": the same request with the native island off, the web island's card (its MB).
+  function Get-Sheet {
+    $h = [NativeWin]::FindWindowW("GroovyNativeSheet", "Groovy")
+    $r = New-Object NativeWin+RECT
+    if ($h -ne [System.IntPtr]::Zero) { [NativeWin]::GetWindowRect($h, [ref]$r) | Out-Null }
+    return @{ handle = $h; rect = $r }
+  }
+  function Uia-Invoke($h, [string]$name) {
+    try {
+      $el = [System.Windows.Automation.AutomationElement]::FromHandle($h)
+      $cond = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, $name)
+      $b = $el.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $cond)
+      if ($b) { $b.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke(); return $true }
+    } catch { Write-Host "UI Automation: $($_.Exception.Message)" }
+    return $false
+  }
+  $lang = $s["language"]
+  $sheetRows = @()
+  foreach ($mode in @("approval", "approval-ar", "question", "notice", "drop", "web-approval")) {
+    Remove-Item $log -Force -ErrorAction SilentlyContinue
+    if ($mode -eq "approval-ar") { $s["language"] = "ar" } elseif ($null -ne $lang) { $s["language"] = $lang } else { $s.Remove("language") }
+    $s["nativeIsland"] = ($mode -ne "web-approval")
+    $s | ConvertTo-Json -Depth 40 | Set-Content -Path $settings -Encoding utf8
+    $env:GROOVY_SLEEP_TEST = "1"
+    $env:GROOVY_SHEET_DEMO = ($mode -replace "-ar$", "" -replace "^web-", "")
+    $proc = Start-Process -FilePath $Exe -PassThru
+    Remove-Item Env:GROOVY_SLEEP_TEST; Remove-Item Env:GROOVY_SHEET_DEMO -ErrorAction SilentlyContinue
+    if ($mode -eq "web-approval") {
+      Start-Sleep -Seconds 16
+      $mbWebCard, $nWebCard = Get-Mb $proc.Id
+      Shot "8-web-approval.png" @{ Left = $screen.Width / 2 - 360; Top = 0; Right = $screen.Width / 2 + 360; Bottom = 360 }
+      $rows += "| web island's approval card, for comparison (report only) | $mbWebCard ($nWebCard proc) | | |"
+      $sheetRows += "| web island's approval card (native island off) | $mbWebCard | $nWebCard |"
+      Stop-Groovy
+      continue
+    }
+    Wait-Log "native island: on" 1 40 | Out-Null
+    $what = @{ "approval" = "approval shown"; "approval-ar" = "approval shown"; "question" = "question shown"; "notice" = "notice shown"; "drop" = "drop panel shown" }[$mode]
+    $shown = Wait-Log "native sheet: $what" 1 30
+    Start-Sleep -Seconds 2
+    $sh = Get-Sheet; $p = Get-Pill
+    $box = @{ Left = [math]::Min($sh.rect.Left, $p.rect.Left); Top = [math]::Min($sh.rect.Top, $p.rect.Top); Right = [math]::Max($sh.rect.Right, $p.rect.Right); Bottom = [math]::Max($sh.rect.Bottom, $p.rect.Bottom) }
+    $mbSheet, $nSheet = Get-Mb $proc.Id
+    Shot "8-$mode.png" $box
+    Write-Host "native sheet ($mode, $shown): UI Automation: $(Uia-Names $sh.handle)"
+    $rows += "| native $mode sheet ($shown; report only) | $mbSheet ($nSheet proc) | | |"
+    $sheetRows += "| native $mode sheet (shown: $shown) | $mbSheet | $nSheet |"
+    if ($mode -eq "approval") {
+      # Allow, as a screen reader would press it: the decision goes to pipe.rs (no relay waits on CI: logged).
+      $pressed = Uia-Invoke $sh.handle "Allow"
+      $decided = Wait-Log "decision id=ci-1 allow" 1 10
+      $gone = Wait-Log "native sheet: approval closed" 1 10
+      Write-Host "Allow pressed: $pressed; decided: $decided; card gone: $gone; web island built: $(Count-Log 'native island: web island built')"
+    } elseif ($mode -eq "question") {
+      # The first question's "Preview", then the second's two options and Done.
+      Uia-Invoke $sh.handle "Preview" | Out-Null
+      Start-Sleep -Seconds 1
+      Shot "8-question-2.png" $box
+      $answered = (Uia-Invoke (Get-Sheet).handle "Discord") -and (Uia-Invoke (Get-Sheet).handle "Done")
+      $decided = Wait-Log "answered a question" 1 10
+      Write-Host "question answered: $answered, $decided"
+    } elseif ($mode -eq "drop") {
+      $chose = Wait-Log "native sheet: dropped file shown" 1 30
+      Start-Sleep -Seconds 1
+      $sh = Get-Sheet
+      Shot "8-drop-choose.png" @{ Left = [math]::Min($sh.rect.Left, $p.rect.Left); Top = [math]::Min($sh.rect.Top, $p.rect.Top); Right = [math]::Max($sh.rect.Right, $p.rect.Right); Bottom = [math]::Max($sh.rect.Bottom, $p.rect.Bottom) }
+      Write-Host "dropped file: $chose; UI Automation: $(Uia-Names $sh.handle)"
+    }
+    if (Test-Path $log) { Select-String -Path $log -Pattern "native sheet|decision id|decline id|files can|dropped" | Select-Object -First 20 | ForEach-Object { "log: " + $_.Line } | Write-Host }
+    Stop-Groovy
+  }
+  # For the workflow's report-only memory step.
+  (@("| Stage 4 sheets | MB | processes |", "|---|---|---|") + $sheetRows) | Set-Content -Path (Join-Path $OutDir "stage4-memory.md") -Encoding utf8
 }
 finally {
   Stop-Groovy

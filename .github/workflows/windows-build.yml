@@ -288,6 +288,17 @@ jobs:
         shell: pwsh
         run: ./scripts/native-island-test.ps1 -Exe release/test/groovy.exe -OutDir native-island-shots
 
+      # Rust UI stage 4: the native approval, question, notice and drop sheets
+      # beside the web island's approval card, as the step above measured them.
+      # Report only: it prints the table and never fails.
+      - name: "Native sheets (stage 4): MB beside the web island's card (report only)"
+        if: always()
+        shell: pwsh
+        run: |
+          $f = "native-island-shots/stage4-memory.md"
+          if (Test-Path $f) { Get-Content $f } else { "not measured (see the step above)" }
+          exit 0
+
       - name: Upload the native island screenshots
         if: always()
         uses: actions/upload-artifact@v7
