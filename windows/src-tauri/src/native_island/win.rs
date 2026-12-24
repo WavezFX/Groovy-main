@@ -212,6 +212,13 @@ pub(super) unsafe fn per_pixel_alpha(hwnd: HWND) {
     let bb = BlurBehind { flags: 1 | 2, enable: BOOL(1), region: empty, transition_on_maximized: BOOL(0) };
     f(hwnd, &bb);
     let _ = DeleteObject(HGDIOBJ(empty.0));
+    // Windows 11 rounds and shadows some windows itself: none here, the region is the shape
+    // (DWMWA_WINDOW_CORNER_PREFERENCE = DWMWCP_DONOTROUND; ignored before build 22000).
+    if let Some(set) = GetProcAddress(dwm, cstr!("DwmSetWindowAttribute")) {
+        let set: unsafe extern "system" fn(HWND, u32, *const core::ffi::c_void, u32) -> i32 = std::mem::transmute(set);
+        let none: u32 = 1;
+        set(hwnd, 33, &none as *const u32 as *const _, 4);
+    }
 }
 
 /// Windows' "Animation effects" (Settings → Accessibility → Visual effects): off means still.
@@ -687,6 +694,14 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
         WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
         // The pixels are ours: no background erase (it would flash), a repaint is one copy.
         WM_ERASEBKGND => return LRESULT(1),
+        // Windows' blur filled the window's corners (glass.rs): our own glass from now on.
+        crate::glass::NATIVE_GLASS_OFF => {
+            with(|s| {
+                s.blur = false;
+                render(s);
+            });
+            return LRESULT(0);
+        }
         WM_PAINT => {
             let mut ps = PAINTSTRUCT::default();
             let dc = BeginPaint(hwnd, &mut ps);

@@ -284,6 +284,14 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
     let mut input: Option<Input> = None;
     match msg {
         WM_ERASEBKGND => return LRESULT(1),
+        // Windows' blur filled the window's corners (glass.rs): our own glass from now on.
+        crate::glass::NATIVE_GLASS_OFF => {
+            with(|s| {
+                s.cfg.look.blur = false;
+                render(s);
+            });
+            return LRESULT(0);
+        }
         WM_PAINT => {
             let mut ps = PAINTSTRUCT::default();
             let dc = BeginPaint(hwnd, &mut ps);

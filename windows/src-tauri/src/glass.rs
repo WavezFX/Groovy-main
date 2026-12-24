@@ -211,12 +211,68 @@ pub fn battery_saver() -> bool {
 /// Windows' blur behind a raw window of Groovy's own (the native pill): on
 /// when Windows' transparency effects are on, battery saver is off and the
 /// island isn't Solid. False when it is off or Windows didn't take it.
+/// Not once the blur was seen filling a window's corners this run (then each
+/// native window draws its own glass and its corners stay see-through).
 #[cfg(windows)]
 pub fn native_blur(hwnd: isize, style: &str) -> bool {
-    let on = wanted(style, os::transparency_on(), os::battery_saver_on());
+    let on = wanted(style, os::transparency_on(), os::battery_saver_on()) && !BLUR_LEAKS.load(Ordering::Relaxed);
     let took = os::set_accent_hwnd(windows::Win32::Foundation::HWND(hwnd as *mut _), on);
+    if on && took {
+        check_native_corners(hwnd);
+    }
     on && took
 }
+
+/// The native windows' corners checked once a run, as the web island's are
+/// (check_blur_later): the first blurred native window's top-left corner pixel
+/// (inside its rectangle, outside its region) is read off the screen; if it is
+/// the accent's flat tint while the desktop beside it isn't, the accent goes
+/// off for a moment to confirm, then stays off, BLUR_LEAKS is set (the web
+/// island and every later native window keep their own glass) and the window
+/// is told (`NATIVE_GLASS_OFF`) to draw again without the blur. One short-lived
+/// thread, once a run; no timer.
+#[cfg(windows)]
+fn check_native_corners(hwnd: isize) {
+    static ONCE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if ONCE.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    let _ = std::thread::Builder::new().name("groovy-native-glass".into()).spawn(move || {
+        let h = windows::Win32::Foundation::HWND(hwnd as *mut _);
+        // A few looks over the first seconds: the window may still be hidden or covered.
+        for _ in 0..8 {
+            std::thread::sleep(Duration::from_millis(400));
+            let Some((corner, beside)) = os::hwnd_corner_pixels(h) else { continue };
+            if beside.is_empty() {
+                continue;
+            }
+            if !blur_leaks(corner, &beside) {
+                return;
+            }
+            os::set_accent_hwnd(h, false);
+            let mut gone = false;
+            for _ in 0..6 {
+                std::thread::sleep(Duration::from_millis(150));
+                if os::hwnd_corner_pixels(h).is_some_and(|(c, _)| !blur_leaks(c, &beside)) {
+                    gone = true;
+                    break;
+                }
+            }
+            if gone {
+                BLUR_LEAKS.store(true, Ordering::Relaxed);
+                crate::log::line(format!("native glass: the blur filled the corners (rgb{corner:?}); own glass this run"));
+                os::post(h, NATIVE_GLASS_OFF);
+            } else {
+                os::set_accent_hwnd(h, true);
+                crate::log::line("native glass: the corner looked like the tint but was what is behind; blur kept");
+            }
+            return;
+        }
+    });
+}
+
+/// Posted to a native window whose blur filled its corners: draw again without it.
+pub const NATIVE_GLASS_OFF: u32 = 0x8000 + 0x47; // WM_APP + 0x47
 
 /// Turns the blur on or off as the settings and Windows say, and tells the
 /// island page (which then draws a light tint, or its own glass, instead of black).
@@ -602,6 +658,36 @@ mod os {
         let end = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
         let path = if ok { String::from_utf16_lossy(&buf[..end]) } else { String::new() };
         format!("{path}|{}", unsafe { GetSysColor(COLOR_DESKTOP) })
+    }
+
+    /// A native window's top-left pixel on the screen (inside its rectangle,
+    /// outside its rounded region) and the screen beside it, left and right.
+    pub fn hwnd_corner_pixels(hwnd: HWND) -> Option<((u8, u8, u8), Vec<(u8, u8, u8)>)> {
+        let mut r = RECT::default();
+        unsafe { GetWindowRect(hwnd, &mut r) }.ok()?;
+        if r.right - r.left < 24 || r.bottom - r.top < 16 || !unsafe { windows::Win32::UI::WindowsAndMessaging::IsWindowVisible(hwnd) }.as_bool() {
+            return None;
+        }
+        unsafe {
+            let dc = GetDC(None);
+            if dc.is_invalid() {
+                return None;
+            }
+            let read = |x: i32, y: i32| {
+                let c = GetPixel(dc, x, y).0;
+                (c != 0xFFFF_FFFF).then(|| ((c & 0xFF) as u8, ((c >> 8) & 0xFF) as u8, ((c >> 16) & 0xFF) as u8))
+            };
+            let corner = read(r.left + 1, r.top + 1);
+            let beside: Vec<_> = [(r.left - 4, r.top + 1), (r.right + 3, r.top + 1)].into_iter().filter_map(|(x, y)| read(x, y)).collect();
+            ReleaseDC(None, dc);
+            Some((corner?, beside))
+        }
+    }
+
+    pub fn post(hwnd: HWND, msg: u32) {
+        unsafe {
+            let _ = windows::Win32::UI::WindowsAndMessaging::PostMessageW(Some(hwnd), msg, windows::Win32::Foundation::WPARAM(0), windows::Win32::Foundation::LPARAM(0));
+        }
     }
 
     /// The screen just outside the island's bottom-left rounded corner (inside

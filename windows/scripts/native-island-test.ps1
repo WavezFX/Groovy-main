@@ -109,8 +109,18 @@ function Shot([string]$name, $r) {
       elseif ($p.B -gt 170 -and $p.R -lt 120) { $c.blue++ }
     }
   }
+  # The window's corners (inside its rectangle, outside its rounded region) against the desktop
+  # beside it: the same colour means see-through corners, a dark one the old square behind them.
+  $corner = ""
+  $cx = @(($r.Left - $x + 1), ($r.Right - $x - 2)); $cy = @(($r.Top - $y + 1), ($r.Bottom - $y - 2)); $bx = $r.Left - $x - 6
+  if ($bx -ge 0 -and $cx[1] -lt $w -and $cy[1] -lt $h -and $cy[0] -ge 0) {
+    $fmt = { param($p) "{0},{1},{2}" -f $p.R, $p.G, $p.B }
+    $desk = $bmp.GetPixel($bx, $cy[0]); $odd = 0; $parts = @()
+    foreach ($py in $cy) { foreach ($px in $cx) { $p = $bmp.GetPixel($px, $py); $parts += (& $fmt $p); if ([math]::Abs($p.R - $desk.R) + [math]::Abs($p.G - $desk.G) + [math]::Abs($p.B - $desk.B) -gt 30) { $odd++ } } }
+    $corner = "; corners {0} vs desktop {1}: {2}" -f ($parts -join " "), (& $fmt $desk), $(if ($odd -eq 0) { "see-through" } else { "$odd not see-through" })
+  }
   $bmp.Dispose()
-  Write-Host ("  {0}: green {1}, orange {2}, blue {3} px" -f $name, $c.green, $c.orange, $c.blue)
+  Write-Host ("  {0}: green {1}, orange {2}, blue {3} px{4}" -f $name, $c.green, $c.orange, $c.blue, $corner)
 }
 function Click-At([int]$x, [int]$y) {
   [System.Windows.Forms.Cursor]::Position = New-Object System.Drawing.Point $x, $y
@@ -289,7 +299,7 @@ try {
   Start-Sleep -Seconds 10
   $mbAfterChat, $nAfterChat = Get-Mb $proc.Id
   $rows += "| pill again, 10 s after the chat closed ($closed) | $mbAfterChat ($nAfterChat proc) | | |"
-  if (Test-Path $log) { Select-String -Path $log -Pattern "native chat|native island: (web|opened)|island: falling" | Select-Object -First 20 | ForEach-Object { "log: " + $_.Line } | Write-Host }
+  if (Test-Path $log) { Select-String -Path $log -Pattern "native chat|native glass|native island: (web|opened)|island: falling" | Select-Object -First 20 | ForEach-Object { "log: " + $_.Line } | Write-Host }
   Stop-Groovy
 
   # Every chat state at once (the ci build's GROOVY_CHAT_DEMO=demo): Markdown, a code block, a
