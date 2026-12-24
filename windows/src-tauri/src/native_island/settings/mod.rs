@@ -77,13 +77,17 @@ mod os {
                     }
                 };
             }
-            "accounts" => {
-                x["mail"] = crate::mail::mail_accounts().ok().and_then(|l| serde_json::to_value(l).ok()).unwrap_or_else(|| serde_json::json!([]));
-                x["ready"] = serde_json::to_value(crate::mail::mail_oauth_ready()).unwrap_or_default();
-                x["keys"] = serde_json::Value::Object(model::SERVICES.iter().flat_map(|(_, _, f, _)| f.iter()).map(|(k, _, _)| (k.to_string(), serde_json::json!(crate::secrets::present(k)))).collect());
+            // The credential store, the mail database and Discord's pipe are read off the main
+            // thread (CI's first shot of this page caught the page before it), then drawn again.
+            "accounts" => load_async(app, "accounts", &x, || {
                 let d = tauri::async_runtime::block_on(crate::discord::discord_state());
-                x["discord"] = serde_json::json!({ "authorised": d.authorised, "status": d.status, "configured": d.set_up, "secret": crate::discord::discord_has_secret() });
-            }
+                serde_json::json!({
+                    "mail": crate::mail::mail_accounts().ok().and_then(|l| serde_json::to_value(l).ok()).unwrap_or_else(|| serde_json::json!([])),
+                    "ready": serde_json::to_value(crate::mail::mail_oauth_ready()).unwrap_or_default(),
+                    "keys": serde_json::Value::Object(model::SERVICES.iter().flat_map(|(_, _, f, _)| f.iter()).map(|(k, _, _)| (k.to_string(), serde_json::json!(crate::secrets::present(k)))).collect()),
+                    "discord": { "authorised": d.authorised, "status": d.status, "configured": d.set_up, "secret": crate::discord::discord_has_secret() },
+                })
+            }),
             "dictation" => {
                 if let Some(flow) = app.try_state::<Arc<crate::flow::Flow>>() {
                     let store = flow.store.lock().unwrap();
@@ -99,14 +103,48 @@ mod os {
                     system_read(app);
                 }
             }
-            "browser" => {
-                x["browsers"] = crate::browser::browsers();
-                x["agents"] = serde_json::to_value(crate::agents::list()).unwrap_or_default();
-            }
+            // The registry's browsers and each agent's config files: off the main thread too.
+            "browser" => load_async(app, "browser", &x, || serde_json::json!({ "browsers": crate::browser::browsers(), "agents": serde_json::to_value(crate::agents::list()).unwrap_or_default() })),
             _ => {}
         }
         let _ = app;
         x
+    }
+
+    fn stale(page: &str) {
+        extra_put(page, |v| {
+            if v.is_object() {
+                v["fresh"] = serde_json::Value::Null;
+            }
+        });
+    }
+
+    /// Reads a page's slow parts once on a thread (`fresh` is false until they come), merges them
+    /// into its state and draws it again; Act::Go marks them stale so a visit reads them anew.
+    fn load_async(app: &AppHandle, page: &'static str, x: &serde_json::Value, read: impl FnOnce() -> serde_json::Value + Send + 'static) {
+        if x["fresh"] == true || x["reading"] == true {
+            return;
+        }
+        extra_put(page, |v| v["reading"] = serde_json::json!(true));
+        let a = app.clone();
+        let _ = std::thread::Builder::new().name("groovy-settings-read".into()).spawn(move || {
+            let got = read();
+            extra_put(page, |v| {
+                if let (Some(v), Some(got)) = (v.as_object_mut(), got.as_object()) {
+                    v.extend(got.clone());
+                } else {
+                    *v = got;
+                }
+                v["fresh"] = serde_json::json!(true);
+                v["reading"] = serde_json::Value::Null;
+            });
+            let b = a.clone();
+            let _ = a.run_on_main_thread(move || {
+                if win::page_id() == Some(page) {
+                    redraw(&b);
+                }
+            });
+        });
     }
 
     /// The newer pages' controls (task:…, agent:…, phone:…); false: not one of theirs.
@@ -339,7 +377,10 @@ mod os {
                             c.message
                         };
                     }
-                    extra_put("accounts", |v| v["check"] = serde_json::json!(m));
+                    extra_put("accounts", |v| {
+                        v["check"] = serde_json::json!(m);
+                        v["fresh"] = serde_json::Value::Null;
+                    });
                     let b = a.clone();
                     let _ = a.run_on_main_thread(move || {
                         if win::page_id() == Some("accounts") {
@@ -489,7 +530,10 @@ mod os {
             Ok(acc) => tf("{email} is connected. The island checks it every 3 minutes.", &[("email", &acc.email)]),
             Err(e) => e,
         };
-        extra_put("accounts", |v| v["message"] = serde_json::json!(m));
+        extra_put("accounts", |v| {
+            v["message"] = serde_json::json!(m);
+            v["fresh"] = serde_json::Value::Null;
+        });
         let a = app.clone();
         let _ = app.run_on_main_thread(move || {
             if win::page_id() == Some("accounts") {
@@ -800,6 +844,10 @@ mod os {
     }
 
     fn on_act(app: &AppHandle, act: Act) {
+        // What a control did may change what the page reads (a mail account gone, a hook written).
+        if let (Act::Set(..) | Act::Press(..), Some(page)) = (&act, win::page_id()) {
+            stale(page);
+        }
         if extra_act(app, &act) {
             return;
         }
@@ -810,6 +858,7 @@ mod os {
                 crate::log::line(format!("native settings: closed ({frames} frames drawn while open)"));
             }
             Act::Go(id) => {
+                stale(id);
                 if id == "brains" {
                     *SIGN_OUT.lock().unwrap() = None;
                     read_accounts(app, None);
