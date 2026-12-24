@@ -36,7 +36,7 @@ pub enum Perm {
 }
 
 impl Perm {
-    fn parse(s: &str) -> Option<Perm> {
+    pub(crate) fn parse(s: &str) -> Option<Perm> {
         match s {
             "allow" => Some(Perm::Allow),
             "ask" => Some(Perm::Ask),

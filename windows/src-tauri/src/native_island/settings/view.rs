@@ -527,6 +527,10 @@ mod tests {
             keys: serde_json::json!({ "anthropic": true }),
             accounts: serde_json::json!([{ "id": "claude-code", "installed": true, "signedIn": true, "account": "me@example.com" }, { "id": "codex", "installed": true }, { "id": "gemini-cli" }]),
             sign_out: None,
+            tools: serde_json::json!([{ "id": "open_url", "label": "Open web pages", "description": "", "permission": "allow", "default": "allow" }, { "id": "close_app", "label": "Close apps", "description": "", "permission": "ask", "default": "allow", "alwaysAsks": true }]),
+            log: serde_json::json!([{ "tool": "open_url", "args": "https://example.com", "outcome": "done", "at": 1 }]),
+            clear_log: false,
+            skills: serde_json::json!({ "projects": ["C:\\code\\groovy"], "project": "C:\\code\\groovy", "list": [{ "name": "pdf", "description": "Read and fill PDFs", "source": "anthropics/skills" }] }),
         };
         model::page(id, &s, &f)
             .or_else(|| Some(model::web_page(id)))

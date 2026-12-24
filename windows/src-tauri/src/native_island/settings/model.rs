@@ -78,7 +78,7 @@ pub const HIDDEN: &[NavPage] = &[
 ];
 
 /// The pages drawn natively so far; the others open the web Settings on that page.
-pub const NATIVE: &[&str] = &["island", "general", "sounds", "about", "quick", "speaking", "listening", "brains"];
+pub const NATIVE: &[&str] = &["island", "general", "sounds", "about", "quick", "speaking", "listening", "brains", "permissions", "skills"];
 
 pub fn is_native(page: &str) -> bool {
     NATIVE.contains(&page)
@@ -107,9 +107,9 @@ pub fn sidebar_of(id: &str) -> &'static str {
 /// A control on a row. Its `key` names what it reads and writes (`get` / `set`).
 #[derive(Clone, Debug, PartialEq)]
 pub enum Ctl {
-    Toggle { key: &'static str, on: bool },
+    Toggle { key: String, on: bool },
     /// One of several (a segmented control; the web's selects too, when short).
-    Choice { key: &'static str, options: Vec<(Value, String)>, at: usize },
+    Choice { key: String, options: Vec<(Value, String)>, at: usize },
     /// A button: what it does is `Act::Press(id)`, the glue's.
     Button { id: String, label: String, primary: bool },
     None,
@@ -153,20 +153,26 @@ pub struct Facts {
     pub accounts: Value,
     /// A sign-out pressed once, waiting for the second press.
     pub sign_out: Option<String>,
+    /// Permissions: tools_list and the newest of tools_log (their JSON); the log's Clear pressed once.
+    pub tools: Value,
+    pub log: Value,
+    pub clear_log: bool,
+    /// Skills: {"projects": [..], "project": "..", "list": [SkillView…] | null while read, "message": "..", "remove": name pressed once}.
+    pub skills: Value,
 }
 
 fn row(name: &str, detail: Option<&str>, ctl: Ctl) -> Row {
     Row { name: t(name), detail: detail.map(t), ctl }
 }
 
-fn toggle(s: &Value, key: &'static str) -> Ctl {
-    Ctl::Toggle { key, on: get(s, key).as_bool().unwrap_or(false) }
+fn toggle(s: &Value, key: &str) -> Ctl {
+    Ctl::Toggle { key: key.to_string(), on: get(s, key).as_bool().unwrap_or(false) }
 }
 
-fn choice(s: &Value, key: &'static str, options: Vec<(Value, String)>) -> Ctl {
+fn choice(s: &Value, key: &str, options: Vec<(Value, String)>) -> Ctl {
     let now = get(s, key);
     let at = options.iter().position(|(v, _)| *v == now).unwrap_or(0);
-    Ctl::Choice { key, options, at }
+    Ctl::Choice { key: key.to_string(), options, at }
 }
 
 fn opts(list: &[(&str, &str)]) -> Vec<(Value, String)> {
@@ -210,6 +216,8 @@ pub fn page(id: &str, s: &Value, f: &Facts) -> Option<Page> {
         "speaking" => speaking(s, f),
         "listening" => listening(s, f),
         "brains" => brains(s, f),
+        "permissions" => permissions(s, f),
+        "skills" => skills(f),
         _ => return None,
     };
     Some(Page { id: def.id, title: t(def.title), subtitle: t(def.subtitle), cards })
@@ -625,6 +633,173 @@ fn brains(s: &Value, f: &Facts) -> Vec<Card> {
     ]
 }
 
+// ── Permissions (settings/permissions.ts) ────────────────────────────────────
+// The tools' permissions are edited as the "_perms" member ({tool: "allow" | "ask" | "deny"}),
+// which the glue fills from tools_list and saves with tools::set_permission.
+
+/// permissions.ts's GROUPS, in order; a tool not listed lands in "Other".
+pub const GROUPS: [(&str, &[&str]); 6] = [
+    (n_("Web and browser"), &["open_url", "web_search", "browser", "browser_click"]),
+    (n_("Apps and windows"), &["open_app", "close_app", "windows", "type_text"]),
+    (n_("Files and folders"), &["open_folder", "recent_files", "search_files"]),
+    (n_("Sound and music"), &["sound", "spotify_play", "discord"]),
+    (n_("Your information"), &["reminders", "mail", "system_status", "clipboard", "set_clipboard"]),
+    (n_("Windows settings"), &["system_settings"]),
+];
+
+const OUTCOMES: [(&str, &str); 7] = [
+    ("done", n_("Done")),
+    ("failed", n_("Failed")),
+    ("asked", n_("Asked you")),
+    ("approved", n_("You said yes")),
+    ("declined", n_("You said no")),
+    ("denied by setting", n_("Blocked: it's off")),
+    ("permission changed", n_("Permission changed")),
+];
+
+/// permissions.ts's grouped(): the tools by group, unknown ones in "Other", empty groups left out.
+pub fn grouped(tools: &[Value]) -> Vec<(&'static str, Vec<&Value>)> {
+    let known: Vec<&str> = GROUPS.iter().flat_map(|(_, ids)| ids.iter().copied()).collect();
+    let mut out: Vec<(&'static str, Vec<&Value>)> = GROUPS.iter().map(|(g, ids)| (*g, ids.iter().filter_map(|id| tools.iter().find(|x| x["id"] == *id)).collect())).collect();
+    let other: Vec<&Value> = tools.iter().filter(|x| !known.iter().any(|k| x["id"] == *k)).collect();
+    if !other.is_empty() {
+        out.push((n_("Other"), other));
+    }
+    out.retain(|(_, l)| !l.is_empty());
+    out
+}
+
+/// permissions.ts's summary(): how many are allowed, ask, off.
+pub fn summary(tools: &[Value]) -> (usize, usize, usize) {
+    let n = |p: &str| tools.iter().filter(|x| x["permission"] == p).count();
+    (n("allow"), n("ask"), n("deny"))
+}
+
+/// The tools changed from what is recommended (Reset all puts them back).
+pub fn changed(tools: &[Value]) -> Vec<(String, String)> {
+    tools
+        .iter()
+        .filter(|x| x["permission"] != x["default"] && !(x["alwaysAsks"] == true && x["default"] == "allow"))
+        .filter_map(|x| Some((x["id"].as_str()?.to_string(), x["default"].as_str()?.to_string())))
+        .collect()
+}
+
+/// Computer → Permissions: each tool's Allowed / Ask every time / Off, and the activity log.
+fn permissions(s: &Value, f: &Facts) -> Vec<Card> {
+    let tools = f.tools.as_array().cloned().unwrap_or_default();
+    let (a, q, d) = summary(&tools);
+    let line = [tf("{0} allowed", &[("0", &a.to_string())]), tf("{0} ask every time", &[("0", &q.to_string())]), tf("{0} off", &[("0", &d.to_string())])].join(" · ");
+    let mut cards = vec![Card {
+        title: None,
+        rows: vec![
+            row("What Groovy may do on this computer when you ask in the chat or by voice. He never does these on his own.", None, Ctl::None),
+            Row { name: line, detail: None, ctl: if changed(&tools).is_empty() { Ctl::None } else { button("perm-reset", "Reset all to recommended", false) } },
+        ],
+    }];
+    for (group, list) in grouped(&tools) {
+        let rows = list
+            .iter()
+            .filter_map(|x| {
+                let id = x["id"].as_str()?;
+                let mut opts = vec![(json!("allow"), t("Allowed")), (json!("ask"), t("Ask every time")), (json!("deny"), t("Off"))];
+                if x["alwaysAsks"] == true {
+                    // Closing apps always asks first: unsaved work could be lost.
+                    opts.remove(0);
+                }
+                let def = match x["default"].as_str() {
+                    Some("allow") => t("Allowed"),
+                    Some("deny") => t("Off"),
+                    _ => t("Ask every time"),
+                };
+                let note = if x["permission"] == x["default"] || x["alwaysAsks"] == true { t("Recommended") } else { tf("Changed. Recommended: {0}", &[("0", &def)]) };
+                let desc = x["description"].as_str().map(t).unwrap_or_default();
+                Some(Row { name: t(x["label"].as_str().unwrap_or(id)), detail: Some(format!("{desc} {note}").trim().to_string()), ctl: choice(s, &format!("/_perms/{id}"), opts) })
+            })
+            .collect();
+        cards.push(Card { title: Some(t(group)), rows });
+    }
+    let mut log: Vec<Row> = f
+        .log
+        .as_array()
+        .into_iter()
+        .flatten()
+        .take(8)
+        .map(|e| {
+            let tool = e["tool"].as_str().unwrap_or("");
+            let who = tools.iter().find(|x| x["id"] == tool).and_then(|x| x["label"].as_str()).map(t).unwrap_or_else(|| tool.to_string());
+            let outcome = e["outcome"].as_str().unwrap_or("");
+            let what = OUTCOMES.iter().find(|o| o.0 == outcome).map(|o| t(o.1)).unwrap_or_else(|| outcome.to_string());
+            let args = e["args"].as_str().unwrap_or("");
+            let detail: String = args.chars().take(119).collect();
+            Row { name: format!("{who} · {what}"), detail: (!detail.is_empty()).then_some(detail), ctl: Ctl::None }
+        })
+        .collect();
+    if log.is_empty() {
+        log.push(row("Nothing yet. Everything Groovy does with these permissions shows up here.", None, Ctl::None));
+    }
+    log.push(row("Clear the log", None, button("log-clear", if f.clear_log { "Click again to clear" } else { "Clear the log" }, f.clear_log)));
+    cards.push(Card { title: Some(t("Activity log")), rows: log });
+    cards.push(Card { title: Some(t("Coding agents: allowed by skills")), rows: vec![row("Skills", None, button("web:permissions", n_("Open in the full Settings"), false))] });
+    cards
+}
+
+// ── Skills (hub/pages/skills.ts) ──────────────────────────────────────────────
+
+/// AI → Skills: the project, its installed skills (Remove, twice), check, update all, undo.
+/// Adding from GitHub, suggestions and the editor open the web page.
+fn skills(f: &Facts) -> Vec<Card> {
+    let k = &f.skills;
+    let projects: Vec<(Value, String)> = k["projects"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|p| p.as_str())
+        .map(|p| (json!(p), p.rsplit(['\\', '/']).next().unwrap_or(p).to_string()))
+        .collect();
+    let mut head = vec![row(
+        "A skill is a small folder of instructions (a SKILL.md file) that coding agents such as Claude Code and Codex read to learn a task. Groovy puts skills in a project folder, and the agent uses them when you work there.",
+        None,
+        Ctl::None,
+    )];
+    if projects.is_empty() {
+        head.push(row("No skills in this project yet.", None, button("web:skills", "Add from GitHub", true)));
+        return vec![Card { title: None, rows: head }];
+    }
+    let at = projects.iter().position(|(v, _)| *v == k["project"]).unwrap_or(0);
+    head.push(Row { name: t("Project"), detail: None, ctl: Ctl::Choice { key: "skills:project".into(), options: projects, at } });
+    if let Some(m) = k["message"].as_str().filter(|m| !m.is_empty()) {
+        head.push(Row { name: m.to_string(), detail: None, ctl: Ctl::None });
+    }
+    let tools = vec![
+        row("Check for updates", None, button("skills-check", "Check for updates", false)),
+        row("Update all", None, button("skills-update", "Update all", false)),
+        row("Undo last change", None, button("skills-undo", "Undo last change", false)),
+        row("Add skills", None, button("web:skills", "Add from GitHub", false)),
+    ];
+    let list: Vec<Row> = match k["list"].as_array() {
+        None => vec![row("Loading…", None, Ctl::None)],
+        Some(l) if l.is_empty() => vec![row("No skills in this project yet.", None, Ctl::None)],
+        Some(l) => l
+            .iter()
+            .filter_map(|sk| {
+                let name = sk["name"].as_str()?;
+                let desc = sk["description"].as_str().filter(|d| !d.is_empty()).map(str::to_string).unwrap_or_else(|| t("No description: its SKILL.md doesn't say what it does."));
+                let from = match (sk["source"].as_str(), sk["sourceType"].as_str()) {
+                    (Some(src), Some("local")) => tf("From a folder: {0}", &[("0", src)]),
+                    (Some(src), _) => tf("From {0}", &[("0", src)]),
+                    _ => t("Made in this project"),
+                };
+                // Twice: the second press is "Remove {name}?", as the web asks.
+                let sure = k["remove"] == name;
+                let detail = if sure { t("Groovy keeps a copy first, so Undo brings it back.") } else { format!("{desc} · {from}") };
+                let label = if sure { tf("Remove {0}?", &[("0", name)]) } else { t("Remove") };
+                Some(Row { name: name.to_string(), detail: Some(detail), ctl: Ctl::Button { id: format!("skill-remove:{name}"), label, primary: sure } })
+            })
+            .collect(),
+    };
+    vec![Card { title: None, rows: head }, Card { title: Some(t("Installed")), rows: list }, Card { title: None, rows: tools }]
+}
+
 /// The island's quick settings (views/views.ts's buildSettings).
 fn quick(s: &Value, f: &Facts) -> Vec<Card> {
     let closes = AUTO_CLOSE.iter().map(|c| (json!(c), if *c == 0.0 { t("When I leave") } else if *c < 0.0 { t("Click away") } else { format!("{c} s") })).collect();
@@ -634,7 +809,7 @@ fn quick(s: &Value, f: &Facts) -> Vec<Card> {
             row("Sound", None, toggle(s, "/soundEnabled")),
             row("Island closes", None, choice(s, "/autoCloseInterval", closes)),
             Row { name: t("AI"), detail: Some(f.ai_line.clone()), ctl: button("web:brains", "Change", false) },
-            Row { name: t("« Hey Groovy »"), detail: None, ctl: Ctl::Toggle { key: "wake", on: f.wake_on } },
+            Row { name: t("« Hey Groovy »"), detail: None, ctl: Ctl::Toggle { key: "wake".into(), on: f.wake_on } },
             Row { name: f.voice_line.clone(), detail: None, ctl: button("page:island", "All settings →", false) },
         ],
     }]
@@ -769,7 +944,7 @@ fn pointer_slot<'a>(s: &'a mut Value, key: &str) -> Option<&'a mut Value> {
 /// What a row's control does when used: the new value, for `set`.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Act {
-    Set(&'static str, Value),
+    Set(String, Value),
     /// A button: the glue's (`web:<page>`, `page:<page>`, `releases`, …).
     Press(String),
     /// A sidebar page.
@@ -780,10 +955,10 @@ pub enum Act {
 /// The act of flipping a toggle or picking choice `i`.
 pub fn act_of(ctl: &Ctl, pick: Option<usize>) -> Option<Act> {
     match ctl {
-        Ctl::Toggle { key, on } => Some(Act::Set(key, json!(!on))),
+        Ctl::Toggle { key, on } => Some(Act::Set(key.clone(), json!(!on))),
         Ctl::Choice { key, options, at } => {
             let i = pick.unwrap_or((at + 1) % options.len().max(1));
-            options.get(i).map(|(v, _)| Act::Set(key, v.clone()))
+            options.get(i).map(|(v, _)| Act::Set(key.clone(), v.clone()))
         }
         Ctl::Button { id, .. } => Some(Act::Press(id.clone())),
         Ctl::None => None,
@@ -941,6 +1116,49 @@ mod tests {
     }
 
     #[test]
+    fn permissions_group_and_count_as_the_web_does() {
+        let tools: Vec<Value> = serde_json::from_value(json!([
+            { "id": "open_url", "label": "Open web pages", "description": "", "permission": "allow", "default": "allow", "alwaysAsks": false },
+            { "id": "close_app", "label": "Close apps", "description": "", "permission": "ask", "default": "allow", "alwaysAsks": true },
+            { "id": "type_text", "label": "Type text", "description": "", "permission": "deny", "default": "ask", "alwaysAsks": false },
+            { "id": "new_thing", "label": "New thing", "description": "", "permission": "ask", "default": "ask", "alwaysAsks": false }
+        ]))
+        .unwrap();
+        let g = grouped(&tools);
+        assert_eq!(g.iter().map(|(n, l)| (*n, l.len())).collect::<Vec<_>>(), [("Web and browser", 1), ("Apps and windows", 2), ("Other", 1)]);
+        assert_eq!(summary(&tools), (1, 2, 1));
+        assert_eq!(changed(&tools), [("type_text".to_string(), "ask".to_string())], "closing apps always asks: not a change");
+        let mut s = defaults();
+        s["_perms"] = json!({ "open_url": "allow", "close_app": "ask", "type_text": "deny", "new_thing": "ask" });
+        let f = Facts { tools: json!(tools), log: json!([{ "tool": "open_url", "args": "{\"url\":\"https://example.com\"}", "outcome": "done", "at": 1 }]), ..Default::default() };
+        let p = page("permissions", &s, &f).unwrap();
+        let close = p.cards.iter().flat_map(|c| &c.rows).find(|r| r.name == "Close apps").unwrap();
+        let Ctl::Choice { options, at, key } = &close.ctl else { panic!() };
+        assert_eq!(options.len(), 2, "no Allowed for closing apps");
+        assert_eq!((options[*at].0.clone(), key.as_str()), (json!("ask"), "/_perms/close_app"));
+        assert!(p.cards.iter().flat_map(|c| &c.rows).any(|r| r.name == "Open web pages · Done"));
+        assert!(set(&mut s, "/_perms/type_text", json!("ask")));
+    }
+
+    #[test]
+    fn skills_list_and_ask_before_removing() {
+        let s = defaults();
+        let mut f = Facts { skills: json!({ "projects": ["C:\\code\\groovy", "C:\\code\\site"], "project": "C:\\code\\site", "list": null }), ..Default::default() };
+        let p = page("skills", &s, &f).unwrap();
+        let Ctl::Choice { options, at, .. } = &p.cards[0].rows[1].ctl else { panic!() };
+        assert_eq!((options[*at].1.as_str(), options.len()), ("site", 2));
+        assert_eq!(p.cards[1].rows[0].name, "Loading…");
+        f.skills["list"] = json!([{ "name": "pdf", "description": "", "source": "anthropics/skills", "sourceType": "github" }]);
+        let p = page("skills", &s, &f).unwrap();
+        let r = &p.cards[1].rows[0];
+        assert!(r.detail.as_deref().unwrap().contains("From anthropics/skills"));
+        assert!(matches!(&r.ctl, Ctl::Button { id, label, .. } if id == "skill-remove:pdf" && label == "Remove"));
+        f.skills["remove"] = json!("pdf");
+        let p = page("skills", &s, &f).unwrap();
+        assert!(matches!(&p.cards[1].rows[0].ctl, Ctl::Button { label, primary: true, .. } if label == "Remove pdf?"));
+    }
+
+    #[test]
     fn controls_act_on_their_keys() {
         let s = defaults();
         let p = page("island", &s, &Facts::default()).unwrap();
@@ -948,11 +1166,11 @@ mod tests {
         let Ctl::Choice { options, at, .. } = &backdrop.ctl else { panic!() };
         assert_eq!(options.iter().map(|o| o.1.as_str()).collect::<Vec<_>>(), ["None", "Soft", "Solid"]);
         assert_eq!(*at, 0);
-        assert_eq!(act_of(&backdrop.ctl, Some(2)), Some(Act::Set("/islandBackdrop", json!("solid"))));
+        assert_eq!(act_of(&backdrop.ctl, Some(2)), Some(Act::Set("/islandBackdrop".into(), json!("solid"))));
         // Arrow keys step through the choices.
-        assert_eq!(act_of(&backdrop.ctl, None), Some(Act::Set("/islandBackdrop", json!("soft"))));
+        assert_eq!(act_of(&backdrop.ctl, None), Some(Act::Set("/islandBackdrop".into(), json!("soft"))));
         let native = p.cards[0].rows.iter().find(|r| r.name == "Native island (preview)").unwrap();
-        assert_eq!(act_of(&native.ctl, None), Some(Act::Set("/nativeIsland", json!(true))));
+        assert_eq!(act_of(&native.ctl, None), Some(Act::Set("/nativeIsland".into(), json!(true))));
     }
 
     #[test]
@@ -971,7 +1189,7 @@ mod tests {
                     words.push(r.name.clone());
                     words.extend(r.detail.clone());
                     match &r.ctl {
-                        Ctl::Choice { options, key, .. } if *key != "/language" => words.extend(options.iter().map(|o| o.1.clone())),
+                        Ctl::Choice { options, key, .. } if key != "/language" => words.extend(options.iter().map(|o| o.1.clone())),
                         Ctl::Button { label, .. } => words.push(label.clone()),
                         _ => {}
                     }

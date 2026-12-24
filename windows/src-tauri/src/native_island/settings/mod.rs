@@ -73,7 +73,57 @@ mod os {
         if let Some(flow) = app.try_state::<Arc<crate::flow::Flow>>() {
             v["_flow"] = serde_json::to_value(flow.store.lock().unwrap().prefs.clone()).unwrap_or_default();
         }
+        // The tools' permissions, as "_perms" (Settings → Permissions).
+        if let Ok(tools) = crate::tools::tools_list() {
+            v["_perms"] = serde_json::Value::Object(tools.iter().map(|x| (x.id.to_string(), serde_json::to_value(&x.permission).unwrap_or_default())).collect());
+        }
         v
+    }
+
+    static CLEAR_LOG: std::sync::Mutex<bool> = std::sync::Mutex::new(false);
+    /// The Skills page: its projects, the one shown, its list (None while read), the last message, a Remove pressed once.
+    static SKILLS: std::sync::Mutex<Option<serde_json::Value>> = std::sync::Mutex::new(None);
+
+    fn skills_state() -> serde_json::Value {
+        SKILLS.lock().unwrap().clone().unwrap_or_else(|| serde_json::json!({}))
+    }
+
+    fn skills_put(f: impl FnOnce(&mut serde_json::Value)) {
+        let mut g = SKILLS.lock().unwrap();
+        let v = g.get_or_insert_with(|| serde_json::json!({}));
+        f(v);
+    }
+
+    /// Reads the projects and the shown project's skills off the main thread (skills_list reads
+    /// the folders), then draws the page again; `job` runs first (an update, a removal, undo).
+    fn skills_load(app: &AppHandle, job: Option<Box<dyn FnOnce(&AppHandle, &str) -> Option<String> + Send>>) {
+        let app = app.clone();
+        let _ = std::thread::Builder::new().name("groovy-settings-skills".into()).spawn(move || {
+            let projects = crate::skills::manage::skills_projects();
+            let mut project = skills_state()["project"].as_str().map(str::to_string).filter(|p| projects.contains(p));
+            if project.is_none() {
+                project = projects.first().cloned();
+            }
+            if let (Some(job), Some(p)) = (job, project.as_ref()) {
+                let message = job(&app, p);
+                skills_put(|v| v["message"] = serde_json::json!(message.unwrap_or_default()));
+            }
+            let list = project.as_ref().and_then(|p| tauri::async_runtime::block_on(crate::skills::manage::skills_list(p.clone(), None)).ok());
+            skills_put(|v| {
+                v["projects"] = serde_json::json!(projects);
+                v["project"] = serde_json::json!(project);
+                v["list"] = serde_json::to_value(&list).unwrap_or_default();
+                if list.is_none() {
+                    v["list"] = serde_json::json!([]);
+                }
+            });
+            let a = app.clone();
+            let _ = app.run_on_main_thread(move || {
+                if win::page_id() == Some("skills") {
+                    redraw(&a);
+                }
+            });
+        });
     }
 
     fn look(app: &AppHandle) -> (Look, String) {
@@ -82,7 +132,7 @@ mod os {
     }
 
     /// Quick settings' words: views.ts's AI line and voice line, from quick_status.
-    fn facts(app: &AppHandle, quick: bool, voice: bool, brains: bool) -> Facts {
+    fn facts(app: &AppHandle, quick: bool, voice: bool, brains: bool, perms: bool, id_skills: bool) -> Facts {
         let mut f = Facts { version: env!("CARGO_PKG_VERSION").to_string(), ..Default::default() };
         if voice {
             // What the voice pages show (hub/pages/voice.ts's ctx.refresh, ttsStatus, okStatus).
@@ -91,6 +141,16 @@ mod os {
             }
             f.tts = serde_json::to_value(crate::speech::tts::tts_status(app.clone())).unwrap_or_default();
             f.ok = serde_json::to_value(crate::okgroovy::okgroovy_status(app.clone())).unwrap_or_default();
+            return f;
+        }
+        if id_skills {
+            f.skills = skills_state();
+            return f;
+        }
+        if perms {
+            f.tools = crate::tools::tools_list().ok().and_then(|l| serde_json::to_value(l).ok()).unwrap_or_default();
+            f.log = crate::tools::tools_log().ok().and_then(|l| serde_json::to_value(l).ok()).unwrap_or_default();
+            f.clear_log = *CLEAR_LOG.lock().unwrap();
             return f;
         }
         if brains {
@@ -129,7 +189,7 @@ mod os {
     }
 
     fn build(app: &AppHandle, id: &str) -> model::Page {
-        model::page(id, &settings_json(app), &facts(app, id == "quick", matches!(id, "speaking" | "listening"), id == "brains")).unwrap_or_else(|| model::web_page(id))
+        model::page(id, &settings_json(app), &facts(app, id == "quick", matches!(id, "speaking" | "listening"), id == "brains", id == "permissions", id == "skills")).unwrap_or_else(|| model::web_page(id))
     }
 
     fn config(app: &AppHandle, scale: f32) -> Config {
@@ -151,6 +211,9 @@ mod os {
         let scale = scale as f32;
         if id == "brains" {
             read_accounts(app, None);
+        }
+        if id == "skills" {
+            skills_load(app, None);
         }
         let p = build(app, id);
         let (w, h) = ((view::W * scale) as f64, (view::H * scale) as f64);
@@ -196,9 +259,25 @@ mod os {
                     *SIGN_OUT.lock().unwrap() = None;
                     read_accounts(app, None);
                 }
+                if id == "skills" {
+                    skills_put(|v| {
+                        v["list"] = serde_json::Value::Null;
+                        v["remove"] = serde_json::Value::Null;
+                    });
+                    skills_load(app, None);
+                }
                 win::show(build(app, id), model::sidebar_of(id));
             }
-            Act::Set("wake", _) => {
+            Act::Set(key, value) if key == "skills:project" => {
+                skills_put(|v| {
+                    v["project"] = value;
+                    v["list"] = serde_json::Value::Null;
+                    v["message"] = serde_json::json!("");
+                });
+                redraw(app);
+                skills_load(app, None);
+            }
+            Act::Set(key, _) if key == "wake" => {
                 // « Hey Groovy »: Flow's own prefs, as the web quick settings' switch.
                 let flow = app.state::<Arc<crate::flow::Flow>>();
                 let mut prefs = flow.store.lock().unwrap().prefs.clone();
@@ -207,11 +286,23 @@ mod os {
                 redraw(app);
             }
             Act::Set(key, value) => {
+                let key = key.as_str();
                 let mut json = settings_json(app);
                 if !model::set(&mut json, key, value.clone()) {
                     return;
                 }
                 crate::log::line(format!("native settings: {key} = {value}"));
+                if let Some(tool) = key.strip_prefix("/_perms/") {
+                    // The same write as the web's tools_set_permission (logged as a change there).
+                    let perm = value.as_str().and_then(crate::tools::Perm::parse);
+                    if let (Some(perm), Ok(conn)) = (perm, crate::db::conn()) {
+                        if let Err(e) = crate::tools::set_permission(&conn, tool, perm) {
+                            crate::log::line(format!("native settings: permission of {tool}: {e}"));
+                        }
+                    }
+                    redraw(app);
+                    return;
+                }
                 if key.starts_with("/_flow/") || matches!(key, "voice" | "speed") {
                     // Flow's prefs, saved as the web's ctx.setPrefs saves them.
                     let Ok(prefs) = serde_json::from_value::<crate::flow::store::Prefs>(json["_flow"].clone()) else { return };
@@ -256,8 +347,96 @@ mod os {
                     redraw(app);
                 }
                 other => {
-                    if let Some(id) = other.strip_prefix("up:") {
-                        on_act(app, Act::Set("brainOrder:up", serde_json::json!(id)));
+                    if let Some(name) = other.strip_prefix("skill-remove:") {
+                        let sure = skills_state()["remove"] == name;
+                        let name = name.to_string();
+                        skills_put(|v| v["remove"] = if sure { serde_json::Value::Null } else { serde_json::json!(name.clone()) });
+                        if sure {
+                            skills_load(
+                                app,
+                                Some(Box::new(move |a, p| {
+                                    Some(match tauri::async_runtime::block_on(crate::skills::manage::skills_remove(a.clone(), p.to_string(), vec![name.clone()], None, None)) {
+                                        Ok(()) => tf("{0} was removed. Undo brings it back.", &[("0", &name)]),
+                                        Err(e) => e,
+                                    })
+                                })),
+                            );
+                        }
+                        redraw(app);
+                    } else if other == "skills-check" {
+                        skills_put(|v| v["message"] = serde_json::json!(t("Asking GitHub for newer versions…")));
+                        redraw(app);
+                        skills_load(
+                            app,
+                            Some(Box::new(|_, p| {
+                                Some(match tauri::async_runtime::block_on(crate::skills::manage::skills_check_updates(p.to_string())) {
+                                    Ok(infos) => {
+                                        let v = serde_json::to_value(&infos).unwrap_or_default();
+                                        let n = v.as_array().map(|l| l.iter().filter(|i| i["state"] == "available").count()).unwrap_or(0);
+                                        if n > 0 { tf("{0} skills have an update.", &[("0", &n.to_string())]) } else { t("Everything is up to date.") }
+                                    }
+                                    Err(e) => e,
+                                })
+                            })),
+                        );
+                    } else if other == "skills-update" {
+                        skills_put(|v| v["message"] = serde_json::json!(t("Updating…")));
+                        redraw(app);
+                        skills_load(
+                            app,
+                            Some(Box::new(|a, p| {
+                                Some(match tauri::async_runtime::block_on(crate::skills::manage::skills_update(a.clone(), p.to_string(), None, None, None)) {
+                                    Ok(r) => {
+                                        let v = serde_json::to_value(&r).unwrap_or_default();
+                                        let names = |k: &str| v[k].as_array().map(|l| l.iter().filter_map(|x| x.as_str()).collect::<Vec<_>>().join(", ")).unwrap_or_default();
+                                        let up = names("updated");
+                                        let kept = names("kept");
+                                        let mut parts = vec![if up.is_empty() { t("Nothing needed updating.") } else { tf("Updated: {0}.", &[("0", &up)]) }];
+                                        if !kept.is_empty() {
+                                            parts.push(tf("Kept your edited versions of: {0}.", &[("0", &kept)]));
+                                        }
+                                        parts.join(" ")
+                                    }
+                                    Err(e) => e,
+                                })
+                            })),
+                        );
+                    } else if other == "skills-undo" {
+                        skills_load(
+                            app,
+                            Some(Box::new(|a, p| {
+                                Some(match tauri::async_runtime::block_on(crate::skills::manage::skills_undo(a.clone(), p.to_string())) {
+                                    Ok(_) => t("Undone."),
+                                    Err(e) => e,
+                                })
+                            })),
+                        );
+                    } else if other == "perm-reset" {
+                        let tools: Vec<serde_json::Value> = crate::tools::tools_list().ok().and_then(|l| serde_json::to_value(l).ok()).and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default();
+                        if let Ok(conn) = crate::db::conn() {
+                            for (id, def) in model::changed(&tools) {
+                                if let Some(p) = crate::tools::Perm::parse(&def) {
+                                    let _ = crate::tools::set_permission(&conn, &id, p);
+                                }
+                            }
+                        }
+                        redraw(app);
+                    } else if other == "log-clear" {
+                        // Twice, as the web's "Click again to clear".
+                        let mut armed = CLEAR_LOG.lock().unwrap();
+                        if *armed {
+                            *armed = false;
+                            drop(armed);
+                            if let Err(e) = crate::tools::tools_log_clear() {
+                                crate::log::line(format!("native settings: clearing the log: {e}"));
+                            }
+                        } else {
+                            *armed = true;
+                            drop(armed);
+                        }
+                        redraw(app);
+                    } else if let Some(id) = other.strip_prefix("up:") {
+                        on_act(app, Act::Set("brainOrder:up".into(), serde_json::json!(id)));
                     } else if let Some(id) = other.strip_prefix("signin:") {
                         // The tool's own sign-in, in the browser (signin.rs); no password goes through Groovy.
                         let id = id.to_string();
@@ -339,7 +518,7 @@ mod os {
             }));
             std::thread::sleep(std::time::Duration::from_secs(3));
             say("island");
-            for page in ["general", "sounds", "about", "speaking", "listening", "brains"] {
+            for page in ["general", "sounds", "about", "speaking", "listening", "brains", "permissions", "skills"] {
                 std::thread::sleep(std::time::Duration::from_secs(4));
                 main(&app, Box::new(move |a| on_act(a, Act::Go(page))));
                 std::thread::sleep(std::time::Duration::from_millis(800));
@@ -347,11 +526,11 @@ mod os {
             }
             std::thread::sleep(std::time::Duration::from_secs(4));
             main(&app, Box::new(|a| on_act(a, Act::Go("island"))));
-            main(&app, Box::new(|a| on_act(a, Act::Set("/islandBackdrop", serde_json::json!("solid")))));
+            main(&app, Box::new(|a| on_act(a, Act::Set("/islandBackdrop".into(), serde_json::json!("solid")))));
             std::thread::sleep(std::time::Duration::from_millis(1500));
             say("backdrop-solid");
             std::thread::sleep(std::time::Duration::from_secs(4));
-            main(&app, Box::new(|a| on_act(a, Act::Set("/islandBackdrop", serde_json::json!("soft")))));
+            main(&app, Box::new(|a| on_act(a, Act::Set("/islandBackdrop".into(), serde_json::json!("soft")))));
             main(&app, Box::new(|a| {
                 win::close();
                 if let Some(((cx, cy), _, scale)) = crate::island::native_spot(a) {
