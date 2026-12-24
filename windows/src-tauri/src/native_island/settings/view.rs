@@ -569,6 +569,13 @@ mod tests {
             clear_log: false,
             memory: serde_json::json!({ "memories": [{ "kind": "fact", "content": "Likes Kokoro" }], "conversations": [{ "title": "Plans for Friday" }] }),
             skills: serde_json::json!({ "projects": ["C:\\code\\groovy"], "project": "C:\\code\\groovy", "list": [{ "name": "pdf", "description": "Read and fill PDFs", "source": "anthropics/skills" }] }),
+            extra: serde_json::json!({
+                "tasks": [{ "id": 1, "text": "Call the dentist", "dueAt": 1_000_600, "done": false }, { "id": 2, "text": "Buy milk", "dueAt": null, "done": true }],
+                "now": 1_000_000, "offset": 0, "due": 1, "delete": 2,
+                "browsers": { "installed": [{ "id": "chrome", "name": "Google Chrome" }, { "id": "edge", "name": "Microsoft Edge" }], "default": "edge", "engines": [{ "id": "duckduckgo", "name": "DuckDuckGo" }, { "id": "google", "name": "Google" }] },
+                "agents": [{ "id": "codex", "name": "Codex", "installed": true, "path": "C:\\Users\\me\\.codex\\config.toml", "hookReady": true, "approvals": true }, { "id": "gemini", "name": "Gemini CLI", "installed": false, "path": "C:\\Users\\me\\.gemini\\settings.json", "hookReady": true, "approvals": false }],
+                "plan": { "agent": "gemini", "install": true, "diff": "+ \"hooks\": {}", "backup": "", "fingerprint": "x" }
+            }),
         };
         model::page(id, &s, &f)
             .or_else(|| Some(model::web_page(id)))
@@ -577,7 +584,7 @@ mod tests {
 
     #[test]
     fn everything_fits_the_window_and_nothing_overlaps() {
-        for id in model::NATIVE.iter().chain(&["reminders"]) {
+        for id in model::NATIVE.iter().chain(&["dictation"]) {
             let mode = if *id == "quick" { Mode::Quick } else { Mode::Full };
             for rtl in [false, true] {
                 let p = page(id);

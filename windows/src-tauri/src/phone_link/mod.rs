@@ -340,6 +340,16 @@ pub fn phone_link_set_enabled(
 ) -> Result<Status, String> {
     // It starts a network server: only the switch in Settings may do it.
     only_settings(&window)?;
+    switch(&app, &link, &shared, enabled)?;
+    Ok(status_of(&link, enabled))
+}
+
+/// The native Settings' switch (it is the Settings window itself): the same start or stop and save.
+pub fn set_enabled_native(app: &AppHandle, enabled: bool) -> Result<(), String> {
+    switch(app, &app.state::<Lazy>(), &app.state::<Shared>(), enabled)
+}
+
+fn switch(app: &AppHandle, link: &Lazy, shared: &Shared, enabled: bool) -> Result<(), String> {
     if enabled {
         link.start()?;
     } else {
@@ -354,7 +364,7 @@ pub fn phone_link_set_enabled(
         current.clone()
     };
     let _ = app.emit("settings-changed", updated);
-    Ok(status_of(&link, enabled))
+    Ok(())
 }
 
 /// The pairing link and its QR code. Only the settings window may ask: the token

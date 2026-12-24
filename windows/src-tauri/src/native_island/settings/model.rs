@@ -78,7 +78,7 @@ pub const HIDDEN: &[NavPage] = &[
 ];
 
 /// The pages drawn natively so far; the others open the web Settings on that page.
-pub const NATIVE: &[&str] = &["island", "general", "sounds", "about", "quick", "speaking", "listening", "brains", "permissions", "skills", "memory", "system"];
+pub const NATIVE: &[&str] = &["island", "general", "sounds", "about", "quick", "speaking", "listening", "brains", "permissions", "skills", "memory", "system", "reminders", "browser"];
 
 pub fn is_native(page: &str) -> bool {
     NATIVE.contains(&page)
@@ -167,6 +167,9 @@ pub struct Facts {
     pub skills: Value,
     /// Memory: memory_list and history_list (their JSON), the folder, which Clear is pressed once, the last message.
     pub memory: Value,
+    /// The pages since stage 5's second half: what each shows that isn't a setting, as its own JSON
+    /// (Reminders: tasks; Browser & agents: browsers, agents, a preview; Accounts; Wardrobe; Dictation).
+    pub extra: Value,
 }
 
 fn row(name: &str, detail: Option<&str>, ctl: Ctl) -> Row {
@@ -233,6 +236,8 @@ pub fn page(id: &str, s: &Value, f: &Facts) -> Option<Page> {
         "skills" => skills(f),
         "memory" => memory(s, f),
         "system" => system(s, f),
+        "reminders" => reminders(s, f),
+        "browser" => browser(s, f),
         _ => return None,
     };
     Some(Page { id: def.id, title: t(def.title), subtitle: t(def.subtitle), cards })
@@ -1000,6 +1005,189 @@ fn system(s: &Value, f: &Facts) -> Vec<Card> {
     ]
 }
 
+/// A text field writing `key` (its hint a key of t()).
+fn field(key: &str, value: &str, hint: &str) -> Ctl {
+    Ctl::Field { key: key.to_string(), value: value.to_string(), hint: t(hint), secret: false, stored: false }
+}
+
+/// breaks.ts's choices, in minutes (0: off).
+const BREAKS: [(&str, &str, &[i64]); 3] = [
+    ("/breakWater", n_("Drink water"), &[0, 30, 45, 60, 90, 120]),
+    ("/breakStretch", n_("Stand up and stretch"), &[0, 30, 45, 60, 90, 120]),
+    ("/breakEyes", n_("Rest your eyes"), &[0, 20, 30, 45, 60]),
+];
+
+/// The new reminder's time (minutes from now; -1: tomorrow 09:00; 0: none, or read from its words).
+pub const DUE: [i64; 5] = [0, 10, 30, 60, -1];
+
+/// How far off `due` is (Unix s), in words; `clock` is its local "HH:MM".
+pub fn due_label(due: i64, now: i64, clock: &str, done: bool) -> String {
+    let d = due - now;
+    if d < 0 {
+        return if done { clock.to_string() } else { tf("overdue · {date}", &[("date", clock)]) };
+    }
+    let m = (d + 59) / 60;
+    if m < 60 {
+        tf("in {n} min", &[("n", &m.to_string())])
+    } else if m < 24 * 60 {
+        tf("in {h} h {m} min", &[("h", &(m / 60).to_string()), ("m", &(m % 60).to_string())])
+    } else {
+        tf("in {n} days", &[("n", &(m / (24 * 60)).to_string())])
+    }
+}
+
+/// Everyday → Reminders & breaks (settings/tasks.ts and breaks.ts, the page's two tabs as two cards).
+/// `f.extra`: {"tasks": [Task…] | null while read, "showDone", "due": DUE's index, "delete": id pressed once,
+/// "now", "offset": local minus UTC in s, "error"}.
+fn reminders(s: &Value, f: &Facts) -> Vec<Card> {
+    let x = &f.extra;
+    let due_at = x["due"].as_u64().unwrap_or(0) as usize;
+    let dues = DUE
+        .iter()
+        .map(|d| {
+            let l = match *d {
+                0 => t("None"),
+                -1 => tf("Tomorrow {time}", &[("time", "09:00")]),
+                n => tf("in {n} min", &[("n", &n.to_string())]),
+            };
+            (json!(d), l)
+        })
+        .collect();
+    let mut rows = vec![
+        Row { name: t("Add"), detail: None, ctl: field("task:add", "", "e.g. Call the dentist") },
+        Row { name: t("When"), detail: Some(t("Leave the time empty for a plain to-do. Reminders work offline; one that came due while Groovy was closed shows at the next start.")), ctl: Ctl::Choice { key: "task:due".into(), options: dues, at: due_at.min(DUE.len() - 1) } },
+    ];
+    if let Some(e) = x["error"].as_str().filter(|e| !e.is_empty()) {
+        rows.push(Row { name: e.to_string(), detail: None, ctl: Ctl::None });
+    }
+    let now = x["now"].as_i64().unwrap_or(0);
+    let offset = x["offset"].as_i64().unwrap_or(0);
+    let mut list = Vec::new();
+    match x["tasks"].as_array() {
+        None => list.push(row("Loading…", None, Ctl::None)),
+        Some(l) if l.is_empty() => list.push(row("Nothing to do. Enjoy it.", None, Ctl::None)),
+        Some(l) => {
+            for task in l {
+                let (Some(id), Some(text)) = (task["id"].as_i64(), task["text"].as_str()) else { continue };
+                let done = task["done"] == true;
+                let detail = task["dueAt"].as_i64().map(|d| {
+                    let local = (d + offset).rem_euclid(86_400);
+                    due_label(d, now, &format!("{:02}:{:02}", local / 3600, local % 3600 / 60), done)
+                });
+                let name = if done { format!("✓ {text}") } else { text.to_string() };
+                list.push(Row { name, detail, ctl: Ctl::Toggle { key: format!("task:done:{id}"), on: done } });
+                let sure = x["delete"].as_i64() == Some(id);
+                list.push(Row { name: String::new(), detail: None, ctl: button(&format!("task:delete:{id}"), if sure { "Click again to delete" } else { "Delete" }, sure) });
+            }
+        }
+    }
+    let show = x["showDone"] == true;
+    list.push(row("Show done", None, button("task:show", if show { "Hide done" } else { "Show done" }, false)));
+    list.push(row("Clear done", None, button("task:clear", "Clear done", false)));
+    let breaks = BREAKS
+        .iter()
+        .map(|(key, name, mins)| {
+            let mut options: Vec<(Value, String)> = mins.iter().map(|m| (json!(m), if *m == 0 { t("Off") } else { tf("Every {0} min", &[("0", &m.to_string())]) })).collect();
+            // A value the list doesn't have (settings.json edited by hand) is shown, as the web does.
+            if let Some(m) = get(s, key).as_i64().filter(|m| !mins.contains(m)) {
+                options.push((json!(m), tf("Every {0} min", &[("0", &m.to_string())])));
+            }
+            row(name, None, choice(s, key, options))
+        })
+        .chain(std::iter::once(row("Groovy pops out to remind you, and says it out loud when voice is on. “Done” starts the timer again; “In 10 min” asks again a little later.", None, Ctl::None)))
+        .collect();
+    vec![
+        Card { title: Some(t("Reminders and to-dos")), rows },
+        Card { title: None, rows: list },
+        Card { title: Some(t("Breaks")), rows: breaks },
+    ]
+}
+
+/// Computer → Browser & agents (main.ts's browserSection, agents.ts, the phone's switch).
+/// `f.extra`: {"browsers": browser::browsers(), "agents": [AgentStatus…] | null, "plan": {"agent", "install",
+/// "diff", "backup", "fingerprint"} (a preview shown, waiting for its yes), "message"}.
+fn browser(s: &Value, f: &Facts) -> Vec<Card> {
+    let x = &f.extra;
+    let b = &x["browsers"];
+    let installed = b["installed"].as_array().cloned().unwrap_or_default();
+    let default_name = installed.iter().find(|i| i["id"] == b["default"]).and_then(|i| i["name"].as_str());
+    let mut browsers = vec![(json!("default"), default_name.map_or_else(|| t("Windows' default browser"), |n| tf("Windows' default ({name})", &[("name", n)])))];
+    browsers.extend(installed.iter().filter_map(|i| Some((i["id"].clone(), i["name"].as_str()?.to_string()))));
+    let names: Vec<&str> = installed.iter().filter_map(|i| i["name"].as_str()).collect();
+    let found = if b.is_null() {
+        String::new()
+    } else if names.is_empty() {
+        t("No other browser found on this PC.")
+    } else {
+        tf("Found on this PC: {names}.", &[("names", &names.join(", "))])
+    };
+    let mut engines: Vec<(Value, String)> = b["engines"].as_array().into_iter().flatten().filter_map(|e| Some((e["id"].clone(), e["name"].as_str()?.to_string()))).collect();
+    if engines.is_empty() {
+        engines.push((json!("duckduckgo"), "DuckDuckGo".into()));
+    }
+    let pick = |key: &str, list: Vec<(Value, String)>, fallback: &str| {
+        let now = get(s, key);
+        let now = if now.is_null() { json!(fallback) } else { now };
+        let at = list.iter().position(|(v, _)| *v == now).unwrap_or(0);
+        Ctl::Choice { key: key.to_string(), options: list, at }
+    };
+    let web = vec![
+        Row { name: t("Groovy opens pages in"), detail: (!found.is_empty()).then_some(found), ctl: pick("/browser", browsers, "default") },
+        Row { name: t("Search engine"), detail: Some(t("Groovy can open, search and navigate in DuckDuckGo. Filling in forms on websites works best in Chrome or Edge.")), ctl: pick("/searchEngine", engines, "duckduckgo") },
+    ];
+    let mut agents = vec![row("Show other coding agents in the island. Groovy adds its entries to each agent's own config: you see the exact change and where the backup goes before anything is written, and uninstalling removes only what Groovy added.", None, Ctl::None)];
+    if let Some(m) = x["message"].as_str().filter(|m| !m.is_empty()) {
+        agents.push(Row { name: m.to_string(), detail: None, ctl: Ctl::None });
+    }
+    let plan = &x["plan"];
+    match x["agents"].as_array() {
+        None => agents.push(row("Loading…", None, Ctl::None)),
+        Some(l) if l.is_empty() => agents.push(row("Groovy could not list the agents.", None, Ctl::None)),
+        Some(l) => {
+            for a in l {
+                let (Some(id), Some(name)) = (a["id"].as_str(), a["name"].as_str()) else { continue };
+                let installed = a["installed"] == true;
+                let what = if a["approvals"] == true { t("Sessions, and Allow / Deny from the island") } else { t("Sessions — approvals stay in the agent") };
+                let path = a["path"].as_str().unwrap_or("");
+                if plan["agent"] == id {
+                    // The exact change, then Back up and write (or remove), as the web shows it.
+                    let install = plan["install"] == true;
+                    let head = if install { tf("This is exactly what changes for {name}. Nothing else is touched.", &[("name", name)]) } else { t("This removes Groovy's entries only. Everything else stays.") };
+                    let backup = plan["backup"].as_str().filter(|b| !b.is_empty()).map_or_else(|| t("No existing file — nothing to back up."), |b| tf("Backup → {path}", &[("path", b)]));
+                    let diff: String = plan["diff"].as_str().unwrap_or("").lines().filter(|l| l.starts_with(['+', '-'])).take(8).collect::<Vec<_>>().join("\n");
+                    agents.push(Row { name: format!("{name} · {head}"), detail: Some(format!("{diff}\n{backup}")), ctl: button(&format!("agent:apply:{id}"), if install { "Back up and write" } else { "Back up and remove" }, true) });
+                    agents.push(Row { name: String::new(), detail: None, ctl: button("agent:cancel", "Cancel", false) });
+                    continue;
+                }
+                let ctl = if a["hookReady"] != true && !installed {
+                    Ctl::None
+                } else {
+                    button(&format!("agent:preview:{id}:1"), if installed { "Reinstall…" } else { "Install…" }, !installed)
+                };
+                let detail = if a["hookReady"] != true { format!("{what}\n{}", t("The relay isn't installed yet. Restart Groovy.")) } else { format!("{what}\n{path}") };
+                agents.push(Row { name: format!("{} {name}", if installed { "●" } else { "○" }), detail: Some(detail), ctl });
+                if installed {
+                    agents.push(Row { name: String::new(), detail: None, ctl: button(&format!("agent:preview:{id}:0"), "Uninstall…", false) });
+                }
+            }
+        }
+    }
+    vec![
+        Card { title: Some(t("Browser")), rows: web },
+        Card { title: Some(t("Agents")), rows: agents },
+        Card {
+            title: Some(t("Android phone")),
+            rows: vec![
+                row("Send your agents' sessions to Groovy for Android and answer permission requests from the phone. Off by default; it only listens on your local network.", None, Ctl::None),
+                // Its own switch (phone_link_set_enabled starts or stops the server), not a plain setting.
+                Row { name: t("Phone link"), detail: Some(t("Allow on the phone asks for the fingerprint or the screen lock. Deny does not.")), ctl: Ctl::Toggle { key: "phone:on".into(), on: get(s, "/phoneLink") == true } },
+                // The pairing code is a QR picture: the web page shows it.
+                row("Show pairing code", Some("If Windows asks about the firewall, allow Groovy on private networks. The phone and this computer must be on the same Wi-Fi."), button("web:phone", "Show pairing code", false)),
+            ],
+        },
+    ]
+}
+
 /// The island's quick settings (views/views.ts's buildSettings).
 fn quick(s: &Value, f: &Facts) -> Vec<Card> {
     let closes = AUTO_CLOSE.iter().map(|c| (json!(c), if *c == 0.0 { t("When I leave") } else if *c < 0.0 { t("Click away") } else { format!("{c} s") })).collect();
@@ -1210,7 +1398,7 @@ mod tests {
             let p = page(id, &s, &f).unwrap_or_else(|| panic!("{id}"));
             assert!(!p.cards.is_empty(), "{id}");
         }
-        assert!(page("reminders", &s, &f).is_none());
+        assert!(page("dictation", &s, &f).is_none());
         assert!(page("nowhere", &s, &f).is_none());
     }
 
@@ -1427,7 +1615,7 @@ mod tests {
         let s = defaults();
         let f = Facts { version: "1".into(), ..Default::default() };
         let mut words = vec![];
-        for id in NATIVE.iter().chain(&["reminders"]) {
+        for id in NATIVE.iter().chain(&["dictation"]) {
             let p = page(id, &s, &f).unwrap_or_else(|| web_page(id));
             words.push(p.title.clone());
             words.push(p.subtitle.clone());
@@ -1453,13 +1641,22 @@ mod tests {
             w.is_empty() || w == "Groovy" || w.starts_with("Groovy ") || w.contains(" s after") || w.ends_with(" s") || w.ends_with('×') || w.starts_with(['✓', '✗']) || w.contains(" · ")
                 || w.starts_with(|c: char| c.is_ascii_digit())
                 || w.starts_with("After ")
-                || ["Fish Audio", "Ivy", "Leo", "ElevenLabs", "Claude", "Gemini", "OpenAI", "OpenRouter", "Claude Code", "Codex", "Gemini (sign-in)"].contains(&w)
+                // A template with its number filled in (its key is checked below).
+                || w.contains(|c: char| c.is_ascii_digit())
+                || ["Fish Audio", "DuckDuckGo", "Ivy", "Leo", "ElevenLabs", "Claude", "Gemini", "OpenAI", "OpenRouter", "Claude Code", "Codex", "Gemini (sign-in)"].contains(&w)
         };
         let mut missing = Vec::new();
         for lang in crate::i18n::LANGUAGES.iter().filter(|l| **l != "en") {
             for w in words.iter().filter(|w| !own(w)) {
                 if !crate::i18n::has(lang, w) {
                     missing.push(format!("{lang}: {w}"));
+                }
+            }
+        }
+        for key in ["in {n} min", "Tomorrow {time}", "Every {0} min", "in {h} h {m} min", "in {n} days", "overdue · {date}"] {
+            for lang in crate::i18n::LANGUAGES.iter().filter(|l| **l != "en") {
+                if !crate::i18n::has(lang, key) {
+                    missing.push(format!("{lang}: {key}"));
                 }
             }
         }

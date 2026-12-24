@@ -24381,6 +24381,17 @@
    "pt-BR": "Esta página ainda é desenhada pelas Configurações web. Ela abre lá, nesta mesma página.",
    "ru": "Эту страницу пока рисуют веб-настройки. Она откроется там, на этой же странице.",
    "id": "Halaman ini masih digambar oleh Pengaturan web. Halaman ini terbuka di sana, di halaman yang sama."
+  },
+  "When": {
+   "zh-Hans": "时间",
+   "hi": "कब",
+   "es": "Cuándo",
+   "ar": "متى",
+   "fr": "Quand",
+   "bn": "কখন",
+   "pt-BR": "Quando",
+   "ru": "Когда",
+   "id": "Kapan"
   }
  }
 }

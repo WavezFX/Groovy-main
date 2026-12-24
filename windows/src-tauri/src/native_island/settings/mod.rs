@@ -41,6 +41,168 @@ mod os {
     /// Each missing tool's install (model::install_row's `st`), by plan id.
     static INSTALL: std::sync::Mutex<Option<serde_json::Value>> = std::sync::Mutex::new(None);
 
+    /// The newer pages' own state (Facts.extra's parts that aren't read fresh), by page id.
+    static EXTRA: std::sync::Mutex<Option<serde_json::Value>> = std::sync::Mutex::new(None);
+
+    fn extra_put(page: &str, f: impl FnOnce(&mut serde_json::Value)) {
+        let mut g = EXTRA.lock().unwrap();
+        let v = g.get_or_insert_with(|| serde_json::json!({}));
+        f(&mut v[page]);
+    }
+
+    fn extra_of(page: &str) -> serde_json::Value {
+        EXTRA.lock().unwrap().as_ref().map(|v| v[page].clone()).unwrap_or_default()
+    }
+
+    /// What the newer pages show besides the settings (model.rs's Facts.extra), read as they're drawn.
+    fn page_extra(app: &AppHandle, id: &str) -> serde_json::Value {
+        let mut x = extra_of(id);
+        if !x.is_object() {
+            x = serde_json::json!({});
+        }
+        match id {
+            "reminders" => {
+                let now = crate::db::now();
+                let lt = crate::platform::local_time();
+                let day = (lt.hour * 3600 + lt.minute * 60 + lt.second) as i64;
+                // Local minus UTC, to the quarter hour (time zones), in -12 h..+14 h.
+                let off = (day - now.rem_euclid(86_400) + 86_400 + 12 * 3600).rem_euclid(86_400) - 12 * 3600;
+                x["now"] = serde_json::json!(now);
+                x["offset"] = serde_json::json!((off as f64 / 900.0).round() as i64 * 900);
+                x["tasks"] = match crate::tasks::task_list(x["showDone"] == true) {
+                    Ok(l) => serde_json::to_value(l).unwrap_or_default(),
+                    Err(e) => {
+                        x["error"] = serde_json::json!(e);
+                        serde_json::json!([])
+                    }
+                };
+            }
+            "browser" => {
+                x["browsers"] = crate::browser::browsers();
+                x["agents"] = serde_json::to_value(crate::agents::list()).unwrap_or_default();
+            }
+            _ => {}
+        }
+        let _ = app;
+        x
+    }
+
+    /// The newer pages' controls (task:…, agent:…, phone:…); false: not one of theirs.
+    fn extra_act(app: &AppHandle, act: &Act) -> bool {
+        match act {
+            Act::Set(key, value) if key == "task:add" => {
+                let text = value.as_str().unwrap_or("").trim().to_string();
+                if text.is_empty() {
+                    return true;
+                }
+                let due = model::DUE.get(extra_of("reminders")["due"].as_u64().unwrap_or(0) as usize).copied().unwrap_or(0);
+                let now = crate::db::now();
+                // No time picked: one in its words is read, as the island's « remind me » does.
+                let (text, at) = match due {
+                    0 => match crate::tasks::task_parse(text.clone()).and_then(|p| serde_json::to_value(p).ok()) {
+                        Some(p) if p["text"].as_str().is_some_and(|t| !t.is_empty()) => (p["text"].as_str().unwrap_or("").to_string(), p["dueAt"].as_i64()),
+                        _ => (text, None),
+                    },
+                    -1 => {
+                        let lt = crate::platform::local_time();
+                        let day = (lt.hour * 3600 + lt.minute * 60 + lt.second) as i64;
+                        (text, Some(now - day + 86_400 + 9 * 3600))
+                    }
+                    m => (text, Some(now + m * 60)),
+                };
+                let r = crate::tasks::task_add(text, at);
+                extra_put("reminders", |v| {
+                    v["error"] = serde_json::json!(r.err().unwrap_or_default());
+                    v["due"] = serde_json::json!(0);
+                });
+                redraw(app);
+            }
+            Act::Set(key, value) if key == "task:due" => {
+                let at = model::DUE.iter().position(|d| value.as_i64() == Some(*d)).unwrap_or(0);
+                extra_put("reminders", |v| v["due"] = serde_json::json!(at));
+                redraw(app);
+            }
+            Act::Set(key, value) if key.starts_with("task:done:") => {
+                if let Ok(id) = key.trim_start_matches("task:done:").parse::<i64>() {
+                    if let Err(e) = crate::tasks::task_set_done(id, value == true) {
+                        crate::log::line(format!("native settings: task {id}: {e}"));
+                    }
+                }
+                redraw(app);
+            }
+            Act::Set(key, value) if key == "phone:on" => {
+                if let Err(e) = crate::phone_link::set_enabled_native(app, value == true) {
+                    crate::log::line(format!("native settings: phone link: {e}"));
+                }
+                redraw(app);
+            }
+            Act::Press(id) if id.starts_with("task:delete:") => {
+                let Ok(n) = id.trim_start_matches("task:delete:").parse::<i64>() else { return true };
+                // Twice, as the web's confirmClick.
+                if extra_of("reminders")["delete"].as_i64() == Some(n) {
+                    let _ = crate::tasks::task_delete(n);
+                    extra_put("reminders", |v| v["delete"] = serde_json::Value::Null);
+                } else {
+                    extra_put("reminders", |v| v["delete"] = serde_json::json!(n));
+                }
+                redraw(app);
+            }
+            Act::Press(id) if id == "task:show" => {
+                extra_put("reminders", |v| v["showDone"] = serde_json::json!(v["showDone"] != true));
+                redraw(app);
+            }
+            Act::Press(id) if id == "task:clear" => {
+                let _ = crate::tasks::task_clear_done();
+                redraw(app);
+            }
+            Act::Press(id) if id.starts_with("agent:preview:") => {
+                let rest = id.trim_start_matches("agent:preview:");
+                let (agent, install) = rest.rsplit_once(':').map(|(a, i)| (a.to_string(), i == "1")).unwrap_or((rest.to_string(), true));
+                match crate::agents::preview(&agent, install) {
+                    Ok(plan) => extra_put("browser", |v| {
+                        v["plan"] = serde_json::json!({ "agent": agent, "install": install, "diff": plan.diff, "backup": plan.backup, "fingerprint": plan.fingerprint });
+                        v["message"] = serde_json::json!("");
+                    }),
+                    Err(e) => extra_put("browser", |v| v["message"] = serde_json::json!(e)),
+                }
+                redraw(app);
+            }
+            Act::Press(id) if id.starts_with("agent:apply:") => {
+                // Only the preview the user looked at is written (its fingerprint), as agent_hooks_apply.
+                let plan = extra_of("browser")["plan"].clone();
+                let agent = id.trim_start_matches("agent:apply:");
+                if plan["agent"] == agent {
+                    let install = plan["install"] == true;
+                    let message = match crate::agents::apply(agent, install, plan["fingerprint"].as_str().unwrap_or("")) {
+                        Ok(backups) => {
+                            if install {
+                                crate::pipe::start(app.clone());
+                            }
+                            crate::log::line(format!("agent hooks {} for {agent}", if install { "installed" } else { "removed" }));
+                            if backups.is_empty() {
+                                t("Done.")
+                            } else {
+                                tf("Done. Previous version saved as {paths}.", &[("paths", &backups.split('\n').collect::<Vec<_>>().join(", "))])
+                            }
+                        }
+                        Err(e) => tf("Could not write: {error}", &[("error", &e)]),
+                    };
+                    extra_put("browser", |v| {
+                        v["plan"] = serde_json::Value::Null;
+                        v["message"] = serde_json::json!(message);
+                    });
+                }
+                redraw(app);
+            }
+            Act::Press(id) if id == "agent:cancel" => {
+                extra_put("browser", |v| v["plan"] = serde_json::Value::Null);
+                redraw(app);
+            }
+            _ => return false,
+        }
+        true
+    }
+
     fn install_put(id: &str, f: impl FnOnce(&mut serde_json::Value)) {
         let mut g = INSTALL.lock().unwrap();
         let v = g.get_or_insert_with(|| serde_json::json!({}));
@@ -274,7 +436,9 @@ mod os {
     }
 
     fn build(app: &AppHandle, id: &str) -> model::Page {
-        model::page(id, &settings_json(app), &facts(app, id == "quick", matches!(id, "speaking" | "listening"), id == "brains", id == "permissions", id == "skills", id == "memory")).unwrap_or_else(|| model::web_page(id))
+        let mut f = facts(app, id == "quick", matches!(id, "speaking" | "listening"), id == "brains", id == "permissions", id == "skills", id == "memory");
+        f.extra = page_extra(app, id);
+        model::page(id, &settings_json(app), &f).unwrap_or_else(|| model::web_page(id))
     }
 
     fn config(app: &AppHandle, scale: f32) -> Config {
@@ -333,6 +497,9 @@ mod os {
     }
 
     fn on_act(app: &AppHandle, act: Act) {
+        if extra_act(app, &act) {
+            return;
+        }
         match act {
             Act::Close => {
                 let frames = win::frames();
