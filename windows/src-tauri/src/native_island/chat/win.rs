@@ -108,7 +108,7 @@ impl Dw {
         let face: PCWSTR = match style {
             Style::Mono => w!("Consolas"),
             Style::Icon => w!("Segoe MDL2 Assets"),
-            _ => w!("Segoe UI Variable Text"),
+            _ => w!("Segoe UI"),
         };
         let weight = if style.bold() { DWRITE_FONT_WEIGHT_SEMI_BOLD } else { DWRITE_FONT_WEIGHT_NORMAL };
         let f = self.factory.CreateTextFormat(face, None, weight, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, style.px(), w!("")).ok()?;

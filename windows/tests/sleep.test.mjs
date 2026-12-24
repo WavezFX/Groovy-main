@@ -187,6 +187,32 @@ test("native island: a card or a call keeps the folded web island, and it goes o
   assert.equal(asked, 1);
 });
 
+test("native island: a notice on show doesn't hold the folded stand-in (the pill shows notices); what holds it is said once", async () => {
+  let q = { ...resting, notice: true };
+  let asked = 0;
+  const said = [];
+  const sleep = new IslandSleep(() => q, async () => { asked += 1; return true; });
+  sleep.native((why) => said.push(why));
+  mock.timers.tick(FOLD_GRACE_MS);
+  await settle();
+  assert.equal(asked, 1, "asked at once despite the notice");
+  // The web island keeps its notice when it isn't a stand-in.
+  const web = new IslandSleep(() => ({ ...resting, notice: true }), async () => true, 1_000);
+  let webAsked = 0;
+  const web2 = new IslandSleep(() => ({ ...resting, notice: true }), async () => { webAsked += 1; return true; }, 1_000);
+  web2.rest();
+  mock.timers.tick(5_000);
+  await settle();
+  assert.equal(webAsked, 0, "a notice holds the web island");
+  void web;
+  q = { ...resting, asking: true, away: true };
+  const held = new IslandSleep(() => q, async () => true);
+  held.native((why) => said.push(why));
+  mock.timers.tick(FOLD_GRACE_MS * 8);
+  await settle();
+  assert.deepEqual(said, ["asking, away"], "said once, not on every retry");
+});
+
 test("without the native pill nothing changes: folding alone never asks", async () => {
   let asked = 0;
   const sleep = new IslandSleep(() => resting, async () => { asked += 1; return true; });

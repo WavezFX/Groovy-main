@@ -209,8 +209,8 @@ export class Island {
       expanded: State.mode === "expanded",
       moving: this.running && !this.minisOnly,
       talking: live || State.voiceCall || State.voiceListening || State.voiceSpeaking || State.dictating || State.callState !== "idle",
-      asking: State.pendingApproval != null || State.reminderDue != null || State.breakDue != null || State.brainSetup != null
-        || Notices.current != null,
+      asking: State.pendingApproval != null || State.reminderDue != null || State.breakDue != null || State.brainSetup != null,
+      notice: Notices.current != null,
       strip: this.stripActive(),
       away: State.mochiOnDesktop || State.fileDragOver || UploadSeq.isActive,
     };
@@ -306,7 +306,7 @@ export class Island {
     setMiniLife(() => this.minisMayMove(), async () => (await Bridge.minisRest()) === true);
     onMiniRest((r) => void Bridge.log(`island: minis ${r ? "keep still (Game Mode, full screen or battery saver)" : "may look around again"}`));
     // Native island (Rust UI stage 1): the folded island goes back to the native pill soon after it folds.
-    void Bridge.nativeIsland().then((on) => { if (on === true) this.sleep.native(); }).catch(() => {});
+    void Bridge.nativeIsland().then((on) => { if (on === true) this.sleep.native((why) => void Bridge.log(`island: the folded web island is kept (${why})`).catch(() => {})); }).catch(() => {});
     void onEvent<number>("island-woke", () => {
       this.minisAsleep = false;
       redrawQuietMinis();

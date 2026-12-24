@@ -42,11 +42,22 @@ export interface Quiet {
   strip: boolean;
   /** He is out on the desktop, or a file is being dragged over the island. */
   away: boolean;
+  /**
+   * A notice is on show. It holds the web island, but not the native pill's
+   * folded stand-in: the pill shows notices itself (the page's own start-up
+   * notice held the hand-back ~30 s on CI).
+   */
+  notice?: boolean;
 }
 
 /** Whether the island may ask to sleep. */
 export function canSleep(q: Quiet): boolean {
-  return !(q.expanded || q.moving || q.talking || q.asking || q.strip || q.away);
+  return !(q.expanded || q.moving || q.talking || q.asking || q.strip || q.away || q.notice === true);
+}
+
+/** What keeps the island up, for the log ("asking, away"). */
+export function blockers(q: Quiet): string {
+  return (Object.keys(q) as (keyof Quiet)[]).filter((k) => q[k] === true).join(", ");
 }
 
 export class IslandSleep {
@@ -60,6 +71,9 @@ export class IslandSleep {
   private resting = false;
   /** The native pill stands in for the folded island (`native()`). */
   private nativePill = false;
+  /** Native island: told what keeps the folded stand-in up, once per hold. */
+  private say: (why: string) => void = () => {};
+  private said = "";
 
   constructor(quiet: () => Quiet, ask: () => Promise<boolean>, delay = QUIET_MS, restTo: (resting: boolean) => void = () => {}) {
     this.quiet = quiet;
@@ -74,8 +88,9 @@ export class IslandSleep {
    * (`folded()`), whatever his own idle animation does (the pill has his face),
    * and keep asking while something else holds it.
    */
-  native() {
+  native(say: (why: string) => void = () => {}) {
     this.nativePill = true;
+    this.say = say;
     this.delay = FOLD_GRACE_MS;
     this.wait = FOLD_GRACE_MS;
     // Woken only to show something (a notice): it goes once that is done.
@@ -95,7 +110,12 @@ export class IslandSleep {
 
   private isQuiet(): boolean {
     const q = this.quiet();
-    return canSleep(this.nativePill ? { ...q, moving: false } : q);
+    if (!this.nativePill) return canSleep(q);
+    const native = { ...q, moving: false, notice: false };
+    const why = blockers(native);
+    if (why && why !== this.said) this.say(why);
+    this.said = why;
+    return !why;
   }
 
   /** Whether the page is at rest (its webview at the Low memory target). */
