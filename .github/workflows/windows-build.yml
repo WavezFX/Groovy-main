@@ -582,20 +582,6 @@ jobs:
           cargo test -p groovy skills_cli -- --ignored 2>&1 | Tee-Object -FilePath skills-cli-test.txt
           exit $LASTEXITCODE
 
-      - name: Save the cargo cache
-        # Not after a cancel: a cancelled run's files may be half written.
-        if: (success() || failure()) && steps.cargo-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v6
-        with:
-          # Downloaded crates only, never their extracted sources: cargo
-          # re-extracts those, so a half-written cache can't break a build.
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-            windows/target
-          key: windows-build-cargo-v3-${{ hashFiles('windows/Cargo.lock') }}-${{ github.sha }}
-
       - uses: actions/upload-artifact@v7
         if: always()
         with:
@@ -659,3 +645,20 @@ jobs:
             if ($keep -notcontains $a) { gh release delete-asset $tag $a -R $env:REPO -y }
           }
           Retry { gh release upload $tag (Get-ChildItem $stage -File).FullName -R $env:REPO --clobber }
+
+      # Last (build 51608262196: every test green, then the job's 90 minutes ran out
+      # while this step saved): the logs, the shots and the download go up first.
+      - name: Save the cargo cache
+        # Not after a cancel: a cancelled run's files may be half written.
+        if: (success() || failure()) && steps.cargo-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          # Downloaded crates only, never their extracted sources: cargo
+          # re-extracts those, so a half-written cache can't break a build.
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            windows/target
+          key: windows-build-cargo-v3-${{ hashFiles('windows/Cargo.lock') }}-${{ github.sha }}
+

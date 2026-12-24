@@ -1118,7 +1118,7 @@ mod os {
             }));
             std::thread::sleep(std::time::Duration::from_secs(3));
             say("island");
-            for page in ["general", "sounds", "about", "speaking", "listening", "brains", "permissions", "skills", "memory", "system"] {
+            for page in ["general", "sounds", "about", "speaking", "listening", "brains", "permissions", "skills", "memory", "system", "wardrobe", "accounts", "reminders", "browser", "dictation"] {
                 std::thread::sleep(std::time::Duration::from_secs(4));
                 main(&app, Box::new(move |a| on_act(a, Act::Go(page))));
                 std::thread::sleep(std::time::Duration::from_millis(800));
