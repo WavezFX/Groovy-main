@@ -78,7 +78,7 @@ pub const HIDDEN: &[NavPage] = &[
 ];
 
 /// The pages drawn natively so far; the others open the web Settings on that page.
-pub const NATIVE: &[&str] = &["island", "general", "sounds", "about", "quick", "speaking", "listening", "brains", "permissions", "skills", "memory"];
+pub const NATIVE: &[&str] = &["island", "general", "sounds", "about", "quick", "speaking", "listening", "brains", "permissions", "skills", "memory", "system"];
 
 pub fn is_native(page: &str) -> bool {
     NATIVE.contains(&page)
@@ -221,6 +221,7 @@ pub fn page(id: &str, s: &Value, f: &Facts) -> Option<Page> {
         "permissions" => permissions(s, f),
         "skills" => skills(f),
         "memory" => memory(s, f),
+        "system" => system(s, f),
         _ => return None,
     };
     Some(Page { id: def.id, title: t(def.title), subtitle: t(def.subtitle), cards })
@@ -940,6 +941,31 @@ fn memory(s: &Value, f: &Facts) -> Vec<Card> {
     vec![Card { title: Some(t("Memory")), rows: mem }, Card { title: Some(t("Chat history")), rows: chats }]
 }
 
+// ── System (settings/system.ts) ──────────────────────────────────────────────
+
+/// system.ts's UNLOAD: the setting, its short label, its long one.
+const UNLOAD: [(&str, &str, &str); 4] = [("30s", n_("30 s"), n_("30 seconds")), ("2m", n_("2 min"), n_("2 minutes")), ("5m", n_("5 min"), n_("5 minutes")), ("keep", n_("Keep"), n_("Keep loaded"))];
+
+/// App → System: when idle models are unloaded, feedback; the live meters stay on the web page.
+fn system(s: &Value, f: &Facts) -> Vec<Card> {
+    let now = get(s, "/unloadAfter");
+    let line = match UNLOAD.iter().find(|u| now == u.0) {
+        Some(("keep", _, _)) => t("Kept loaded"),
+        Some((_, _, long)) => tf("After {time}", &[("time", &t(long))]),
+        None => String::new(),
+    };
+    vec![
+        Card {
+            title: Some(t("System")),
+            rows: vec![
+                row("Unload models when idle", Some(&line), choice(s, "/unloadAfter", UNLOAD.iter().map(|(v, short, _)| (json!(v), t(short))).collect())),
+                Row { name: format!("Groovy {}", f.version), detail: None, ctl: button("web:system", n_("Open in the full Settings"), false) },
+                row("Send feedback", Some("Opens a pre-filled report"), button("feedback", "Report", false)),
+            ],
+        },
+    ]
+}
+
 /// The island's quick settings (views/views.ts's buildSettings).
 fn quick(s: &Value, f: &Facts) -> Vec<Card> {
     let closes = AUTO_CLOSE.iter().map(|c| (json!(c), if *c == 0.0 { t("When I leave") } else if *c < 0.0 { t("Click away") } else { format!("{c} s") })).collect();
@@ -1004,6 +1030,7 @@ pub fn get(s: &Value, key: &str) -> Value {
             Some("off") => "off",
             _ => "ask",
         }),
+        "/unloadAfter" => json!(s["unloadAfter"].as_str().filter(|v| UNLOAD.iter().any(|u| u.0 == *v)).unwrap_or("2m")),
         "/islandShape" => json!(if s["islandShape"] == "classic" { "classic" } else { "pill" }),
         "/islandDepth" => json!(s["islandDepth"].as_str().filter(|v| ["compact", "tall"].contains(v)).unwrap_or("normal")),
         "/islandBackdrop" => json!(s["islandBackdrop"].as_str().filter(|v| ["soft", "solid"].contains(v)).unwrap_or("none")),
@@ -1148,7 +1175,7 @@ mod tests {
             let p = page(id, &s, &f).unwrap_or_else(|| panic!("{id}"));
             assert!(!p.cards.is_empty(), "{id}");
         }
-        assert!(page("system", &s, &f).is_none());
+        assert!(page("reminders", &s, &f).is_none());
         assert!(page("nowhere", &s, &f).is_none());
     }
 
@@ -1350,7 +1377,7 @@ mod tests {
         let s = defaults();
         let f = Facts { version: "1".into(), ..Default::default() };
         let mut words = vec![];
-        for id in NATIVE.iter().chain(&["system"]) {
+        for id in NATIVE.iter().chain(&["reminders"]) {
             let p = page(id, &s, &f).unwrap_or_else(|| web_page(id));
             words.push(p.title.clone());
             words.push(p.subtitle.clone());
@@ -1375,6 +1402,7 @@ mod tests {
         let own = |w: &str| {
             w.is_empty() || w == "Groovy" || w.starts_with("Groovy ") || w.contains(" s after") || w.ends_with(" s") || w.ends_with('×') || w.starts_with(['✓', '✗']) || w.contains(" · ")
                 || w.starts_with(|c: char| c.is_ascii_digit())
+                || w.starts_with("After ")
                 || ["Fish Audio", "Ivy", "Leo", "ElevenLabs", "Claude", "Gemini", "OpenAI", "OpenRouter", "Claude Code", "Codex", "Gemini (sign-in)"].contains(&w)
         };
         let mut missing = Vec::new();

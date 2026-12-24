@@ -540,7 +540,7 @@ mod tests {
 
     #[test]
     fn everything_fits_the_window_and_nothing_overlaps() {
-        for id in model::NATIVE.iter().chain(&["system"]) {
+        for id in model::NATIVE.iter().chain(&["reminders"]) {
             let mode = if *id == "quick" { Mode::Quick } else { Mode::Full };
             for rtl in [false, true] {
                 let p = page(id);

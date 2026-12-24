@@ -343,6 +343,11 @@ mod os {
                     web(app, page);
                 }
                 "releases" => crate::platform::open_url(RELEASES),
+                "feedback" => {
+                    // The same pre-filled report as the web page's (no system details beyond the version).
+                    let body = format!("Groovy {}\n\nWhat happened:\n", env!("CARGO_PKG_VERSION")).replace('\n', "%0A").replace(' ', "%20");
+                    crate::platform::open_url(&format!("https://github.com/WavezFX/Groovy-main/issues/new?title=Feedback&body={body}"));
+                }
                 "sounds-folder" => crate::sounds::reveal_sounds_folder(),
                 "voice-test" => {
                     // The test phrase in the voice chosen, as the page's Play does (tts_say speaks with it).
@@ -555,7 +560,7 @@ mod os {
             }));
             std::thread::sleep(std::time::Duration::from_secs(3));
             say("island");
-            for page in ["general", "sounds", "about", "speaking", "listening", "brains", "permissions", "skills", "memory"] {
+            for page in ["general", "sounds", "about", "speaking", "listening", "brains", "permissions", "skills", "memory", "system"] {
                 std::thread::sleep(std::time::Duration::from_secs(4));
                 main(&app, Box::new(move |a| on_act(a, Act::Go(page))));
                 std::thread::sleep(std::time::Duration::from_millis(800));
