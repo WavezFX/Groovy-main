@@ -124,6 +124,9 @@ pub enum Ctl {
     Field { key: String, value: String, hint: String, secret: bool, stored: bool },
     /// A meter (0..1) and its reading: shown, never pressed.
     Meter { value: f32, label: String },
+    /// Groovy's face in a look and its colours (body, body2, glow, eyes as hex, "" for the look's
+    /// own): the Wardrobe Studio's live preview, drawn as the pill draws him. Shown, never pressed.
+    Face { look: String, colors: [String; 4] },
     /// A QR code (the phone's pairing): its side in modules and each module, row by row (true:
     /// dark). Drawn black on white with its quiet zone, never mirrored; shown, never pressed.
     Qr { side: usize, dark: Vec<bool> },
@@ -1918,10 +1921,145 @@ fn wardrobe(s: &Value, f: &Facts) -> Vec<Card> {
     vec![
         Card { title: Some(t("Look")), rows: look },
         Card { title: Some(t("Presets")), rows: presets },
-        // The catalogue of items, the colours and his live preview: the web's Wardrobe Studio.
-        Card { title: None, rows: vec![row("Wardrobe Studio", None, button("web", "Open in the full Settings", false))] },
     ]
+    .into_iter()
+    .chain(studio(s))
+    .collect()
 }
+
+// ── The Wardrobe Studio (settings/wardrobe.ts, mochi/wardrobe.ts, appearance.ts) ──
+
+/// mochi/wardrobe.ts's items in the wardrobe's order: id, name (OUTFIT_KEYS), slot, and for the
+/// seasonal ones their season (two for the head, then two for the neck).
+pub const ITEMS: [(&str, &str, &str, &str); 45] = [
+    ("leafCrown", n_("Leaf crown"), "head", ""),
+    ("acornCap", n_("Acorn cap"), "head", ""),
+    ("mushroomCap", n_("Mushroom cap"), "head", ""),
+    ("flowerCrown", n_("Flower crown"), "head", ""),
+    ("bucketHat", n_("Bucket hat"), "head", ""),
+    ("backwardsCap", n_("Backwards cap"), "head", ""),
+    ("headphones", n_("Headphones"), "head", ""),
+    ("pilotGoggles", n_("Pilot goggles"), "head", ""),
+    ("beretPin", n_("Beret & pin"), "head", ""),
+    ("miniTopHat", n_("Mini top hat"), "head", ""),
+    ("cloudBuddy", n_("Cloud buddy"), "head", ""),
+    ("antenna", n_("Antenna"), "head", ""),
+    ("diamondCrown", n_("Diamond crown"), "head", ""),
+    ("roundSpecs", n_("Round specs"), "face", ""),
+    ("shades", n_("Shades"), "face", ""),
+    ("heartGlasses", n_("Heart glasses"), "face", ""),
+    ("glowVisor", n_("Glow visor"), "face", ""),
+    ("monocle", n_("Monocle"), "face", ""),
+    ("frecklesBlush", n_("Freckles & blush"), "face", ""),
+    ("starStickers", n_("Star stickers"), "face", ""),
+    ("piratePatch", n_("Pirate patch"), "face", ""),
+    ("bandana", n_("Bandana"), "neck", ""),
+    ("bowTie", n_("Bow tie"), "neck", ""),
+    ("leafScarf", n_("Leaf scarf"), "neck", ""),
+    ("seedPendant", n_("Seed pendant"), "neck", ""),
+    ("neckPhones", n_("Neck phones"), "neck", ""),
+    ("goldChain", n_("Gold chain"), "neck", ""),
+    ("flowerLei", n_("Flower lei"), "neck", ""),
+    ("necktie", n_("Necktie"), "neck", ""),
+    ("pumpkinCap", n_("Pumpkin cap"), "head", "halloween"),
+    ("batWingBand", n_("Bat-wing band"), "head", "halloween"),
+    ("candyCornScarf", n_("Candy-corn scarf"), "neck", "halloween"),
+    ("littleGhostPal", n_("Little ghost pal"), "neck", "halloween"),
+    ("bobbleBeanie", n_("Bobble beanie"), "head", "winter"),
+    ("twigAntlers", n_("Twig antlers"), "head", "winter"),
+    ("knitStripeScarf", n_("Knit stripe scarf"), "neck", "winter"),
+    ("jingleBellCollar", n_("Jingle-bell collar"), "neck", "winter"),
+    ("bunnyEarBand", n_("Bunny-ear band"), "head", "easter"),
+    ("eggshellHat", n_("Eggshell hat"), "head", "easter"),
+    ("pastelRibbonBow", n_("Pastel ribbon bow"), "neck", "easter"),
+    ("daisyChain", n_("Daisy chain"), "neck", "easter"),
+    ("strawSunHat", n_("Straw sun hat"), "head", "summer"),
+    ("watermelonCap", n_("Watermelon cap"), "head", "summer"),
+    ("shellNecklace", n_("Shell necklace"), "neck", "summer"),
+    ("poolRing", n_("Pool ring"), "neck", "summer"),
+];
+
+/// mochi/wardrobe.ts's STAGE_LOCK: items that wait for a stage.
+const STAGE_LOCK: [(&str, u64); 6] = [("seedPendant", 1), ("flowerCrown", 2), ("miniTopHat", 3), ("cloudBuddy", 4), ("goldChain", 5), ("diamondCrown", 6)];
+/// wardrobe.ts's COLOR_FIELDS: the key, its name.
+pub const COLOR_FIELDS: [(&str, &str); 4] = [("body", n_("Body")), ("body2", n_("Body, bottom")), ("glow", n_("Glow")), ("eyes", n_("Eyes"))];
+
+fn item_slot(id: &str) -> Option<&'static str> {
+    ITEMS.iter().find(|i| i.0 == id).map(|i| i.2)
+}
+
+/// appearance.ts's wear: one item per slot; a click replaces what is in its slot, and clicking
+/// what is already worn takes it off.
+pub fn wear_item(layers: &[String], item: &str) -> Vec<String> {
+    let now: Vec<String> = layers.iter().filter(|l| item_slot(l).is_some()).cloned().collect();
+    if now.iter().any(|l| l == item) {
+        return now.into_iter().filter(|l| l != item).collect();
+    }
+    let Some(slot) = item_slot(item) else { return now };
+    std::iter::once(item.to_string()).chain(now.into_iter().filter(|l| item_slot(l) != Some(slot))).collect()
+}
+
+/// mochi/wardrobe.ts's available: seasonal items once earned, the others once their stage is reached
+/// (the highest stage any look reached, growth.ts's highestReached as saved).
+fn can_wear(s: &Value, item: &str) -> Result<(), String> {
+    let row = ITEMS.iter().find(|i| i.0 == item);
+    if let Some(season) = row.map(|i| i.3).filter(|x| !x.is_empty()) {
+        let earned = s["seasonalEarned"].as_array().is_some_and(|l| l.iter().any(|e| e == item));
+        let name = match season {
+            "halloween" => "Halloween",
+            "winter" => "Winter & Christmas",
+            "easter" => "Easter",
+            _ => "Summer",
+        };
+        return if earned { Ok(()) } else { Err(t(name)) };
+    }
+    let need = STAGE_LOCK.iter().find(|l| l.0 == item).map_or(0, |l| l.1);
+    let reached = s["growths"].as_object().into_iter().flatten().filter_map(|(_, g)| g["reached"].as_u64()).max().unwrap_or(0).max(s["growth"]["reached"].as_u64().unwrap_or(0));
+    if reached >= need { Ok(()) } else { Err(tf("Stage {n}", &[("n", &need.to_string())])) }
+}
+
+/// The Studio: his live preview (the look and its colours), each colour (a hex, or the look's own),
+/// then the items by slot, each worn or taken off with one press, the locked ones saying when.
+fn studio(s: &Value) -> Vec<Card> {
+    let a = &s["wardrobe"]["appearance"];
+    let layers: Vec<String> = a["layers"].as_array().into_iter().flatten().filter_map(|l| l.as_str().map(str::to_string)).collect();
+    let wearing: Vec<String> = layers.iter().filter_map(|l| ITEMS.iter().find(|i| i.0 == l)).map(|i| t(i.1)).collect();
+    let hexes: Vec<String> = COLOR_FIELDS.iter().map(|(k, _)| a[*k].as_str().filter(|h| is_hex(h)).unwrap_or("").to_string()).collect();
+    let preview = Row {
+        name: t("Preview"),
+        detail: Some(if wearing.is_empty() { t("None") } else { wearing.join(", ") }),
+        ctl: Ctl::Face { look: get(s, "/groovyLook").as_str().unwrap_or("night").to_string(), colors: [hexes[0].clone(), hexes[1].clone(), hexes[2].clone(), hexes[3].clone()] },
+    };
+    let mut colours = vec![preview];
+    for ((key, name), hex) in COLOR_FIELDS.iter().zip(&hexes) {
+        colours.push(Row { name: t(name), detail: Some(if hex.is_empty() { t("from the look") } else { hex.clone() }), ctl: Ctl::Field { key: format!("wardrobe:color:{key}"), value: hex.clone(), hint: "#5aff96".into(), secret: false, stored: false } });
+        if !hex.is_empty() {
+            colours.push(Row { name: String::new(), detail: None, ctl: button(&format!("wardrobe:colorreset:{key}"), "Look's own", false) });
+        }
+    }
+    let mut cards = vec![Card { title: Some(t("Wardrobe Studio")), rows: colours }];
+    for (title, pick) in [("Head", "head"), ("Face", "face"), ("Neck", "neck"), ("Seasonal", "")] {
+        let rows = ITEMS
+            .iter()
+            .filter(|i| if pick.is_empty() { !i.3.is_empty() } else { i.2 == pick && i.3.is_empty() })
+            .map(|(id, name, _, _)| {
+                let on = layers.iter().any(|l| l == id);
+                match can_wear(s, id) {
+                    Ok(()) => Row { name: t(name), detail: on.then(|| t("Wearing")), ctl: Ctl::Button { id: format!("wardrobe:item:{id}"), label: t(if on { "Remove" } else { "Wear" }), primary: on } },
+                    Err(when) => Row { name: t(name), detail: Some(when), ctl: Ctl::None },
+                }
+            })
+            .collect();
+        cards.push(Card { title: Some(t(title)), rows });
+    }
+    cards
+}
+
+/// appearance.ts's isHex.
+fn is_hex(h: &str) -> bool {
+    h.len() == 7 && h.starts_with('#') && h[1..].chars().all(|c| c.is_ascii_hexdigit())
+}
+
 
 /// Voice → Dictation (hub/pages/dictation.ts and its Settings tab, flowsettings.ts): Flow's prefs as
 /// `/_flow/…`, the history with Copy and Delete, the Dictionary's words. The Notetaker and Statistics
@@ -2147,6 +2285,30 @@ pub fn wardrobe_edit(s: &mut Value, what: &str, arg: &str) -> bool {
             w["appearance"] = p["appearance"].clone();
             s["groovyLook"] = p["look"].clone();
         }
+        "item" => {
+            if can_wear(s, arg).is_err() {
+                return false;
+            }
+            let w = &mut s["wardrobe"];
+            let layers: Vec<String> = w["appearance"]["layers"].as_array().into_iter().flatten().filter_map(|l| l.as_str().map(str::to_string)).collect();
+            w["appearance"]["layers"] = json!(wear_item(&layers, arg));
+        }
+        "color" | "colorreset" => {
+            // "body=#aabbcc": the hex (with or without its #), or the look's own (empty).
+            let (key, hex) = arg.split_once('=').unwrap_or((arg, ""));
+            if !COLOR_FIELDS.iter().any(|c| c.0 == key) {
+                return false;
+            }
+            let hex = hex.trim().to_lowercase();
+            let hex = if hex.is_empty() || what == "colorreset" { String::new() } else if hex.starts_with('#') { hex } else { format!("#{hex}") };
+            if !hex.is_empty() && !is_hex(&hex) {
+                return false;
+            }
+            if w["appearance"][key] == hex.as_str() {
+                return false;
+            }
+            w["appearance"][key] = json!(hex);
+        }
         "delete" => {
             let Some(list) = w["presets"].as_array_mut() else { return false };
             let Some(i) = n.filter(|i| *i < list.len()) else { return false };
@@ -2260,7 +2422,7 @@ pub fn act_of(ctl: &Ctl, pick: Option<usize>) -> Option<Act> {
         }
         Ctl::Button { id, .. } => Some(Act::Press(id.clone())),
         // A field is edited in the window (win.rs), which then sends its Set.
-        Ctl::Field { .. } | Ctl::Meter { .. } | Ctl::Qr { .. } | Ctl::None => None,
+        Ctl::Field { .. } | Ctl::Meter { .. } | Ctl::Qr { .. } | Ctl::Face { .. } | Ctl::None => None,
     }
 }
 
@@ -2637,6 +2799,37 @@ mod tests {
         assert!(!rows.iter().any(|r| matches!(&r.ctl, Ctl::Button { id, .. } if id == "tile:remove:mail")), "Groovy's own tiles hide, never go");
         assert!(rows.iter().any(|r| matches!(&r.ctl, Ctl::Button { id, .. } if id == "tile:show:clipboard")));
         *TILE_MENU.lock().unwrap() = None;
+    }
+
+    #[test]
+    fn the_wardrobe_studio_is_native() {
+        assert_eq!(ITEMS.len(), 45);
+        let l = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        // One item per slot; the same item again takes it off.
+        assert_eq!(wear_item(&l(&["leafCrown", "shades"]), "acornCap"), l(&["acornCap", "shades"]));
+        assert_eq!(wear_item(&l(&["acornCap", "shades"]), "shades"), l(&["acornCap"]));
+        assert_eq!(wear_item(&l(&["bowTie"]), "jingleBellCollar"), l(&["jingleBellCollar"]), "a seasonal neck item takes the neck");
+        let mut s = defaults();
+        s["wardrobe"] = json!({ "appearance": { "body": "", "body2": "", "glow": "", "eyes": "", "layers": [] } });
+        assert!(wardrobe_edit(&mut s, "item", "shades"));
+        assert!(!wardrobe_edit(&mut s, "item", "diamondCrown"), "it waits for stage 6");
+        assert!(!wardrobe_edit(&mut s, "item", "pumpkinCap"), "seasonal: once earned");
+        s["seasonalEarned"] = json!(["pumpkinCap"]);
+        s["growths"] = json!({ "night": { "reached": 6 } });
+        assert!(wardrobe_edit(&mut s, "item", "pumpkinCap") && wardrobe_edit(&mut s, "item", "diamondCrown"));
+        assert_eq!(s["wardrobe"]["appearance"]["layers"], json!(["diamondCrown", "shades"]));
+        assert!(wardrobe_edit(&mut s, "color", "body=AABBCC"));
+        assert_eq!(s["wardrobe"]["appearance"]["body"], "#aabbcc");
+        assert!(!wardrobe_edit(&mut s, "color", "glow=#12"), "not a colour");
+        assert!(wardrobe_edit(&mut s, "colorreset", "body"));
+        assert_eq!(s["wardrobe"]["appearance"]["body"], "");
+        assert!(serde_json::from_value::<crate::settings::Settings>(s.clone()).is_ok());
+        let cards = studio(&s);
+        assert!(matches!(&cards[0].rows[0].ctl, Ctl::Face { .. }), "his live preview first");
+        let all = format!("{cards:?}");
+        assert!(all.contains("wardrobe:item:leafCrown") && all.contains("wardrobe:color:eyes"));
+        let f = Facts::default();
+        assert!(!format!("{:?}", page("wardrobe", &s, &f)).contains("\"web\""), "no hop to the web Studio");
     }
 
     #[test]

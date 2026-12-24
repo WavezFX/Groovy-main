@@ -591,6 +591,11 @@ mod os {
                 }
                 redraw(app);
             }
+            Act::Set(key, value) if key.starts_with("wardrobe:color:") => {
+                // A colour typed as its hex (wardrobe.ts's colour input), saved as the web saves it.
+                let arg = format!("{}={}", key.trim_start_matches("wardrobe:color:"), value.as_str().unwrap_or(""));
+                wardrobe_save(app, "color", &arg, None);
+            }
             Act::Set(key, value) if key == "wardrobe:preset" => {
                 let name = value.as_str().unwrap_or("").trim().to_string();
                 wardrobe_save(app, "preset", &name, Some(tf("Saved “{name}”.", &[("name", &name)])));

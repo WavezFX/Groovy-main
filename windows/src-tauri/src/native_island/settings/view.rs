@@ -29,6 +29,8 @@ const TOGGLE: (f32, f32) = (36.0, 20.0);
 pub const FIELD_H: f32 = 30.0;
 /// A QR code's white square (logical px): big enough for a phone's camera at arm's length.
 pub const QR_SIDE: f32 = 220.0;
+/// The Studio's preview stage (logical px).
+pub const FACE_STAGE: f32 = 96.0;
 /// Most a quick settings window grows to before it scrolls.
 const QUICK_MAX_H: f32 = 420.0;
 
@@ -67,6 +69,8 @@ pub enum Fill {
     Track(bool),
     /// A QR code's white square; its modules are the row's (Ctl::Qr), painted over it.
     Qr,
+    /// The Studio's preview: a dark stage with Groovy drawn on it (Ctl::Face).
+    Face,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -115,6 +119,8 @@ pub struct Frame {
     pub stops: Vec<usize>,
     /// Each QR code's item and its modules (side, dark), painted on its white square.
     pub qr: Vec<(usize, usize, Vec<bool>)>,
+    /// Each preview's item, its look and colours (Ctl::Face).
+    pub faces: Vec<(usize, String, [String; 4])>,
 }
 
 impl Frame {
@@ -139,7 +145,7 @@ fn width(text: &mut dyn Text, s: &str, f: Font, k: f32) -> f32 {
 pub fn layout(mode: Mode, page: &Page, nav: &str, text: &mut dyn Text, k: f32, rtl: bool) -> Frame {
     let w = if mode == Mode::Full { W } else { QW };
     let zero = Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 };
-    let mut f = Frame { w, h: 0.0, cards: Vec::new(), items: Vec::new(), words: Vec::new(), view: zero, content_h: 0.0, stops: Vec::new(), qr: Vec::new() };
+    let mut f = Frame { w, h: 0.0, cards: Vec::new(), items: Vec::new(), words: Vec::new(), view: zero, content_h: 0.0, stops: Vec::new(), qr: Vec::new(), faces: Vec::new() };
     let push = |f: &mut Frame, it: Item| {
         f.items.push(it);
         f.items.len() - 1
@@ -211,6 +217,7 @@ pub fn layout(mode: Mode, page: &Page, nav: &str, text: &mut dyn Text, k: f32, r
                 Ctl::Meter { .. } => (140.0, vec![]),
                 // Under the words, as wide as the card allows (a phone's camera wants it big).
                 Ctl::Qr { .. } => (inner, vec![]),
+                Ctl::Face { .. } => (FACE_STAGE, vec![]),
                 Ctl::None => (0.0, vec![]),
             };
             let below = ctl_w > inner * 0.5;
@@ -276,6 +283,12 @@ pub fn layout(mode: Mode, page: &Page, nav: &str, text: &mut dyn Text, k: f32, r
                     push(&mut f, Item { target: Target::Ctl(ci, ri, None), r: bar, rad: 3.0, fill: Some(Fill::Bar), scroll: true, label: String::new() });
                     bottom = bottom.max(track.y + track.h);
                 }
+                Ctl::Face { look, colors } => {
+                    let r = Rect { x: cx, y: cy + ((words_h - FACE_STAGE) / 2.0).max(0.0), w: FACE_STAGE, h: FACE_STAGE };
+                    let j = push(&mut f, Item { target: Target::Ctl(ci, ri, None), r, rad: 16.0, fill: Some(Fill::Face), scroll: true, label: row.name.clone() });
+                    f.faces.push((j, look.clone(), colors.clone()));
+                    bottom = bottom.max(r.y + r.h);
+                }
                 Ctl::Qr { .. } => {
                     let r = Rect { x: x0 + CARD_PAD, y: ty + 6.0, w: QR_SIDE, h: QR_SIDE };
                     let j = push(&mut f, Item { target: Target::Ctl(ci, ri, None), r, rad: 6.0, fill: Some(Fill::Qr), scroll: true, label: row.name.clone() });
@@ -326,6 +339,27 @@ pub fn layout(mode: Mode, page: &Page, nav: &str, text: &mut dyn Text, k: f32, r
     }
     f.stops = stops;
     f
+}
+
+/// The look's palette with the Studio's colours over it (appearance.ts's styleWith): the body, its
+/// bottom (else the body darkened), the glow, the eyes (their ink lightened from it).
+pub fn face_palette(look: &str, colors: &[String; 4]) -> crate::native_island::draw::Palette {
+    use crate::native_island::draw::hex;
+    let mut p = crate::native_island::draw::palette(look);
+    if let Some(b) = hex(&colors[0]) {
+        p.body_top = b;
+        p.body_bottom = hex(&colors[1]).unwrap_or(Rgba(b.0 * 0.86, b.1 * 0.86, b.2 * 0.86, 1.0));
+    } else if let Some(b2) = hex(&colors[1]) {
+        p.body_bottom = b2;
+    }
+    if let Some(g) = hex(&colors[2]) {
+        p.glow = g.alpha(0.9);
+    }
+    if let Some(e) = hex(&colors[3]) {
+        p.eye = e;
+        p.ink = e;
+    }
+    p
 }
 
 /// An item's box in window px, scrolled.
@@ -433,6 +467,16 @@ pub fn paint(c: &mut Canvas, f: &Frame, look: &Look, k: f32, rtl: bool, scroll: 
                         }
                     }
                 }
+                Some(Fill::Face) => {
+                    // A still Groovy (no animation: nothing to stop with reduced motion), drawn as
+                    // the pill draws him, in the look and the colours chosen (appearance.ts's styleWith).
+                    c.squircle(r, it.rad * k, it.rad * k, Rgba(0.0, 0.0, 0.0, 0.35));
+                    if let Some((_, look, colors)) = f.faces.iter().find(|q| q.0 == i) {
+                        let pal = face_palette(look, colors);
+                        let d = r.h * 0.42;
+                        crate::native_island::draw::groovy(c, (r.x + r.w / 2.0, r.y + r.h / 2.0), d, &pal, &crate::native_island::draw::Pose::default(), r);
+                    }
+                }
                 Some(Fill::Track(on)) => {
                     let track = if on { look.accent } else { Rgba(1.0, 1.0, 1.0, if lit { 0.24 } else { 0.16 }) };
                     c.squircle(r, r.h / 2.0, r.h / 2.0, track);
@@ -536,6 +580,14 @@ pub fn tree(page: &Page, f: &Frame, k: f32, scroll: f32, focus: Option<usize>) -
                     n.set_min_numeric_value(0.0);
                     n.set_max_numeric_value(100.0);
                     n.set_value(label.clone());
+                    n
+                }
+                Ctl::Face { .. } => {
+                    // His preview: a picture named Preview, what he wears its description.
+                    let mut n = Node::new(Role::Image);
+                    if let Some(d) = &page.cards[ci].rows[ri].detail {
+                        n.set_description(d.clone());
+                    }
                     n
                 }
                 Ctl::Qr { .. } => {
