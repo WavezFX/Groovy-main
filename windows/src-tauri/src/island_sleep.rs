@@ -136,8 +136,12 @@ pub fn held_native(event: &str, payload: &str) -> Held {
         let name = serde_json::from_str::<Value>(payload).ok().and_then(|v| v.get("hook_event_name").and_then(Value::as_str).map(str::to_string)).unwrap_or_default();
         // Stage 4: the native card takes a permission request (native_island::sheet);
         // the web island must not show it again, or answer it a second time.
+        // Stage 6: an agent's Notification is its native task card (native_island::events);
+        // the web island builds its task list from the kept events when it opens.
         return if name == "PermissionRequest" {
             Held::Drop
+        } else if name == "Notification" {
+            Held::Ring
         } else if crate::native_island::tasks::asks_for_user(&name) {
             Held::Wake
         } else if name == "StatusLine" {
@@ -145,6 +149,11 @@ pub fn held_native(event: &str, payload: &str) -> Held {
         } else {
             Held::Ring
         };
+    }
+    // Stage 6: shown natively (native_island::events), never by the web island too; what
+    // has no native view there wakes it itself (keep_for_wake, wake_up).
+    if crate::native_island::events::TAKEN.contains(&event) {
+        return Held::Drop;
     }
     match held(event) {
         // Shown on the pill (native_island::notice), delivered when it opens.
@@ -1054,7 +1063,9 @@ mod tests {
     fn the_native_island_opens_the_web_island_only_for_what_asks_for_the_user() {
         for e in super::NATIVE_OPENERS.iter().filter(|e| **e != "hook") {
             assert!(super::ISLAND_EVENTS.contains(e), "{e} is an island event");
-            assert_eq!(super::held_native(e, "{}"), super::Held::Wake, "{e}");
+            // Stage 6: what native_island::events takes is shown there, never twice.
+            let want = if crate::native_island::events::TAKEN.contains(e) { super::Held::Drop } else { super::Held::Wake };
+            assert_eq!(super::held_native(e, "{}"), want, "{e}");
         }
         for e in ["settings-changed", "spotify", "github-alerts", "recap-check", "screen-changed"] {
             assert_eq!(super::held_native(e, "{}"), super::Held::Keep, "{e} waits for the next opening");
@@ -1064,7 +1075,7 @@ mod tests {
         assert_eq!(super::held_native("island-notice", "{}"), super::Held::Hold);
         // An agent opens it only to ask; its work waits (the newest 512), the status line goes.
         assert_eq!(super::held_native("hook", r#"{"hook_event_name":"PermissionRequest"}"#), super::Held::Drop, "the native card has it");
-        assert_eq!(super::held_native("hook", r#"{"hook_event_name":"Notification"}"#), super::Held::Wake);
+        assert_eq!(super::held_native("hook", r#"{"hook_event_name":"Notification"}"#), super::Held::Ring, "its native task card shows it");
         assert_eq!(super::held_native("hook", r#"{"hook_event_name":"PreToolUse"}"#), super::Held::Ring);
         assert_eq!(super::held_native("hook", r#"{"hook_event_name":"StatusLine"}"#), super::Held::Drop);
         let mut q = super::Queue::default();

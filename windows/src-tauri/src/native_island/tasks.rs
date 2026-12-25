@@ -25,6 +25,38 @@ pub struct Task {
     pub color: Rgba,
     /// When its state last changed (s).
     pub since: f64,
+    /// Its session and folder (Open terminal: lib.rs's open_session), as the last event said.
+    pub session: String,
+    pub cwd: String,
+    /// What the task card says: the agent's message, the tool it runs, its last answer.
+    pub line: String,
+}
+
+/// What an event says for the task card (the web task card's latest line): a notification's
+/// message, the tool being run, a failure's error, the last answer when it stopped.
+pub fn line_of(payload: &Value) -> Option<String> {
+    let s = |k: &str| payload.get(k).and_then(Value::as_str).filter(|x| !x.trim().is_empty()).map(str::to_string);
+    let event = payload.get("hook_event_name").and_then(Value::as_str).unwrap_or_default();
+    let tool = || {
+        let name = s("tool_name")?;
+        let input = payload.get("tool_input");
+        let detail = ["command", "file_path", "pattern", "url", "description"].iter().find_map(|k| input.and_then(|i| i.get(*k)).and_then(Value::as_str).map(str::to_string));
+        Some(match detail {
+            Some(d) => format!("{name}: {d}"),
+            None => name,
+        })
+    };
+    let line = match event {
+        "Notification" => s("message"),
+        "PreToolUse" | "PostToolUse" => tool(),
+        "PostToolUseFailure" => s("error").or_else(tool),
+        "Stop" | "SubagentStop" => s("last_assistant_message"),
+        "UserPromptSubmit" => s("prompt"),
+        _ => None,
+    }?;
+    // One short line: the card shows two lines at most.
+    let one: String = line.split_whitespace().collect::<Vec<_>>().join(" ");
+    Some(if one.chars().count() > 160 { format!("{}…", one.chars().take(159).collect::<String>()) } else { one })
 }
 
 #[derive(Default, Debug)]
@@ -89,6 +121,19 @@ impl Tasks {
         let Ok(state) = state_of(event) else { return false };
         let id = pill_of(payload);
         let at = self.items.iter().position(|t| t.id == id);
+        let field = |k: &str| payload.get(k).and_then(Value::as_str).unwrap_or_default().to_string();
+        if let (Some(_), Some(i)) = (state, at) {
+            let t = &mut self.items[i];
+            for (slot, k) in [(&mut t.session, "session_id"), (&mut t.cwd, "cwd")] {
+                let v = field(k);
+                if !v.is_empty() {
+                    *slot = v;
+                }
+            }
+            if let Some(l) = line_of(payload) {
+                t.line = l;
+            }
+        }
         match (state, at) {
             (None, Some(i)) => {
                 self.items.remove(i);
@@ -102,7 +147,7 @@ impl Tasks {
                 changed
             }
             (Some(s), None) => {
-                self.items.push(Task { color: color_of(&id), id, state: s, since: now });
+                self.items.push(Task { color: color_of(&id), id, state: s, since: now, session: field("session_id"), cwd: field("cwd"), line: line_of(payload).unwrap_or_default() });
                 true
             }
         }
@@ -172,5 +217,20 @@ mod tests {
         for e in ["PreToolUse", "PostToolUse", "Stop", "StatusLine", "UserPromptSubmit", "SessionEnd"] {
             assert!(!asks_for_user(e), "{e}");
         }
+    }
+
+    #[test]
+    fn a_task_keeps_what_its_card_shows() {
+        let mut t = Tasks::default();
+        t.on_hook(&json!({ "hook_event_name": "PreToolUse", "session_id": "s1", "cwd": "C:\\me\\groovy", "tool_name": "Bash", "tool_input": { "command": "npm   test" } }), 1.0);
+        let task = &t.items[0];
+        assert_eq!((task.session.as_str(), task.cwd.as_str(), task.line.as_str()), ("s1", "C:\\me\\groovy", "Bash: npm test"));
+        t.on_hook(&json!({ "hook_event_name": "Notification", "message": "Claude needs your input" }), 2.0);
+        assert_eq!(t.items[0].state, "question");
+        assert_eq!(t.items[0].line, "Claude needs your input");
+        assert_eq!(t.items[0].session, "s1", "kept when the event doesn't say");
+        let long = "x".repeat(300);
+        assert_eq!(line_of(&json!({ "hook_event_name": "Stop", "last_assistant_message": long })).unwrap().chars().count(), 160);
+        assert_eq!(line_of(&json!({ "hook_event_name": "SessionStart" })), None);
     }
 }

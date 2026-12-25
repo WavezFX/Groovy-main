@@ -18,7 +18,7 @@ pub mod view;
 pub mod win;
 
 #[cfg(windows)]
-pub use os::{answered_elsewhere, close_for_web, hand_to_web, notice, reopen, start};
+pub use os::{answered_elsewhere, ask, close_for_web, hand_to_web, notice, reopen, start};
 #[cfg(all(windows, feature = "ci"))]
 pub use os::ci_demo;
 
@@ -378,6 +378,28 @@ mod os {
         true
     }
 
+    /// What an ask sheet's answer does: Some(its button), or None (✕, Esc, its time, another card).
+    pub type AskDone = Box<dyn FnOnce(&AppHandle, Option<usize>) + Send>;
+    static ASK: Mutex<Option<AskDone>> = Mutex::new(None);
+
+    /// Stage 6: asks the user something outside the chat on a sheet under the pill (view::ask),
+    /// for `seconds` (longer under the cursor), then `done` with the answer. Main thread.
+    /// False: not now (a card waits for an answer, or no window): the caller decides.
+    pub fn ask(app: &AppHandle, sheet: Sheet, seconds: u64, done: AskDone) -> bool {
+        if matches!(win::kind(), Some(Kind::Approval | Kind::Question | Kind::Drop | Kind::Uploading | Kind::Choose)) {
+            return false;
+        }
+        if matches!(win::kind(), Some(Kind::Notice)) {
+            end_notice(app, false);
+        }
+        if !show(app, sheet) {
+            return false;
+        }
+        *ASK.lock().unwrap() = Some(done);
+        arm_notice(app, seconds.clamp(3, 120) * 1000);
+        true
+    }
+
     fn arm_notice(app: &AppHandle, ms: u64) {
         let gen = NOTICE_GEN.fetch_add(1, Ordering::SeqCst) + 1;
         let app = app.clone();
@@ -396,6 +418,15 @@ mod os {
     /// The notice goes. `seen`: it was on show for its time, or answered (Rust forgets it,
     /// the web island won't show it again); otherwise it waits for the web island.
     fn end_notice(app: &AppHandle, seen: bool) {
+        let ask = ASK.lock().unwrap().take();
+        if let Some(done) = ask {
+            NOTICE_GEN.fetch_add(1, Ordering::SeqCst);
+            if matches!(win::kind(), Some(Kind::Notice)) {
+                close_sheet(if seen { "seen" } else { "another card" });
+            }
+            done(app, None);
+            return;
+        }
         let Some((id, _, payload)) = NOTICE.lock().unwrap().take() else { return };
         NOTICE_GEN.fetch_add(1, Ordering::SeqCst);
         if matches!(win::kind(), Some(Kind::Notice)) {
@@ -549,6 +580,14 @@ mod os {
                         crate::flow::live_action(app.clone(), flow, "announcement".into(), Some(id));
                     }
                     Act::Dismiss => end_notice(app, true),
+                    Act::Choice(i) => {
+                        let done = ASK.lock().unwrap().take();
+                        NOTICE_GEN.fetch_add(1, Ordering::SeqCst);
+                        close_sheet("answered");
+                        if let Some(done) = done {
+                            done(app, Some(i));
+                        }
+                    }
                     Act::Ask => ask_about(app),
                     Act::Cancel => {
                         *DROPPED.lock().unwrap() = None;

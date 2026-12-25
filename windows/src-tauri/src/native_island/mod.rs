@@ -14,6 +14,7 @@
 pub mod call;
 pub mod chat;
 pub mod draw;
+pub mod events;
 pub mod home;
 pub mod life;
 pub mod settings;
@@ -183,7 +184,25 @@ fn on_input(app: &AppHandle, input: win::Input) {
             }
         }
         win::Input::Minis => place(app),
+        // Stage 6: a task mini's card is native (it was the web island's).
+        win::Input::Mini(t) => {
+            home::close();
+            if !events::task_card(app, &t) {
+                open(app, "a mini on the native pill");
+            }
+        }
     }
+}
+
+/// Opens the native chat under the pill (the shortcut, the tray, "open this view"). Main thread.
+#[cfg(windows)]
+pub fn chat_here(app: &AppHandle) -> bool {
+    let Some(((cx, cy), area, k)) = crate::island::native_spot(app) else { return false };
+    let k = k as f32;
+    let (w, h) = ((chat::layout::W * k) as f64, (chat::layout::H * k) as f64);
+    let x = (cx - w / 2.0).clamp(area.0, (area.0 + area.2 - w).max(area.0));
+    let y = (cy + 24.0 * k as f64).clamp(area.1, (area.1 + area.3 - h).max(area.1));
+    chat::open(app, (x.round() as i32, y.round() as i32), k)
 }
 
 /// The user opened the island: the web island opens on its usual view (the
@@ -272,10 +291,19 @@ pub fn start(app: &AppHandle) -> bool {
             if win::hook(&payload) {
                 place(&h);
             }
+            // Stage 6: an agent's Notification (it asks for the user) is its task card here.
+            if payload.get("hook_event_name").and_then(|v| v.as_str()) == Some("Notification") && !web_open() {
+                let id = tasks::pill_of(&payload);
+                if let Some(t) = win::task(&id) {
+                    events::task_card(&h, &t);
+                }
+            }
         });
     });
     // Approvals, notices with buttons and the drop panel (stage 4).
     sheet::start(app);
+    // Stage 6: reminders, « look at the screen? », mail, the shortcuts, the tray.
+    events::start(app);
     crate::log::line(format!("native island: on, {} minis (no WebView2 until it is opened)", win::minis()));
     true
 }

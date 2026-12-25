@@ -32,6 +32,9 @@ pub use os::{close, is_open, show, stale};
 pub enum Opens {
     Launch(&'static str, String),
     Web(&'static str),
+    /// Stage 6: the card's native counterpart, a page of the native Settings (System's live
+    /// meters, Reminders' tasks).
+    Settings(&'static str),
 }
 
 #[cfg_attr(not(windows), allow(dead_code))]
@@ -45,8 +48,8 @@ pub fn opens(t: &model::Tile) -> Opens {
         Instagram => Opens::Web("home"),
         Music => Opens::Web("music"),
         Mail => Opens::Web("mail"),
-        System => Opens::Web("system"),
-        Reminders => Opens::Web("reminders"),
+        System => Opens::Settings("system"),
+        Reminders => Opens::Settings("reminders"),
         Clipboard => Opens::Web("clipboard"),
         Discord => Opens::Web("discord"),
         Creative => Opens::Web("creative"),
@@ -202,6 +205,12 @@ mod os {
                     }
                 }
                 Some(Opens::Web(what)) => web(what),
+                Some(Opens::Settings(page)) => {
+                    close();
+                    crate::native_island::folded_back(app);
+                    crate::log::line(format!("native home: the {page} card opens natively"));
+                    crate::show_hub(app, Some(page));
+                }
                 None => {}
             },
             Input::Add => {
@@ -286,6 +295,8 @@ mod tests {
         assert_eq!(opens(&tile(Kind::Site, "https://x.example", "", false)), Opens::Launch("site", "https://x.example".into()));
         assert_eq!(opens(&tile(Kind::Mail, "", "", false)), Opens::Web("mail"));
         assert_eq!(opens(&tile(Kind::Agents, "", "", false)), Opens::Web("overview"));
+        assert_eq!(opens(&tile(Kind::System, "", "", false)), Opens::Settings("system"));
+        assert_eq!(opens(&tile(Kind::Reminders, "", "", false)), Opens::Settings("reminders"));
         // Every card the web island can open from here is one it knows (island/shortcuts.ts NATIVE_OPENS_CARDS).
         let web = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../src/island/shortcuts.ts")).unwrap();
         for k in Kind::ALL {

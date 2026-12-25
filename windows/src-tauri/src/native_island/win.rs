@@ -57,6 +57,8 @@ pub enum Input {
     Menu(String),
     /// The number of minis changed (a task mini went): the pill's width did too.
     Minis,
+    /// A task mini clicked: its task card (stage 6, native).
+    Mini(super::tasks::Task),
 }
 
 pub struct Config {
@@ -494,6 +496,16 @@ pub fn notice(text: &str, tint: &str, seconds: u64) {
 }
 
 /// How many frames have been drawn since the window was made.
+/// One pill's task, as its mini shows it. Main thread.
+pub fn task(id: &str) -> Option<super::tasks::Task> {
+    STATE.with(|s| s.try_borrow().ok().and_then(|b| b.as_ref().and_then(|s| s.tasks.items.iter().find(|t| t.id == id).cloned())))
+}
+
+/// The task most in need of the user (the shortcut's "Open the terminal"). Main thread.
+pub fn first_task() -> Option<super::tasks::Task> {
+    STATE.with(|s| s.try_borrow().ok().and_then(|b| b.as_ref().and_then(|s| s.tasks.ordered().first().map(|t| (*t).clone()))))
+}
+
 /// The agents at work (their task minis): the native home's Agents tile.
 pub fn busy_tasks() -> usize {
     STATE.with(|s| s.try_borrow().ok().and_then(|b| b.as_ref().map(|s| s.tasks.ordered().len())).unwrap_or(0))
@@ -757,7 +769,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
                     s.press = Some((cursor(), false));
                     SetCapture(hwnd);
                 }
-                Hit::Mini(_) => input = Some(Input::Open("a mini on the native pill")),
+                Hit::Mini(i) => input = Some(s.tasks.ordered().get(i).map(|t| Input::Mini((*t).clone())).unwrap_or(Input::Open("a mini on the native pill"))),
                 Hit::Outside => {}
             }
         }),

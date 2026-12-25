@@ -69,6 +69,8 @@ pub enum Act {
     Dismiss,
     Ask,
     Cancel,
+    /// One of an ask sheet's own buttons (mod.rs's `ask`).
+    Choice(usize),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -167,6 +169,21 @@ pub fn notice(text: &str, tint: Rgba, action: Option<&str>) -> Sheet {
     s
 }
 
+/// Stage 6: something for the user outside the chat (a reminder come due, may he look at the
+/// screen, a new mail, an agent's notification or task): the notice's look with a who line,
+/// its ✕ and its own buttons (`primary`: the accent one), each `Act::Choice(i)`.
+pub fn ask(tint: Rgba, who: &str, label: &str, body: &str, buttons: &[(String, bool)]) -> Sheet {
+    let mut s = Sheet::new(Kind::Notice, tint);
+    s.who = who.to_string();
+    s.label = label.to_string();
+    s.body = body.to_string();
+    s.buttons = vec![button(t("Dismiss"), Tone::Close, Act::Dismiss)];
+    for (i, (label, primary)) in buttons.iter().enumerate() {
+        s.buttons.push(button(label.clone(), if *primary { Tone::Primary } else { Tone::Plain }, Act::Choice(i)));
+    }
+    s
+}
+
 /// The drop panel (upload.ts buildUpload).
 pub fn drop_panel(over: bool, accent: Rgba) -> Sheet {
     let mut s = Sheet::new(Kind::Drop, accent);
@@ -244,7 +261,8 @@ pub fn layout(s: &Sheet, text: &mut dyn Text, k: f32, rtl: bool) -> Frame {
     let close = s.buttons.iter().any(|b| b.tone == Tone::Close);
     let mut y = PAD;
     let head = (!s.who.is_empty() || !s.label.is_empty()).then(|| {
-        let r = Rect { x: PAD, y, w: inner, h: 18.0 };
+        // Clear of the ✕ in the top corner.
+        let r = Rect { x: PAD, y, w: inner - if close { CLOSE + 8.0 } else { 0.0 }, h: 18.0 };
         y += 18.0 + 6.0;
         r
     });

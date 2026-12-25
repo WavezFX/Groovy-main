@@ -770,6 +770,7 @@ fn fish_test_audio(app: &AppHandle) -> Result<Audio, String> {
 
 /// The native Settings' Test voice: fish_test's sentence, played here (the page has no audio of
 /// its own). Blocking; Err: why Fish Audio couldn't speak, as fish_test says it.
+#[cfg_attr(not(windows), allow(dead_code))]
 pub fn fish_test_play(app: &AppHandle) -> Result<(), String> {
     let audio = fish_test_audio(app)?;
     let generation = SAY_GENERATION.load(std::sync::atomic::Ordering::SeqCst);

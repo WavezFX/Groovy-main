@@ -1892,6 +1892,32 @@ mod os {
         say("approval");
         let _ = app.emit("hook", serde_json::json!({ "hook_event_name": "Stop", "session_id": "ci-tour" }));
         wait(1500);
+        // Stage 6, item 2: the events that woke the web island, each handled natively.
+        let ev = |name: &str, payload: serde_json::Value, ms: u64, part: &str| {
+            let _ = app.emit(name, payload);
+            wait(ms);
+            say(part);
+        };
+        ev("shortcut", serde_json::json!("toggleIsland"), 2000, "shortcut: island");
+        ev("shortcut", serde_json::json!("openChat"), 2000, "shortcut: chat");
+        main(Box::new(|_| crate::native_island::chat::close()));
+        ev("shortcut", serde_json::json!("goToAlert"), 1000, "shortcut: alert");
+        ev("shortcut", serde_json::json!("muteToggle"), 600, "shortcut: mute");
+        ev("shortcut", serde_json::json!("muteToggle"), 600, "shortcut: unmute");
+        ev("tray", serde_json::json!("open"), 2000, "tray: open");
+        main(Box::new(|_| crate::native_island::home::close()));
+        ev("island-open-view", serde_json::json!("prompt"), 2000, "open view: chat");
+        main(Box::new(|_| crate::native_island::chat::close()));
+        ev("reminder", serde_json::json!({ "id": -7, "text": "CI tour: stretch", "dueAt": null, "done": false, "notified": true, "createdAt": 0 }), 2500, "reminder");
+        ev("screen-look-ask", serde_json::json!({ "id": 990_001 }), 2500, "look at the screen");
+        ev("mail-notification", serde_json::json!({ "id": 1, "app": "Outlook", "title": "Sam", "body": "Lunch?", "appId": "" }), 2000, "mail");
+        let _ = app.emit("hook", serde_json::json!({ "hook_event_name": "PreToolUse", "session_id": "ci-tour-2", "groovy_agent": "codex", "cwd": "C:\\Users\\me\\groovy", "tool_name": "Bash", "tool_input": { "command": "cargo test" } }));
+        wait(500);
+        ev("hook", serde_json::json!({ "hook_event_name": "Notification", "session_id": "ci-tour-2", "groovy_agent": "codex", "message": "Codex needs your input" }), 2500, "task card");
+        let _ = app.emit("hook", serde_json::json!({ "hook_event_name": "SessionEnd", "session_id": "ci-tour-2", "groovy_agent": "codex" }));
+        ev("open-wardrobe", serde_json::Value::Null, 2500, "open-wardrobe");
+        main(Box::new(|_| win::close()));
+        wait(500);
         main(Box::new(|a| {
             open(a, Some("island"));
         }));
