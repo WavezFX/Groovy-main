@@ -158,8 +158,46 @@ pub fn fullscreen_busy() -> bool {
 }
 
 pub fn open_url(url: &str) {
-    let _ = no_console(Command::new("rundll32.exe").args(["url.dll,FileProtocolHandler", url]))
-        .spawn();
+    let url = url.to_string();
+    shell_open_or(url.clone(), move || {
+        let _ = no_console(Command::new("rundll32.exe").args(["url.dll,FileProtocolHandler", &url])).spawn();
+    });
+}
+
+/// Opens an address or a file as a double-click would, through the Shell in
+/// this process, on a thread of its own so the caller goes on at once
+/// (speed, SPEED.md: starting rundll32 or a second explorer.exe first cost a
+/// process start, and explorer's hand-over to the running one far more).
+/// `fallback` runs when the Shell refuses it.
+pub fn shell_open_or(target: String, fallback: impl FnOnce() + Send + 'static) {
+    let spawned = std::thread::Builder::new().name("shell-open".into()).spawn(move || {
+        if !shell_open(&target) {
+            fallback();
+        }
+    });
+    if let Err(e) = spawned {
+        crate::log::line(format!("shell open: no thread: {e}"));
+    }
+}
+
+fn shell_open(target: &str) -> bool {
+    let wide: Vec<u16> = target.encode_utf16().chain(std::iter::once(0)).collect();
+    unsafe {
+        let initialized = CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+        let mut info = SHELLEXECUTEINFOW {
+            cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+            fMask: SEE_MASK_FLAG_NO_UI | SEE_MASK_NOASYNC,
+            lpVerb: w!("open"),
+            lpFile: ::windows::core::PCWSTR(wide.as_ptr()),
+            nShow: SW_SHOWNORMAL.0,
+            ..Default::default()
+        };
+        let opened = ShellExecuteExW(&mut info).is_ok();
+        if initialized.is_ok() {
+            CoUninitialize();
+        }
+        opened
+    }
 }
 
 pub fn reveal_folder(path: &str) {

@@ -710,7 +710,21 @@ fn read_clipboard() -> Result<String, String> {
 // ── Apps ──────────────────────────────────────────────────────────────────────
 
 /// Start-menu shortcuts (Windows) or .desktop entries (Linux), by display name.
+/// The Start menu's apps. Speed (SPEED.md): read once a minute at most, so
+/// "open X" said twice doesn't walk every folder twice; a new app shows
+/// within a minute. The list kept is a few KB of names.
 pub fn app_shortcuts() -> Vec<(String, PathBuf)> {
+    static SEEN: Mutex<Option<(Instant, Vec<(String, PathBuf)>)>> = Mutex::new(None);
+    let mut seen = SEEN.lock().unwrap();
+    if let Some((_, apps)) = seen.as_ref().filter(|(at, _)| at.elapsed() < Duration::from_secs(60)) {
+        return apps.clone();
+    }
+    let apps = scan_app_shortcuts();
+    *seen = Some((Instant::now(), apps.clone()));
+    apps
+}
+
+fn scan_app_shortcuts() -> Vec<(String, PathBuf)> {
     let mut dirs: Vec<PathBuf> = Vec::new();
     #[cfg(windows)]
     {
@@ -775,10 +789,15 @@ pub(crate) fn open_app(name: &str) -> Result<String, String> {
 
 #[cfg(windows)]
 pub(crate) fn launch(path: &Path) -> Result<(), String> {
-    // Explorer opens a shortcut exactly as a double-click would.
-    let mut cmd = std::process::Command::new("explorer.exe");
-    cmd.arg(path);
-    crate::platform::no_console(&mut cmd).spawn().map(|_| ()).map_err(|e| e.to_string())
+    // The Shell opens a shortcut exactly as a double-click would, at once;
+    // explorer.exe (as before) only if it refuses.
+    let shortcut = path.to_path_buf();
+    crate::platform::shell_open_or(path.to_string_lossy().into_owned(), move || {
+        let mut cmd = std::process::Command::new("explorer.exe");
+        cmd.arg(shortcut);
+        let _ = crate::platform::no_console(&mut cmd).spawn();
+    });
+    Ok(())
 }
 
 #[cfg(not(windows))]

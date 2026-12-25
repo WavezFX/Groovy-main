@@ -150,6 +150,11 @@ fn typed_basic(c: &str) -> bool {
 }
 
 #[cfg(windows)]
+fn w_notepad() -> windows::core::PCWSTR {
+    windows::core::w!("Notepad")
+}
+
+#[cfg(windows)]
 fn tools_on_windows() {
     // The browser list is found once a run; its first use is what a first search waits for.
     let at = Instant::now();
@@ -164,21 +169,52 @@ fn tools_on_windows() {
         perf::record("tool", "open URL (launch)", ms(at));
         std::thread::sleep(Duration::from_millis(400));
     }
+    // Until Notepad's window is there: explorer.exe (as before) beside Groovy's way now.
+    let notepad = crate::tools::best_app(&crate::tools::app_shortcuts(), "notepad").map(|(_, p)| p.clone());
     for _ in 0..3 {
-        let at = Instant::now();
-        let _ = crate::tools::open_app("notepad");
-        perf::record("tool", "open app", ms(at));
-        std::thread::sleep(Duration::from_millis(800));
+        for stage in ["open app, explorer.exe (until its window)", "open app, Groovy's way (until its window)"] {
+            let _ = std::process::Command::new("taskkill").args(["/IM", "notepad.exe", "/F"]).output();
+            std::thread::sleep(Duration::from_millis(500));
+            let at = Instant::now();
+            if stage.contains("explorer") {
+                let Some(p) = &notepad else { continue };
+                let _ = std::process::Command::new("explorer.exe").arg(p).spawn();
+            } else {
+                let _ = crate::tools::open_app("notepad");
+            }
+            if target::wait_window(w_notepad(), Duration::from_secs(15)) {
+                perf::record("tool", stage, ms(at));
+            }
+        }
     }
     let short = "hello from groovy";
     let long: String = "The quick brown fox jumps over the lazy dog. ".repeat(40);
+    match target::Edit::open() {
+        Some(edit) => {
+            // Until every character is in the box: one SendInput batch (as before) beside Groovy's way now.
+            let ways: [(&'static str, &'static str, fn(&str) -> Result<(), String>); 4] = [
+                ("type 17 chars, SendInput batch", "s", crate::flow::os::send_text),
+                ("type 17 chars, Groovy's way", "s", crate::pc::type_text),
+                ("type 1800 chars, SendInput batch", "l", crate::flow::os::send_text),
+                ("type 1800 chars, Groovy's way", "l", crate::pc::type_text),
+            ];
+            for _ in 0..RUNS {
+                for (stage, which, way) in ways {
+                    let text = if which == "s" { short } else { long.as_str() };
+                    edit.clear();
+                    let at = Instant::now();
+                    let _ = way(text);
+                    if edit.wait_for(text.encode_utf16().count(), Duration::from_secs(30)) {
+                        perf::record("tool", stage, ms(at));
+                    }
+                    // The clipboard comes back 700 ms after a paste.
+                    std::thread::sleep(Duration::from_millis(800));
+                }
+            }
+        }
+        None => println!("speed bench: no window of its own in front, typing not timed"),
+    }
     for _ in 0..RUNS {
-        let at = Instant::now();
-        let _ = crate::flow::os::send_text(short);
-        perf::record("tool", "type 17 chars", ms(at));
-        let at = Instant::now();
-        let _ = crate::pc::type_text(&long);
-        perf::record("tool", "type 1800 chars", ms(at));
         let at = Instant::now();
         let _ = crate::tools::search_files("groovy-speed-bench-none");
         perf::record("tool", "file search", ms(at));
@@ -189,6 +225,93 @@ fn tools_on_windows() {
     // Close what the bench opened.
     for exe in ["notepad.exe", "msedge.exe"] {
         let _ = std::process::Command::new("taskkill").args(["/IM", exe, "/F"]).output();
+    }
+}
+
+/// A text box of the bench's own in front, so typing is timed until every
+/// character has arrived, not only until Windows took the keystrokes.
+#[cfg(windows)]
+mod target {
+    use std::time::{Duration, Instant};
+    use windows::core::w;
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
+    use windows::Win32::UI::WindowsAndMessaging::*;
+
+    pub struct Edit(HWND);
+
+    impl Edit {
+        pub fn open() -> Option<Edit> {
+            unsafe {
+                let module = GetModuleHandleW(None).ok()?;
+                let style = WS_OVERLAPPEDWINDOW | WS_VISIBLE | WINDOW_STYLE((ES_MULTILINE | ES_AUTOVSCROLL) as u32);
+                let hwnd = CreateWindowExW(WINDOW_EX_STYLE::default(), w!("EDIT"), w!(""), style, 50, 50, 700, 500, None, None, Some(module.into()), None).ok()?;
+                // A key press lets this process bring its window to the front.
+                let _ = crate::flow::os::send_keys(&[0x12]);
+                for _ in 0..20 {
+                    let _ = SetForegroundWindow(hwnd);
+                    pump();
+                    if GetForegroundWindow() == hwnd {
+                        let _ = SetFocus(Some(hwnd));
+                        return Some(Edit(hwnd));
+                    }
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+                let _ = DestroyWindow(hwnd);
+                None
+            }
+        }
+
+        pub fn clear(&self) {
+            unsafe {
+                let _ = SetWindowTextW(self.0, w!(""));
+            }
+            pump();
+        }
+
+        /// Pumps this thread's messages until the box holds `chars` UTF-16 units.
+        pub fn wait_for(&self, chars: usize, limit: Duration) -> bool {
+            let until = Instant::now() + limit;
+            while Instant::now() < until {
+                pump();
+                if unsafe { GetWindowTextLengthW(self.0) } as usize >= chars {
+                    return true;
+                }
+                std::thread::yield_now();
+            }
+            false
+        }
+    }
+
+    impl Drop for Edit {
+        fn drop(&mut self) {
+            unsafe {
+                let _ = DestroyWindow(self.0);
+            }
+        }
+    }
+
+    /// Waits for a top-level window of this class.
+    pub fn wait_window(class: windows::core::PCWSTR, limit: Duration) -> bool {
+        let until = Instant::now() + limit;
+        while Instant::now() < until {
+            if unsafe { FindWindowW(class, None) }.is_ok_and(|h| !h.is_invalid()) {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        false
+    }
+
+    fn pump() {
+        unsafe {
+            let mut msg = MSG::default();
+            while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
+                let _ = TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+        }
     }
 }
 
