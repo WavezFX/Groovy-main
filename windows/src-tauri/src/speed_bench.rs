@@ -1,4 +1,4 @@
-// The speed bench (docs/perf/SPEED.md): a fixed set of requests, each timed
+// The speed bench (docs/perf/SPEED.md, which holds its before and after): a fixed set of requests, each timed
 // through the code the app runs, and a table of median and p95 per stage.
 // Report only: CI runs it on Windows (`cargo test speed_bench -- --ignored
 // --nocapture`) and prints the table; nothing here gates a build. Where a real
