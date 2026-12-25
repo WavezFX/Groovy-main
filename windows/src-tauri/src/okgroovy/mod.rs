@@ -540,7 +540,7 @@ fn speak(app: &AppHandle, text: &str) {
     let app2 = app.clone();
     let first = crate::speech::tts::synthesize(app, &sentences[0]);
     if first.is_none() {
-        let audio = if output == "elevenlabs" { elevenlabs(text, &gender).map(|mp3| base64(&mp3)) } else { None };
+        let audio = if output == "elevenlabs" { elevenlabs(text, &gender) } else { None };
         say_one(app, text, audio, Some("audio/mpeg"), &gender);
         return;
     }
@@ -556,15 +556,37 @@ fn speak(app: &AppHandle, text: &str) {
     });
     for (sentence, audio) in rx {
         let (data, mime) = match audio {
-            Some(a) => (Some(base64(&a.bytes)), Some(a.mime)),
+            Some(a) => (Some(a.bytes), Some(a.mime)),
             None => (None, None),
         };
         say_one(app, &sentence, data, mime, &gender);
     }
 }
 
-/// Sends one piece to the island and waits until it has been said.
-fn say_one(app: &AppHandle, text: &str, audio: Option<String>, mime: Option<&'static str>, gender: &str) {
+/// Whether the native island answers what the web island's page would (Rust UI stage 6):
+/// it stands in and the web island isn't open.
+pub fn native_answers() -> bool {
+    #[cfg(windows)]
+    {
+        crate::native_island::active() && !crate::native_island::web_open()
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
+/// Sends one piece to the island and waits until it has been said. With the native island,
+/// played here (Windows' own voice when there is no audio), so no web island wakes for it.
+fn say_one(app: &AppHandle, text: &str, audio: Option<Vec<u8>>, mime: Option<&'static str>, gender: &str) {
+    if native_answers() {
+        let played = audio.is_some_and(|a| crate::speech::tts::play_bytes(a, mime.unwrap_or("audio/mpeg")));
+        if !played && !crate::speech::tts::say_with_system(text, wake::speech_lang(text), gender) {
+            crate::log::voice("« Hey Groovy »: nothing could speak natively (no voice, no audio device)");
+        }
+        return;
+    }
+    let audio = audio.map(|a| base64(&a));
     let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
     let (tx, rx) = mpsc::channel();
     pending().lock().unwrap().insert(id, tx);
@@ -702,6 +724,11 @@ pub(crate) fn base64(bytes: &[u8]) -> String {
 
 /// Asks the island (it knows the pills and the services' data) and waits for its answer.
 pub fn ask_island(app: &AppHandle, kind: &str, input: Value) -> Option<String> {
+    // Rust UI stage 6: the native island knows the pills and the services' data too.
+    #[cfg(windows)]
+    if native_answers() {
+        return Some(crate::native_island::voiceask::answer(app, kind, &input));
+    }
     let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
     let (tx, rx) = mpsc::channel();
     pending().lock().unwrap().insert(id, tx);

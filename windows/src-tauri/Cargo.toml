@@ -132,6 +132,9 @@ windows = { version = "0.61", features = [
   "Foundation",
   "Media",
   "Media_Control",
+  # Windows' own voice when none of Groovy's can speak (speech/tts.rs say_with_system).
+  "Media_SpeechSynthesis",
+  "Media_Core",
   "Storage_Streams",
   "ApplicationModel",
   "Foundation_Collections",

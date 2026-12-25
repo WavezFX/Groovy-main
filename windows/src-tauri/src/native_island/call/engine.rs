@@ -114,6 +114,36 @@ fn transcribe(app: &AppHandle, pcm: Vec<f32>, tx: mpsc::Sender<Cmd>) {
     });
 }
 
+/// One sentence in Groovy's own voice, or Windows' when none of his can (the web call's
+/// speechSynthesis fallback). Blocks until it is said or stopped.
+pub fn say_one(app: &AppHandle, sentence: String) {
+    let lang = crate::okgroovy::wake::speech_lang(&sentence);
+    let said = tauri::async_runtime::block_on(crate::speech::tts::tts_say(app.clone(), sentence.clone()));
+    if said.is_none() {
+        let gender = crate::flow::get(app).map(|f| f.store.lock().unwrap().prefs.voice_gender.clone()).unwrap_or_else(|| "female".into());
+        if !crate::speech::tts::say_with_system(&sentence, lang, &gender) {
+            crate::log::voice("native voice: none of Groovy's voices nor Windows' could speak (Settings → Speaking)");
+        }
+    }
+}
+
+/// A whole answer read aloud, sentence by sentence, as a call reads it (speak.ts).
+pub fn say_answer(app: &AppHandle, md: &str) {
+    let text = voice::speakable_steps(md);
+    let (sentences, _) = voice::finished_sentences(&format!("{text}\n"), 0);
+    for s in sentences {
+        let s = voice::speakable(&s, 700);
+        if !s.is_empty() {
+            say_one(app, s);
+        }
+    }
+}
+
+/// Words heard by « Hey Groovy » for the call that is on (or just started): its next turn.
+pub fn heard(text: String) {
+    send(Cmd::Heard(Ok(text)));
+}
+
 /// One sentence after another in Groovy's own voice; each reports back when said.
 fn speaker(app: &AppHandle, tx: mpsc::Sender<Cmd>) -> mpsc::Sender<(u64, String)> {
     let (stx, srx) = mpsc::channel::<(u64, String)>();
@@ -121,10 +151,7 @@ fn speaker(app: &AppHandle, tx: mpsc::Sender<Cmd>) -> mpsc::Sender<(u64, String)
     let _ = std::thread::Builder::new().name("groovy-native-call-voice".into()).spawn(move || {
         for (generation, sentence) in srx {
             if generation == GENERATION.load(Ordering::SeqCst) {
-                let said = tauri::async_runtime::block_on(crate::speech::tts::tts_say(app.clone(), sentence));
-                if said.is_none() {
-                    crate::log::voice("native call: none of Groovy's voices could speak (Settings → Speaking)");
-                }
+                say_one(&app, sentence);
             }
             let _ = tx.send(Cmd::SaidOne(generation));
         }
