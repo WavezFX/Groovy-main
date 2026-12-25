@@ -50,7 +50,7 @@ pub fn opens(t: &model::Tile) -> Opens {
         Mail => Opens::Web("mail"),
         System => Opens::Settings("system"),
         Reminders => Opens::Settings("reminders"),
-        Clipboard => Opens::Web("clipboard"),
+        Clipboard => Opens::Settings("clipboard"),
         Discord => Opens::Web("discord"),
         Creative => Opens::Web("creative"),
     }

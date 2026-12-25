@@ -68,6 +68,7 @@ pub fn open_view(what: &str) -> Option<Goes> {
         "settings" => Goes::Quick,
         "system" => Goes::Settings("system"),
         "reminders" => Goes::Settings("reminders"),
+        "clipboard" => Goes::Settings("clipboard"),
         _ => return None,
     })
 }

@@ -77,6 +77,8 @@ pub const HIDDEN: &[NavPage] = &[
     p("quick", n_("Quick settings"), ""),
     // General's Shortcuts (settings/main.ts's shortcutsSection) and the guided speech setup.
     p("shortcuts", n_("Shortcuts"), n_("Work from any app. Click a shortcut to change it, then press the new keys — Esc cancels, Backspace removes it.")),
+    // The home's Clipboard card (views/expand.ts's clipboardGrown), drawn here.
+    p("clipboard", n_("Clipboard"), ""),
     p("speechsetup", n_("Set up speech"), n_("Three steps, about two minutes: the microphone, the speech model, and a test.")),
     // Dictation's tabs (hub/nav.ts's TABS; notes and insights are its HIDDEN too).
     p("snippets", n_("Snippets"), n_("Say the trigger while dictating: Groovy pastes the whole text in its place.")),
@@ -86,7 +88,7 @@ pub const HIDDEN: &[NavPage] = &[
 ];
 
 /// The pages drawn natively so far; the others open the web Settings on that page.
-pub const NATIVE: &[&str] = &["island", "general", "sounds", "about", "quick", "shortcuts", "speechsetup", "speaking", "listening", "brains", "permissions", "skills", "memory", "system", "reminders", "browser", "accounts", "wardrobe", "dictation", "snippets", "styles", "notes", "insights"];
+pub const NATIVE: &[&str] = &["island", "general", "sounds", "about", "quick", "shortcuts", "speechsetup", "clipboard", "speaking", "listening", "brains", "permissions", "skills", "memory", "system", "reminders", "browser", "accounts", "wardrobe", "dictation", "snippets", "styles", "notes", "insights"];
 
 pub fn is_native(page: &str) -> bool {
     NATIVE.contains(&page)
@@ -105,7 +107,7 @@ pub fn page_def(id: &str) -> Option<&'static NavPage> {
 pub fn sidebar_of(id: &str) -> &'static str {
     match id {
         "sounds" => "speaking",
-        "about" | "shortcuts" => "general",
+        "about" | "shortcuts" | "clipboard" => "general",
         "speechsetup" => "dictation",
         "snippets" | "styles" | "notes" | "insights" => "dictation",
         _ => nav_pages().find(|p| p.id == id).map(|p| p.id).unwrap_or("island"),
@@ -264,6 +266,7 @@ pub fn page(id: &str, s: &Value, f: &Facts) -> Option<Page> {
         "notes" => notes(f),
         "insights" => insights(f),
         "shortcuts" => shortcuts(s, f),
+        "clipboard" => clipboard(s, f),
         "speechsetup" => speech_setup(s, f),
         _ => return None,
     };
@@ -847,6 +850,30 @@ pub fn set_shortcut(s: &mut Value, id: &str, keys: Option<&str>, enabled: Option
     }
     s["shortcuts"][id] = json!({ "keys": b.keys, "enabled": b.enabled });
     true
+}
+
+// ── The home's Clipboard card (views/expand.ts's clipboardGrown) ──────────────
+
+/// The latest copied texts (memory only, behind the switch): Copy puts one back, Clear forgets
+/// all. `f.extra["items"]`: clipboard_history's entries.
+fn clipboard(s: &Value, f: &Facts) -> Vec<Card> {
+    let mut rows = vec![];
+    if s["clipboardHistory"] != true {
+        rows.push(row("Clipboard history", Some("Keeps the last 20 texts you copy, in memory only; it is forgotten when Groovy closes or this is turned off. Anything a password manager marks private is skipped."), toggle(s, "/clipboardHistory")));
+    }
+    let items = f.extra["items"].as_array().cloned().unwrap_or_default();
+    if items.is_empty() {
+        rows.push(row("Nothing copied yet.", None, Ctl::None));
+    }
+    for (i, e) in items.iter().take(6).enumerate() {
+        let text = e["text"].as_str().unwrap_or("").split_whitespace().collect::<Vec<_>>().join(" ");
+        let shown = if text.chars().count() > 60 { format!("{}…", text.chars().take(59).collect::<String>()) } else { text };
+        rows.push(Row { name: shown, detail: None, ctl: button(&format!("clip:copy:{i}"), "Copy", false) });
+    }
+    if !items.is_empty() {
+        rows.push(row("Clear", None, button("clip-clear", "Clear", false)));
+    }
+    vec![Card { title: None, rows }]
 }
 
 // ── Set up speech (hub/pages/speechsetup.ts) ─────────────────────────────────
@@ -2899,7 +2926,7 @@ mod tests {
         let ids: Vec<_> = nav_pages().map(|p| p.id).collect();
         assert_eq!(ids, ["wardrobe", "brains", "memory", "skills", "speaking", "listening", "dictation", "island", "accounts", "reminders", "browser", "permissions", "general", "system"]);
         let web = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../src/hub/nav.ts")).unwrap();
-        for p in nav_pages().chain(HIDDEN.iter().filter(|p| p.id != "quick" && p.id != "shortcuts")) {
+        for p in nav_pages().chain(HIDDEN.iter().filter(|p| !["quick", "shortcuts", "clipboard"].contains(&p.id))) {
             assert!(web.contains(&format!("p(\"{}\"", p.id)) || web.contains(&format!("{{ id: \"{}\"", p.id)), "{} is a web page", p.id);
             assert!(web.contains(&format!("N_(\"{}\")", p.title)), "{}'s title is the web's", p.id);
         }
@@ -3498,6 +3525,22 @@ mod tests {
         assert!(rows.iter().any(|r| matches!(&r.ctl, Ctl::Button { id, label, .. } if id == "setup-done" && label == "Done: turn on « Hey Groovy »")));
         assert!(rows.iter().any(|r| r.name == "Heard: “hello”"));
         assert_eq!(sidebar_of("speechsetup"), "dictation");
+    }
+
+    #[test]
+    fn the_clipboard_card_is_native() {
+        let mut s = defaults();
+        s["clipboardHistory"] = json!(true);
+        let long = "word ".repeat(30);
+        let f = Facts { extra: json!({ "items": [{ "text": "hello\n  world", "at": 1 }, { "text": long, "at": 2 }] }), ..Default::default() };
+        let p = page("clipboard", &s, &f).unwrap();
+        let rows: Vec<&Row> = p.cards.iter().flat_map(|c| &c.rows).collect();
+        assert_eq!(rows[0].name, "hello world");
+        assert!(matches!(&rows[0].ctl, Ctl::Button { id, .. } if id == "clip:copy:0"));
+        assert_eq!(rows[1].name.chars().count(), 60);
+        assert!(rows.iter().any(|r| matches!(&r.ctl, Ctl::Button { id, .. } if id == "clip-clear")));
+        let p = format!("{:?}", page("clipboard", &defaults(), &Facts::default()).unwrap());
+        assert!(p.contains("/clipboardHistory") && p.contains("Nothing copied yet."));
     }
 
     #[test]

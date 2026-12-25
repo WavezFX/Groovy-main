@@ -118,6 +118,7 @@ mod os {
                 c["installed"] = serde_json::json!(installed);
                 c["whisper"] = serde_json::json!(crate::flow::uses_whisper(app));
             }
+            "clipboard" => x["items"] = serde_json::to_value(crate::clipboard::clipboard_history()).unwrap_or_default(),
             "shortcuts" => x["report"] = serde_json::to_value(crate::shortcuts::status(app)).unwrap_or_default(),
             "speechsetup" => {
                 // The microphone opens with the page (its level meter) and closes when it's left.
@@ -316,6 +317,18 @@ mod os {
                 redraw(app);
             }
             Act::Press(id) if id == "local-busy" => {}
+            // ── The home's Clipboard card ──
+            Act::Press(id) if id.starts_with("clip:copy:") => {
+                // Copied back, ready to paste: the card closes, as the web's does.
+                match crate::clipboard::clipboard_copy(id[10..].parse().unwrap_or(usize::MAX)) {
+                    Ok(()) => win::close(),
+                    Err(e) => crate::log::line(format!("native settings: clipboard copy: {e}")),
+                }
+            }
+            Act::Press(id) if id == "clip-clear" => {
+                crate::clipboard::clipboard_clear();
+                redraw(app);
+            }
             // ── Shortcuts (settings/main.ts's record) ──
             Act::Press(id) if id.starts_with("sc:rec:") => {
                 let sc = id[7..].to_string();
@@ -1916,6 +1929,8 @@ mod os {
         ev("hook", serde_json::json!({ "hook_event_name": "Notification", "session_id": "ci-tour-2", "groovy_agent": "codex", "message": "Codex needs your input" }), 2500, "task card");
         let _ = app.emit("hook", serde_json::json!({ "hook_event_name": "SessionEnd", "session_id": "ci-tour-2", "groovy_agent": "codex" }));
         ev("open-wardrobe", serde_json::Value::Null, 2500, "open-wardrobe");
+        // The home's System, Reminders and Clipboard tiles open their native pages.
+        ev("island-open-view", serde_json::json!("clipboard"), 2500, "clipboard card");
         main(Box::new(|_| win::close()));
         wait(500);
         main(Box::new(|a| {
