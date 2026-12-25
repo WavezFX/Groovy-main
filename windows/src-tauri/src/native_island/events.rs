@@ -12,7 +12,34 @@
 use serde_json::Value;
 
 /// The events handled here instead of waking the web island.
-pub const TAKEN: &[&str] = &["mail-notification", "open-wardrobe", "reminder", "screen-look-ask", "shortcut", "tray", "island-open-view", "voice-call-start"];
+pub const TAKEN: &[&str] = &["mail-notification", "open-wardrobe", "reminder", "screen-look-ask", "shortcut", "tray", "island-open-view", "voice-call-start", "voice-wake"];
+
+/// What « Hey Groovy »'s wake does (island/voice.ts's woken, command and heard).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Wake {
+    /// Nothing came after the wake phrase.
+    Cancelled,
+    /// The wake alone: the chat opens and he listens for the question.
+    Listen,
+    /// A conversation starts (a call), with what was said as its first turn when there is some.
+    Call,
+    /// A call is on: what was said is its next turn.
+    InCall,
+    /// One question, asked as a typed one; the answer read aloud when that is on.
+    Ask,
+}
+
+/// voice.ts's woken: `text` heard after the wake phrase, the call-on-wake setting, a call on.
+pub fn wake_does(cancelled: bool, text: bool, call_on_wake: bool, in_call: bool) -> Wake {
+    match (cancelled, text, in_call) {
+        (true, ..) => Wake::Cancelled,
+        (_, true, true) => Wake::InCall,
+        // wakeStartsCall, and command()'s "a call starts when calls are what the wake does".
+        _ if call_on_wake && !in_call => Wake::Call,
+        (_, true, _) => Wake::Ask,
+        _ => Wake::Listen,
+    }
+}
 
 /// Where a shortcut, the tray's item or an "open this view" goes natively; None: the web island.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -172,6 +199,7 @@ mod os {
             "screen-look-ask" => return look_ask(app, v["id"].as_u64().unwrap_or(0)),
             "mail-notification" => return mail(app, &v),
             "voice-call-start" => return call_start(app, payload),
+            "voice-wake" => return wake(app, &v, payload),
             _ => None,
         };
         match goes {
@@ -249,6 +277,61 @@ mod os {
                 });
             }
             Goes::Nothing => {}
+        }
+    }
+
+    /// « Hey Groovy »'s wake (okgroovy's to_island), natively: the chat listening, a question
+    /// asked and its answer read aloud, or a call (instant voice still runs in the web island).
+    fn wake(app: &AppHandle, v: &Value, payload: &str) {
+        let s = app.state::<crate::Shared>().settings.lock().unwrap().clone();
+        let in_call = crate::native_island::call::engine::mode().is_some();
+        let text = v["text"].as_str().map(str::trim).filter(|t| !t.is_empty()).map(str::to_string);
+        let does = wake_does(v["cancelled"] == true, text.is_some(), s.voice_call, in_call);
+        crate::log::line(format!("native events: « Hey Groovy » → {does:?}"));
+        use crate::native_island::{call::engine, chat, home};
+        match does {
+            Wake::Cancelled => {}
+            Wake::InCall => engine::heard(text.unwrap_or_default()),
+            Wake::Call => {
+                if !crate::native_island::call::runs_natively(&s.instant_voice) {
+                    return to_web(app, "voice-wake", payload);
+                }
+                home::close();
+                if !chat::is_open() && !crate::native_island::chat_here(app) {
+                    return to_web(app, "voice-wake", payload);
+                }
+                chat::start_call(app);
+                if let Some(t) = text {
+                    engine::heard(t);
+                }
+            }
+            Wake::Listen | Wake::Ask => {
+                home::close();
+                if !chat::is_open() && !crate::native_island::chat_here(app) {
+                    return to_web(app, "voice-wake", payload);
+                }
+                let Some(question) = text else {
+                    crate::native_island::sound::play(app, "peek");
+                    return;
+                };
+                let a = app.clone();
+                let speak = s.voice_speak;
+                let _ = std::thread::Builder::new().name("groovy-native-wake".into()).spawn(move || {
+                    // Music, the time, opening things: at once without the AI (voice.ts's answer).
+                    let reply = match crate::calls::voice_basic(a.clone(), question.clone()) {
+                        Some(basic) => {
+                            chat::basic_turn(&a, question, basic.clone());
+                            Ok(basic)
+                        }
+                        None => chat::spoken_turn(&a, question),
+                    };
+                    match reply {
+                        Ok(r) if speak => engine::say_answer(&a, &r),
+                        Ok(_) => {}
+                        Err(e) => crate::log::line(format!("native events: « Hey Groovy »'s question: {e}")),
+                    }
+                });
+            }
         }
     }
 
@@ -403,6 +486,14 @@ mod tests {
         }
         assert_eq!(open_view("desktop"), None);
         assert!(TAKEN.iter().all(|e| crate::island_sleep::NATIVE_OPENERS.contains(e)));
+        // « Hey Groovy »: voice.ts's woken.
+        assert_eq!(wake_does(true, false, true, false), Wake::Cancelled);
+        assert_eq!(wake_does(false, false, false, false), Wake::Listen);
+        assert_eq!(wake_does(false, true, false, false), Wake::Ask);
+        assert_eq!(wake_does(false, false, true, false), Wake::Call, "calls on wake: a bare wake starts one");
+        assert_eq!(wake_does(false, true, true, false), Wake::Call, "and the words are its first turn");
+        assert_eq!(wake_does(false, true, false, true), Wake::InCall);
+        assert_eq!(wake_does(false, false, true, true), Wake::Listen);
     }
 
     #[test]
