@@ -1,5 +1,4 @@
-// Settings → Voice: the wake words, where speech is turned into text, and the
-// optional LiveKit conversation mode.
+// Settings → Voice: the wake words and where speech is turned into text.
 
 import { FlowBridge, type FlowPrefs } from "../core/flow";
 import { voiceTestBlock } from "./voicetest";
@@ -9,7 +8,6 @@ import { h, clear } from "../views/dom";
 import { statusDot } from "./parts";
 import { t } from "../i18n/i18n";
 import { speak, voices } from "../voice/speak";
-import { livekitHostAllowed, testLiveKit } from "../voice/livekit";
 import { PARAKEET_LABEL, PARAKEET_OVER_LIMIT } from "./speechlabels";
 
 /** Round 3D item 7: Parakeet is the accurate choice, not the default. */
@@ -42,26 +40,12 @@ export function voiceSection(
   settings: Settings,
   save: () => void,
   toggle: (on: boolean, onChange: (v: boolean) => void) => HTMLElement,
-  keyStore: string,
 ): HTMLElement {
   const dot = statusDot(false);
   const state = h("span", { class: "hint" });
   const feedback = h("div", {});
   let status: VoiceStatus | null = null;
   let downloading: string | null = null;
-
-  // ── Engine ──
-  const engine = h("select", {}) as HTMLSelectElement;
-  engine.append(
-    h("option", { value: "local", text: t("On this computer") }),
-    h("option", { value: "livekit", text: t("LiveKit conversation") }),
-  );
-  engine.value = settings.voiceEngine;
-  engine.addEventListener("change", () => {
-    settings.voiceEngine = engine.value === "livekit" ? "livekit" : "local";
-    save();
-    draw();
-  });
 
   // ── Whisper model ──
   const model = h("select", {}) as HTMLSelectElement;
@@ -106,81 +90,6 @@ export function voiceSection(
     bar.style.display = "";
     bar.value = p.total > 0 ? p.done / p.total : 0;
   });
-
-  // ── LiveKit ──
-  const url = h("input", {
-    type: "text", placeholder: "wss://your-project.livekit.cloud", value: settings.livekitUrl,
-    style: "flex:1 1 auto;min-width:0", spellcheck: "false",
-  }) as HTMLInputElement;
-  url.addEventListener("change", () => {
-    settings.livekitUrl = url.value.trim();
-    save();
-  });
-  const room = h("input", {
-    type: "text", value: settings.livekitRoom, style: "width:160px", spellcheck: "false",
-  }) as HTMLInputElement;
-  room.addEventListener("change", () => {
-    settings.livekitRoom = room.value.trim() || "groovy";
-    room.value = settings.livekitRoom;
-    save();
-  });
-  // Round 4B item 5: mint a token and join for 3 s. livekit-client loads only here or in a LiveKit call.
-  const testNote = h("span", { class: "hint" });
-  const testBtn = h("button", { text: t("Test connection") }) as HTMLButtonElement;
-  testBtn.addEventListener("click", () => {
-    if (settings.livekitUrl && !livekitHostAllowed(settings.livekitUrl)) {
-      testNote.textContent = t("Groovy can only reach LiveKit Cloud (wss://….livekit.cloud).");
-      return;
-    }
-    testBtn.disabled = true;
-    testNote.textContent = t("Connecting…");
-    void testLiveKit().then((error) => {
-      testBtn.disabled = false;
-      testNote.textContent = error ?? t("Connected to LiveKit.");
-    });
-  });
-  const testRow = h("div", { class: "row" }, testBtn, testNote);
-  const keyField = secretField("livekit-api-key", "API…");
-  const secretFieldEl = secretField("livekit-api-secret", "••••");
-  const livekitRows = h(
-    "div",
-    { class: "stack" },
-    h("div", { class: "row" }, h("label", { text: t("Server") }), url),
-    h("div", { class: "row" }, h("label", { text: t("Room") }), room),
-    h("div", { class: "row" }, h("label", { text: t("API key") }), ...keyField.parts),
-    h("div", { class: "row" }, h("label", { text: t("API secret") }), ...secretFieldEl.parts),
-    testRow,
-    h("div", {
-      class: "hint",
-      text: t("Groovy joins this room after the wake word and talks with the voice agent you run there (LiveKit Agents). The key and secret stay in the {store}; Groovy only uses them to sign its own short-lived token.", { store: keyStore }),
-    }),
-  );
-
-  function secretField(key: string, placeholder: string) {
-    const field = h("input", {
-      type: "password", placeholder, autocomplete: "off", spellcheck: "false",
-      style: "flex:1 1 auto;min-width:0",
-    }) as HTMLInputElement;
-    const saveBtn = h("button", { text: t("Save") });
-    const note = h("span", { class: "hint" });
-    const refreshKey = async () => {
-      const present = (await Bridge.secretPresent(key)) ?? false;
-      note.textContent = present ? t("(stored)") : "";
-    };
-    saveBtn.addEventListener("click", async () => {
-      const value = field.value.trim();
-      if (!value) return;
-      try {
-        await Bridge.secretSet(key, value);
-        field.value = "";
-      } catch (err) {
-        feedback.append(h("div", { class: "notice err", text: t("Could not save: {error}", { error: String(err) }) }));
-      }
-      await refreshKey();
-    });
-    void refreshKey();
-    return { parts: [field, saveBtn, note] };
-  }
 
   // ── His voice ──
   const ttsVoice = h("select", { style: "flex:1 1 auto;min-width:0" }) as HTMLSelectElement;
@@ -301,22 +210,20 @@ export function voiceSection(
   const parakeetWarning = h("div", { class: "notice warn", text: t(PARAKEET_OVER_LIMIT) });
 
   function draw() {
-    const local = settings.voiceEngine !== "livekit";
     const whisper = flowPrefs?.engine === "whisper";
     const available = status?.available ?? true;
     const installed = status?.installed.includes(model.value) ?? false;
     // Whisper's own models only matter when Whisper is the engine.
     modelRow.style.display = whisper ? "" : "none";
-    modelHint.style.display = local && whisper ? "" : "none";
+    modelHint.style.display = whisper ? "" : "none";
     parakeetState.textContent = whisper ? "" : parakeetReady ? t("Ready") : t("Not downloaded yet");
     setupSpeech.style.display = !whisper && !parakeetReady ? "" : "none";
     parakeetWarning.style.display = flowPrefs && !whisper ? "" : "none";
-    livekitRows.style.display = local ? "none" : "";
-    speakRows.style.display = local ? "" : "none";
+    speakRows.style.display = "";
     const multilingual = !model.value.endsWith(".en") && !model.value.includes(".en-");
-    languageRow.style.display = local && whisper && multilingual ? "" : "none";
-    languageHint.style.display = local && whisper ? "" : "none";
-    interruptRow.style.display = local ? "" : "none";
+    languageRow.style.display = whisper && multilingual ? "" : "none";
+    languageHint.style.display = whisper ? "" : "none";
+    interruptRow.style.display = "";
     download.style.display = installed || !available ? "none" : "";
     download.disabled = downloading != null;
     download.textContent = downloading ? t("Downloading…") : t("Download");
@@ -378,7 +285,6 @@ export function voiceSection(
       h("label", { text: t("Listen for “Hey Groovy”") }),
       toggle(settings.voiceEnabled, (v) => { settings.voiceEnabled = v; save(); }),
     ),
-    h("div", { class: "row" }, h("label", { text: t("Voice engine") }), engine),
     recognitionRow,
     recognitionHint,
     parakeetWarning,
@@ -392,7 +298,6 @@ export function voiceSection(
     languageRow,
     languageHint,
     modelHint,
-    livekitRows,
     listeningRow,
     listeningHint,
     unloadRow,

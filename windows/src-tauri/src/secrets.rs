@@ -23,8 +23,6 @@ pub const KNOWN_KEYS: &[&str] = &[
     "notion-api-key",
     "calcom-api-key",
     "neon-api-key",
-    "livekit-api-key",
-    "livekit-api-secret",
     // « Hey Groovy »'s answers in an ElevenLabs voice (optional; the system voice is the default).
     "elevenlabs-api-key",
     // Dictation's cloud speech-to-text (speech/cloud.rs), first when present.
@@ -139,7 +137,7 @@ mod tests {
     /// Every key a Settings page saves must be one the store accepts.
     #[test]
     fn the_keys_settings_saves_are_known() {
-        for key in [crate::speech::tts::FISH_KEY, "elevenlabs-api-key", "deepgram-api-key", "livekit-api-key", "google-api-key"] {
+        for key in [crate::speech::tts::FISH_KEY, "elevenlabs-api-key", "deepgram-api-key", "google-api-key"] {
             assert!(KNOWN_KEYS.contains(&key), "{key} can't be saved");
         }
     }

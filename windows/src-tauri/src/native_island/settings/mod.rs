@@ -119,8 +119,6 @@ mod os {
                     *c = serde_json::json!({});
                 }
                 c["instant"] = serde_json::json!(crate::calls::instant_voice_options());
-                c["livekitKey"] = serde_json::json!(crate::secrets::present("livekit-api-key"));
-                c["livekitSecret"] = serde_json::json!(crate::secrets::present("livekit-api-secret"));
                 c["installed"] = serde_json::json!(installed);
                 c["whisper"] = serde_json::json!(crate::flow::uses_whisper(app));
             }

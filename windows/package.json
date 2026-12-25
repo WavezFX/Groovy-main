@@ -21,7 +21,6 @@
     "vite": "^6"
   },
   "dependencies": {
-    "@tauri-apps/api": "^2",
-    "livekit-client": "^2.9.0"
+    "@tauri-apps/api": "^2"
   }
 }

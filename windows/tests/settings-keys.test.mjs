@@ -64,10 +64,7 @@ const REACH = {
   islandMinis: ["island", "src/settings/islandpage.ts", "islandPage"],
   nativeIsland: ["island", "src/settings/islandpage.ts", "islandPage"],
   voiceEnabled: ["speaking", "src/settings/voice.ts", "voiceSection"],
-  voiceEngine: ["speaking", "src/settings/voice.ts", "voiceSection"],
   voiceModel: ["speaking", "src/settings/voice.ts", "voiceSection"],
-  livekitUrl: ["speaking", "src/settings/voice.ts", "voiceSection"],
-  livekitRoom: ["speaking", "src/settings/voice.ts", "voiceSection"],
   voiceCall: ["speaking", "src/settings/voice.ts", "voiceSection"],
   voiceSpeak: ["speaking", "src/settings/voice.ts", "voiceSection"],
   voiceTts: ["speaking", "src/settings/voice.ts", "voiceSection"],
@@ -114,6 +111,9 @@ const INTERNAL = {
   seasonalEarned: "seasonal wardrobe items earned while Groovy ran in their season",
   hatchDone: "he hatched with a chosen look and name",
   desktopMochi: "where he sits on the desktop: set by taking him out of the island and dragging him",
+  voiceEngine: "one engine now (this computer's); an old \"livekit\" reads as it (settings.rs parse)",
+  livekitUrl: "LiveKit was removed (the owner, Dec 2026): an old file's server is dropped on load (settings.rs parse)",
+  livekitRoom: "LiveKit was removed (the owner, Dec 2026): an old file's room is dropped on load",
 };
 
 /** The keys the Rust struct has that the page's Settings type doesn't list (Rust keeps them). */

@@ -4,7 +4,7 @@
 // it to the page), voice_call_active, voice_transcribe, voice_basic, chat_turn
 // spoken, tts_say / tts_stop and the call summary. What the web call decides in
 // TypeScript is ported, with its tests, to voice.rs. Instant voice (WebRTC /
-// WebSocket) and LiveKit stay on the web island: a call with either chosen
+// WebSocket) stays on the web island: a call with it chosen
 // opens the web chat as before.
 //
 // Nothing runs between calls: the microphone, the worker and the speaker exist
@@ -42,10 +42,10 @@ impl CallBar {
     }
 }
 
-/// Whether a call with these settings runs natively (not instant voice or LiveKit).
+/// Whether a call with these settings runs natively (not instant voice).
 #[cfg_attr(not(windows), allow(dead_code))]
-pub fn runs_natively(voice_engine: &str, instant_voice: &str) -> bool {
-    voice_engine != "livekit" && !matches!(instant_voice, "openai" | "gemini")
+pub fn runs_natively(instant_voice: &str) -> bool {
+    !matches!(instant_voice, "openai" | "gemini")
 }
 
 #[cfg(windows)]
@@ -54,11 +54,10 @@ pub mod engine;
 #[cfg(test)]
 mod tests {
     #[test]
-    fn instant_voice_and_livekit_stay_on_the_web_island() {
-        assert!(super::runs_natively("whisper", ""));
-        assert!(super::runs_natively("whisper", "off"));
-        assert!(!super::runs_natively("livekit", ""));
-        assert!(!super::runs_natively("whisper", "openai"));
-        assert!(!super::runs_natively("whisper", "gemini"));
+    fn instant_voice_stays_on_the_web_island() {
+        assert!(super::runs_natively(""));
+        assert!(super::runs_natively("off"));
+        assert!(!super::runs_natively("openai"));
+        assert!(!super::runs_natively("gemini"));
     }
 }

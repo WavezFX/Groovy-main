@@ -49,13 +49,6 @@ Turn it on in **Settings → Voice**, then pick where your words are understood:
   repository on Hugging Face. Speech is turned into text on your PC and no audio
   leaves it. What you ask goes to the chat, with whichever provider is picked
   there (Claude, OpenAI, a local Ollama model…).
-- **LiveKit conversation**: after the wake word, Groovy joins a room on your own
-  LiveKit server and you talk live with the voice agent you run there
-  ([LiveKit Agents](https://docs.livekit.io/agents/)). Enter the server
-  (`wss://…`), the room, and the project's API key and secret; the key and secret
-  stay in Windows Credential Manager and Groovy only uses them to sign its own
-  10-minute token. The conversation ends after 20 seconds of quiet. The wake word
-  itself is still heard by Whisper on your PC, so download a model here too.
 
 The microphone is open only while voice is on. Groovy listens in short pieces:
 a piece of speech is turned into text and checked for his name; anything else is

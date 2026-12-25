@@ -144,7 +144,7 @@ fn commands_on(app: &AppHandle) -> bool {
 }
 
 /// Where a wake goes when the island's own voice is on (Settings → Voice):
-/// a question in the chat, or a conversation (a call, or the LiveKit room).
+/// a question in the chat, or a conversation (a call).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IslandVoice {
     Question,
@@ -154,11 +154,11 @@ pub enum IslandVoice {
 fn island_voice(app: &AppHandle) -> Option<IslandVoice> {
     let shared = app.try_state::<crate::Shared>()?;
     let s = shared.settings.lock().unwrap();
-    island_voice_of(s.voice_enabled, s.voice_call, &s.voice_engine)
+    island_voice_of(s.voice_enabled, s.voice_call)
 }
 
-pub fn island_voice_of(enabled: bool, call: bool, engine: &str) -> Option<IslandVoice> {
-    enabled.then(|| if call || engine == "livekit" { IslandVoice::Conversation } else { IslandVoice::Question })
+pub fn island_voice_of(enabled: bool, call: bool) -> Option<IslandVoice> {
+    enabled.then(|| if call { IslandVoice::Conversation } else { IslandVoice::Question })
 }
 
 /// Who takes what was said after a wake.
@@ -335,7 +335,7 @@ fn run(app: AppHandle, stop: Arc<AtomicBool>) {
                         test_step(&app, "wake", true, "");
                         hide_at = None;
                         if route == Route::Conversation {
-                            // The page starts the call (or joins the LiveKit room) and
+                            // The page starts the call and
                             // listens from here itself: its microphone cancels his echo.
                             let rest = rest.trim();
                             to_island(&app, (!rest.is_empty()).then_some(rest), false);
@@ -973,10 +973,9 @@ mod tests {
     #[test]
     fn one_listener_sends_a_wake_to_whoever_is_on() {
         use super::{island_voice_of, route, IslandVoice, Route};
-        assert_eq!(island_voice_of(false, true, "local"), None);
-        assert_eq!(island_voice_of(true, false, "local"), Some(IslandVoice::Question));
-        assert_eq!(island_voice_of(true, true, "local"), Some(IslandVoice::Conversation));
-        assert_eq!(island_voice_of(true, false, "livekit"), Some(IslandVoice::Conversation));
+        assert_eq!(island_voice_of(false, true), None);
+        assert_eq!(island_voice_of(true, false), Some(IslandVoice::Question));
+        assert_eq!(island_voice_of(true, true), Some(IslandVoice::Conversation));
         assert_eq!(route(false, None), None, "nothing is on: nothing listens");
         assert_eq!(route(true, None), Some(Route::Commands));
         assert_eq!(route(true, Some(IslandVoice::Conversation)), Some(Route::Commands), "commands win, and can start a conversation");

@@ -436,9 +436,8 @@ SOFTWARE.
 | zmij | 1.0.23 | MIT | https://github.com/dtolnay/zmij |
 | zopfli | 0.8.4 | Apache-2.0 | https://github.com/zopfli-rs/zopfli |
 
-## npm packages (2)
+## npm packages (1)
 
 | Name | Version | Licence | Source |
 |---|---|---|---|
 | @tauri-apps/api | 2.12.0 | Apache-2.0 OR MIT | git+https://github.com/tauri-apps/tauri.git |
-| livekit-client | 2.22.4 | Apache-2.0 | git@github.com:livekit/client-sdk-js.git |

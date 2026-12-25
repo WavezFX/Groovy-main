@@ -253,13 +253,10 @@ mod os {
     }
 
     /// « Hey Groovy, let's talk »: the native chat and its call, when the call runs natively
-    /// (instant voice and LiveKit still run in the web island).
+    /// (instant voice still runs in the web island).
     fn call_start(app: &AppHandle, payload: &str) {
-        let (engine, instant) = {
-            let s = app.state::<crate::Shared>().settings.lock().unwrap().clone();
-            (s.voice_engine, s.instant_voice)
-        };
-        if !crate::native_island::call::runs_natively(&engine, &instant) {
+        let instant = app.state::<crate::Shared>().settings.lock().unwrap().instant_voice.clone();
+        if !crate::native_island::call::runs_natively(&instant) {
             return to_web(app, "voice-call-start", payload);
         }
         crate::native_island::home::close();

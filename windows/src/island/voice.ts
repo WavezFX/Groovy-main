@@ -6,7 +6,6 @@
 //   voice call     the same, then he keeps listening after each answer, like a
 //                  phone call, until you say "bye" or go quiet. Started by the
 //                  wake word (Settings → Voice) or the phone button in the chat.
-//   LiveKit        the wake word joins your own LiveKit room instead.
 
 import { Bridge, onEvent } from "../core/bridge";
 import { Sound } from "../core/sound";
@@ -17,7 +16,6 @@ import { CallControl, MicLevel } from "../voice/call";
 import { BargeIn, LevelMeter, nextCallState, type CallEvent } from "../voice/call-state";
 import { power } from "../voice/vad";
 import { openRustMic, type Mic } from "../voice/mic";
-import { startLiveKit, type LiveKitSession } from "../voice/livekit";
 import { speak, stopSpeaking } from "../voice/speak";
 import { SentenceSpeaker, speakable } from "../voice/sentences";
 import { brainName, type CallFix } from "../voice/stages";
@@ -36,7 +34,6 @@ export class VoiceHost {
   private controller: VoiceController;
   private mic: Mic | null = null;
   private opening: Promise<boolean> | null = null;
-  private live: LiveKitSession | null = null;
   /** Whether the microphone is meant to be open. */
   private wanted = false;
   /** Opening failed (no model, no microphone): no retrying on every change. */
@@ -101,7 +98,7 @@ export class VoiceHost {
       if (!State.voiceCall) void this.startCall();
     });
     CallControl.toggle = () => {
-      if (State.voiceCall || this.live) this.endCall();
+      if (State.voiceCall) this.endCall();
       else void this.startCall();
     };
     CallControl.mute = () => this.toggleMute();
@@ -275,8 +272,6 @@ export class VoiceHost {
   }
 
   private close() {
-    this.live?.hangUp();
-    this.live = null;
     if (State.voiceCall) this.callEnded();
     stopSpeaking();
     this.controller.stop();
@@ -293,7 +288,7 @@ export class VoiceHost {
 
   /** The island was closed by hand: stop listening, hang up a call. */
   dismiss() {
-    if (State.voiceCall || this.live) {
+    if (State.voiceCall) {
       this.endCall();
       return;
     }
@@ -307,10 +302,6 @@ export class VoiceHost {
   // ── Calls ──────────────────────────────────────────────────────────────────
 
   private async startCall() {
-    if (State.settings.voiceEngine === "livekit") {
-      void this.startConversation();
-      return;
-    }
     this.gaveUp = false;
     State.voiceCall = true;
     State.dictating = false;
@@ -337,12 +328,8 @@ export class VoiceHost {
 
   private endCall() {
     // Owner, 6 Nov: a call was hard to end and Groovy had to be quit. A hang-up now ends it
-    // whatever it was doing: a LiveKit call lets go of `this.live` first (so the button can't
-    // keep trying to hang up the same call), and nothing of the call is left on screen. The
-    // microphone stays with sync(): « Hey Groovy » shares it.
-    const live = this.live;
-    this.live = null;
-    live?.hangUp();
+    // whatever it was doing, and nothing of the call is left on screen. The microphone stays
+    // with sync(): « Hey Groovy » shares it.
     const was = State.voiceCall;
     if (was) this.callEnded();
     State.voiceCall = false;
@@ -387,7 +374,7 @@ export class VoiceHost {
       this.cancelled();
     } else if (wake.text) {
       this.command(wake.text);
-    } else if (wakeStartsCall(State.settings.voiceEngine, !!State.settings.voiceCall, State.voiceCall)) {
+    } else if (wakeStartsCall(!!State.settings.voiceCall, State.voiceCall)) {
       // A conversation: this page takes the microphone from here.
       void this.startCall();
     } else {
@@ -398,10 +385,6 @@ export class VoiceHost {
   // ── What the controller heard ─────────────────────────────────────────────
 
   private heard() {
-    if (State.settings.voiceEngine === "livekit") {
-      void this.startConversation();
-      return;
-    }
     Sound.play("peek");
     this.engine.triggerEmote("surprised", 0.9);
     State.voiceListening = true;
@@ -417,12 +400,6 @@ export class VoiceHost {
       this.controller.resume();
       this.actions.openChat();
       State.notify();
-      return;
-    }
-    if (State.settings.voiceEngine === "livekit") {
-      // "Hey Groovy, …" in one breath: the conversation starts and the agent
-      // hears the rest from you live.
-      void this.startConversation();
       return;
     }
     if (!State.voiceCall && !State.voiceListening && State.settings.voiceCall) {
@@ -645,47 +622,6 @@ export class VoiceHost {
     State.notify();
     return true;
   }
-
-  // ── LiveKit ───────────────────────────────────────────────────────────────
-
-  private async startConversation() {
-    if (this.live) return;
-    this.controller.pause();
-    Sound.play("open");
-    this.engine.triggerEmote("happy", 1.2);
-    State.voiceCall = true;
-    this.call("start");
-    State.voiceListening = true;
-    State.voiceCaption = t("Connecting…");
-    this.actions.openChat();
-    State.notify();
-    this.live = await startLiveKit({
-      onLive: () => {
-        State.voiceCaption = t("Listening…");
-        State.notify();
-      },
-      onCaption: (who, text) => {
-        State.voiceCaption = who === "you" ? `“${text}”` : text;
-        State.notify();
-      },
-      onEnd: (error) => {
-        this.live = null;
-        State.voiceCall = false;
-        this.call(error ? "fail" : "end");
-        State.voiceListening = false;
-        State.voiceCaption = null;
-        if (error) {
-          State.noteMessage = error;
-          State.view = "note";
-          Sound.play("error");
-        } else {
-          Sound.play("close");
-        }
-        this.controller.resume();
-        State.notify();
-      },
-    });
-  }
 }
 
 /** One line in voice.log: stages and timings, never what was said. */
@@ -693,7 +629,7 @@ function log(line: string) {
   void Bridge.voiceLog(line);
 }
 
-/** A bare wake starts a conversation (a call, or the LiveKit room) rather than one question. */
-export function wakeStartsCall(engine: string | undefined, callOnWake: boolean, inCall: boolean): boolean {
-  return engine === "livekit" || (callOnWake && !inCall);
+/** A bare wake starts a conversation (a call) rather than one question. */
+export function wakeStartsCall(callOnWake: boolean, inCall: boolean): boolean {
+  return callOnWake && !inCall;
 }

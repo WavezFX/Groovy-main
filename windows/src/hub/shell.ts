@@ -36,7 +36,7 @@ export interface HubContext {
    */
   hero(page: PageId, title: string, subtitle: string | null, actions?: HTMLElement[], compact?: boolean): HTMLElement;
   /**
-   * The voice-call options (wake engine, Whisper models, LiveKit, the call
+   * The voice-call options (wake engine, Whisper models, the call
    * microphone…): Groovy's own settings, drawn inside Listening & calls
    * (round 3F item 8, where they were a second page).
    */

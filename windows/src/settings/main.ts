@@ -1486,7 +1486,7 @@ async function main() {
     },
     // The voice-call options sit inside Listening & calls (round 3F item 8).
     callsSection: async () => {
-      const box = h("div", { id: "settings-root" }, (await PAGE.voice()).voiceSection(settings, () => void save(), toggle, KEY_STORE));
+      const box = h("div", { id: "settings-root" }, (await PAGE.voice()).voiceSection(settings, () => void save(), toggle));
       templatize(box, CALLS_ADVANCED);
       return box;
     },

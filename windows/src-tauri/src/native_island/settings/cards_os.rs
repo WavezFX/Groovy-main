@@ -236,7 +236,7 @@ pub fn act(app: &AppHandle, act: &Act) -> bool {
             "addfolder" | "rescan" => {
                 let a = app.clone();
                 let add = what == "addfolder";
-                put_then(app, "music", |x| x["scan"] = json!(t("Scanning…")));
+                put_then(app, "music", |x| x["scan"] = json!(t("Working…")));
                 spawn(
                     app,
                     "music",

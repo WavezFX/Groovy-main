@@ -814,7 +814,7 @@ export const Bridge = {
   /** Called while hidden away: show the island again. */
   islandBack: () => call<void>("island_back"),
 
-  // ── Voice (voice.rs, livekit.rs) ──────────────────────────────────────────
+  // ── Voice (voice.rs) ──────────────────────────────────────────────────────
   /** 16 kHz mono 16-bit samples to text; `wake` asks for the quick pass. */
   /** A full-screen app or game has the screen (round 3C item 2). */
   clipboardHistory: () => callOrThrow<{ text: string; at: number }[]>("clipboard_history"),
@@ -867,8 +867,6 @@ export const Bridge = {
   /** Downloads a Whisper model; progress arrives as "voice-model-progress" events. */
   voiceDownloadModel: (model: string) => callOrThrow<void>("voice_download_model", { model }),
   voiceDeleteModel: (model: string) => callOrThrow<void>("voice_delete_model", { model }),
-  /** A short-lived access token for the user's LiveKit room. */
-  livekitToken: () => callOrThrow<{ url: string; token: string }>("livekit_token"),
   /**
    * The models a provider offers, for the picker in the chat view. Rust asks
    * the provider only when it has a key (or a server address).

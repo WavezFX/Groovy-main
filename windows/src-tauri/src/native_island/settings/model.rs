@@ -1189,38 +1189,23 @@ pub const WHISPER_MODELS: [(&str, &str); 6] = [
 ];
 
 /// Listening → Calls and recognition (settings/voice.ts's voiceSection, the call options):
-/// the engine, then on this computer the call's own switches, instant voice and the summary,
-/// with LiveKit its server, room, key and secret; what the island shows while listening; with
-/// Whisper its model. `c`: {"instant": instant_voice_options, "livekitKey"/"livekitSecret": stored,
-/// "installed": voice_status's models, "whisper": Whisper is the engine, "downloading": a model, "message"}.
+/// the call's own switches, instant voice and the summary; what the island shows while
+/// listening; with Whisper its model. `c`: {"instant": instant_voice_options, "installed":
+/// voice_status's models, "whisper": Whisper is the engine, "downloading": a model, "message"}.
 fn calls(s: &Value, c: &Value) -> Card {
-    let local = s["voiceEngine"] != "livekit";
-    let mut rows = vec![row("Voice engine", None, choice(s, "/voiceEngine", opts(&[("local", "On this computer"), ("livekit", "LiveKit conversation")])))];
-    if local {
-        rows.push(row("Keep talking, like a call", Some("After “Hey Groovy” he keeps listening after each answer until you say “bye” or go quiet. The microphone button in the chat starts a call too."), toggle(s, "/voiceCall")));
-        rows.push(row("Read answers aloud", None, toggle(s, "/voiceSpeak")));
-        rows.push(row("Let me interrupt him", Some("Speak over him and he stops to listen. Use headphones, or he may hear himself."), toggle(s, "/voiceInterrupt")));
-        // Only the real-time voices with a key are offered (the web disables the others).
-        let have: Vec<&str> = c["instant"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
-        let mut options = vec![(json!("off"), t("Off: Groovy's own voice"))];
-        for (id, name) in [("openai", "OpenAI Realtime"), ("gemini", "Gemini Live")] {
-            if have.contains(&id) || s["instantVoice"] == id {
-                options.push((json!(id), name.to_string()));
-            }
+    let mut rows = vec![];
+    rows.push(row("Keep talking, like a call", Some("After “Hey Groovy” he keeps listening after each answer until you say “bye” or go quiet. The microphone button in the chat starts a call too."), toggle(s, "/voiceCall")));
+    rows.push(row("Read answers aloud", None, toggle(s, "/voiceSpeak")));
+    rows.push(row("Let me interrupt him", Some("Speak over him and he stops to listen. Use headphones, or he may hear himself."), toggle(s, "/voiceInterrupt")));
+    // Only the real-time voices with a key are offered (the web disables the others).
+    let have: Vec<&str> = c["instant"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+    let mut options = vec![(json!("off"), t("Off: Groovy's own voice"))];
+    for (id, name) in [("openai", "OpenAI Realtime"), ("gemini", "Gemini Live")] {
+        if have.contains(&id) || s["instantVoice"] == id {
+            options.push((json!(id), name.to_string()));
         }
-        rows.push(row("Instant voice", Some("With an OpenAI or Gemini key, a real-time voice model answers in a conversation: faster and more natural. If it can't connect, Groovy's own voice takes over."), choice(s, "/instantVoice", options)));
-    } else {
-        let field = |key: &str, hint: &str| Ctl::Field { key: key.into(), value: s.pointer(key).and_then(Value::as_str).unwrap_or("").to_string(), hint: hint.into(), secret: false, stored: false };
-        rows.push(row("Server", None, field("/livekitUrl", "wss://your-project.livekit.cloud")));
-        rows.push(row("Room", None, field("/livekitRoom", "groovy")));
-        rows.push(row("API key", None, secret("livekit-api-key", c["livekitKey"] == true, "API…")));
-        rows.push(row("API secret", None, secret("livekit-api-secret", c["livekitSecret"] == true, "••••")));
-        rows.push(Row {
-            name: tf("Groovy joins this room after the wake word and talks with the voice agent you run there (LiveKit Agents). The key and secret stay in the {store}; Groovy only uses them to sign its own short-lived token.", &[("store", "Windows Credential Manager")]),
-            detail: None,
-            ctl: Ctl::None,
-        });
     }
+    rows.push(row("Instant voice", Some("With an OpenAI or Gemini key, a real-time voice model answers in a conversation: faster and more natural. If it can't connect, Groovy's own voice takes over."), choice(s, "/instantVoice", options)));
     rows.push(row("Save a summary of each conversation", None, toggle(s, "/callSummary")));
     rows.push(row("While listening, show", Some("Badge keeps the island as it is with a small timer; Live strip shrinks it to Groovy, your voice and Stop."), choice(s, "/listeningView", opts(&[("badge", "Badge"), ("strip", "Live strip")]))));
     if c["whisper"] == true {
@@ -2852,8 +2837,6 @@ pub fn set(s: &mut Value, key: &str, v: Value) -> bool {
         // voice.ts: the voice ID trimmed.
         "/_flow/fishVoice" => s["_flow"]["fishVoice"] = json!(v.as_str().unwrap_or("").trim()),
         // voice.ts: the server trimmed; an empty room is "groovy".
-        "/livekitUrl" => s["livekitUrl"] = json!(v.as_str().unwrap_or("").trim()),
-        "/livekitRoom" => s["livekitRoom"] = json!(Some(v.as_str().unwrap_or("").trim()).filter(|r| !r.is_empty()).unwrap_or("groovy")),
         "voice" => {
             let p = &mut s["_flow"];
             match v.as_str() {
@@ -3356,28 +3339,22 @@ mod tests {
     #[test]
     fn the_call_options_are_native() {
         let mut s = defaults();
-        let c = json!({ "instant": ["openai"], "livekitKey": true, "installed": ["base"], "whisper": true });
+        let c = json!({ "instant": ["openai"], "installed": ["base"], "whisper": true });
         let card = calls(&s, &c);
         let keys: Vec<String> = card.rows.iter().filter_map(|r| match &r.ctl {
             Ctl::Toggle { key, .. } | Ctl::Choice { key, .. } | Ctl::Field { key, .. } => Some(key.clone()),
             Ctl::Button { id, .. } => Some(id.clone()),
             _ => None,
         }).collect();
-        for k in ["/voiceEngine", "/voiceCall", "/voiceSpeak", "/voiceInterrupt", "/instantVoice", "/callSummary", "/listeningView", "/voiceModel", "whisper-remove"] {
+        for k in ["/voiceCall", "/voiceSpeak", "/voiceInterrupt", "/instantVoice", "/callSummary", "/listeningView", "/voiceModel", "whisper-remove"] {
             assert!(keys.iter().any(|x| x == k), "{k} in {keys:?}");
         }
         let instant = card.rows.iter().find_map(|r| match &r.ctl { Ctl::Choice { key, options, .. } if key == "/instantVoice" => Some(options.len()), _ => None });
         assert_eq!(instant, Some(2), "only the voices with a key");
         assert!(card.rows.iter().any(|r| matches!(&r.ctl, Ctl::Toggle { key, on: true } if key == "/voiceInterrupt")), "on by default, as the web reads it");
-        // LiveKit: its server, room and the two secrets, masked.
-        assert!(set(&mut s, "/voiceEngine", json!("livekit")));
-        let card = calls(&s, &c);
-        assert!(card.rows.iter().any(|r| matches!(&r.ctl, Ctl::Field { key, secret: true, stored: true, .. } if key == "secret:livekit-api-key")));
-        assert!(card.rows.iter().any(|r| matches!(&r.ctl, Ctl::Field { key, secret: true, stored: false, .. } if key == "secret:livekit-api-secret")));
-        assert!(set(&mut s, "/livekitUrl", json!("  wss://a.livekit.cloud ")));
-        assert_eq!(s["livekitUrl"], "wss://a.livekit.cloud");
-        assert!(set(&mut s, "/livekitRoom", json!("  ")) || s["livekitRoom"] == "groovy");
-        assert_eq!(s["livekitRoom"], "groovy");
+        // LiveKit is gone (the owner, Dec 2026): no engine to pick, nothing of it on the page.
+        assert!(!format!("{card:?}").to_lowercase().contains("livekit"));
+        assert!(set(&mut s, "/voiceCall", json!(false)));
         assert!(serde_json::from_value::<crate::settings::Settings>(s).is_ok());
         let f = Facts::default();
         assert!(!format!("{:?}", page("listening", &defaults(), &f)).contains("web:listening\", label: \"Open in"), "no hop for the call options");
