@@ -243,6 +243,7 @@ pub async fn instant_gemini_token(app: AppHandle) -> Result<Value, String> {
 
 /// The native island's instant voice (Rust UI stage 6): OpenAI Realtime over its WebSocket,
 /// no WebRTC. The address, the user's key (sent only to OpenAI, from here) and the session.
+#[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) fn instant_openai_ws(app: &AppHandle) -> Result<(String, String, Value), String> {
     let key = crate::secrets::get(OPENAI_KEY).ok_or_else(|| t("Add an OpenAI key in Settings to use Instant voice."))?;
     let session = json!({

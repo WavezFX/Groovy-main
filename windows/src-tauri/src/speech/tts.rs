@@ -735,6 +735,7 @@ pub fn say_with_system(text: &str, lang: Option<&str>, gender: &str) -> bool {
 
 /// The voice for `lang` and `gender` among Windows' (live.ts's systemVoice): the language and
 /// the gender, else the language, else the gender; None: the default voice.
+#[cfg_attr(not(windows), allow(dead_code))]
 pub fn pick_system_voice(voices: &[(String, bool)], lang: Option<&str>, female: bool) -> Option<usize> {
     let short = lang.map(|l| l.split('-').next().unwrap_or("").to_lowercase()).filter(|l| !l.is_empty());
     let of_lang = |l: &str| short.as_ref().is_some_and(|s| l.to_lowercase().split('-').next() == Some(s.as_str()));
