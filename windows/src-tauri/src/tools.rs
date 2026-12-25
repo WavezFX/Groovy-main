@@ -566,7 +566,8 @@ pub fn decide(id: u64, decision: &str) -> Result<String, String> {
 // ── Running a tool ────────────────────────────────────────────────────────────
 
 fn run(call: &Call) -> String {
-    let result = match call {
+    // Timed for docs/perf/SPEED.md: the tool's name and milliseconds only.
+    let result = crate::perf::tool(call.tool(), || match call {
         Call::OpenUrl(url) => crate::browser::open(url).map(|browser| tf("Opened {url} in {browser}.", &[("url", url), ("browser", &browser)])),
         Call::WebSearch(q) => crate::browser::search(q),
         Call::Browser(action) => crate::browser::act(action),
@@ -593,7 +594,7 @@ fn run(call: &Call) -> String {
         Call::SystemStatus => Ok(status_text()),
         Call::Clipboard => read_clipboard(),
         Call::Mail => Ok(crate::mail::summary()),
-    };
+    });
     let outcome = if result.is_ok() { "done" } else { "failed" };
     if let Ok(conn) = db::conn() {
         audit(&conn, call.tool(), &call.args(), outcome);
@@ -660,7 +661,7 @@ pub fn find_files(roots: &[PathBuf], query: &str, limit: usize) -> Vec<PathBuf> 
     out
 }
 
-fn search_files(q: &str) -> String {
+pub(crate) fn search_files(q: &str) -> String {
     let roots: Vec<PathBuf> = [KnownFolder::Desktop, KnownFolder::Documents, KnownFolder::Downloads, KnownFolder::Pictures, KnownFolder::Music, KnownFolder::Videos]
         .iter()
         .filter_map(|f| folder_path(*f))
@@ -763,7 +764,7 @@ pub fn best_app<'a>(apps: &'a [(String, PathBuf)], wanted: &str) -> Option<&'a (
         .copied()
 }
 
-fn open_app(name: &str) -> Result<String, String> {
+pub(crate) fn open_app(name: &str) -> Result<String, String> {
     let apps = app_shortcuts();
     let Some((found, path)) = best_app(&apps, name) else {
         return Err(tf("I couldn't find an app called “{app}” in the Start menu.", &[("app", name)]));

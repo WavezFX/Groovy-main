@@ -207,6 +207,7 @@ impl Brain {
                     return if acted { Ok(Reply { text: String::new(), acted }) } else { Err(err) };
                 }
             };
+            crate::perf::mark("intent");
             let content = turn["content"].as_array().cloned().unwrap_or_default();
             self.messages.push(json!({ "role": "assistant", "content": content.clone() }));
             let text: String = content.iter().filter(|b| b["type"] == "text").filter_map(|b| b["text"].as_str()).collect::<Vec<_>>().join(" ");

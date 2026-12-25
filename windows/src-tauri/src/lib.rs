@@ -26,6 +26,9 @@ mod i18n;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod instagram;
 mod pc;
+mod perf;
+#[cfg(test)]
+mod speed_bench;
 mod browser;
 mod calls;
 #[cfg(feature = "worktest")]

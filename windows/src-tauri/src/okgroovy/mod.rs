@@ -298,6 +298,9 @@ fn run(app: AppHandle, stop: Arc<AtomicBool>) {
             if segment.len() < speech::SAMPLE_RATE as usize * 35 / 100 {
                 continue;
             }
+            // Speed (docs/perf/SPEED.md): the stretch was handed out `hangover` frames after its last word.
+            let segment_at = Instant::now();
+            let spoke_at = segment_at.checked_sub(Duration::from_millis((vad.hangover * wake::FRAME * 1000 / speech::SAMPLE_RATE as usize) as u64)).unwrap_or(segment_at);
             // Not loaded yet, or his name (to wake to) changed since: load it again.
             if (spotter.is_none() || spotter.as_ref().is_some_and(|k| k.stale())) && speech::kws::is_present() {
                 spotter = speech::kws::Spotter::load();
@@ -320,6 +323,7 @@ fn run(app: AppHandle, stop: Arc<AtomicBool>) {
                 }
             }
             let Some(heard) = hear(&app, &segment) else { continue };
+            let heard_at = Instant::now();
             if heard.is_empty() && spotted.is_none() {
                 continue;
             }
@@ -332,6 +336,7 @@ fn run(app: AppHandle, stop: Arc<AtomicBool>) {
                 Mode::Wake => match wake_rest {
                     Some(rest) => {
                         crate::log::line("voice: « Hey Groovy » heard");
+                        crate::perf::record("voice", "wake→listening", segment_at.elapsed().as_secs_f64() * 1000.0);
                         test_step(&app, "wake", true, "");
                         hide_at = None;
                         if route == Route::Conversation {
@@ -379,6 +384,9 @@ fn run(app: AppHandle, stop: Arc<AtomicBool>) {
                 continue;
             }
             test_step(&app, "words", true, &question);
+            crate::perf::begin("voice", spoke_at);
+            crate::perf::mark_at("endpoint", segment_at);
+            crate::perf::mark_at("transcript", heard_at);
             show(&app, Some(VoiceView { phase: "thinking".into(), heard: question.clone(), answer: String::new() }));
             // "Hey Groovy, let's talk": a conversation in the island (round 4 item 3).
             if crate::calls::is_talk(&question) {
@@ -389,6 +397,7 @@ fn run(app: AppHandle, stop: Arc<AtomicBool>) {
             }
             // Music, volume, the time, timers, opening things: no AI needed.
             let answer = if let Some(b) = basic::parse(&question) {
+                crate::perf::mark("intent");
                 crate::log::line("voice: answered without AI");
                 basic::run(&app, &b)
             } else if !crate::brain_ai::available() {
@@ -416,6 +425,7 @@ fn run(app: AppHandle, stop: Arc<AtomicBool>) {
                     }
                 }
             };
+            crate::perf::end();
             test_step(&app, "answer", true, &answer);
             if answer == "✓" {
                 replied(&app, &question);
@@ -713,6 +723,7 @@ pub fn ask_island(app: &AppHandle, kind: &str, input: Value) -> Option<String> {
 
 /// Runs one of Claude's tools: what goes back to Claude, and whether something changed.
 pub fn run_tool(app: &AppHandle, name: &str, input: &Value) -> (String, bool) {
+    crate::perf::mark("action");
     match name {
         "pills" => {
             let answer = ask_island(app, "pills", input.clone()).unwrap_or_else(|| "the island did not answer".into());

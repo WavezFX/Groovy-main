@@ -454,7 +454,7 @@ pub fn run(action: &Action) -> Result<String, String> {
             cb.set_text(text.clone()).map_err(|e| e.to_string())?;
             Ok(t("It's on your clipboard."))
         }
-        Action::Type(text) => crate::flow::os::send_text(text).map(|_| t("Typed.")),
+        Action::Type(text) => type_text(text).map(|_| t("Typed.")),
         Action::MemoryUse => {
             let hogs = crate::models::memory_hogs();
             if hogs.is_empty() {
@@ -464,6 +464,11 @@ pub fn run(action: &Action) -> Result<String, String> {
             Ok(format!("{}\n{}", t("Using the most memory:"), lines.join("\n")))
         }
     }
+}
+
+/// Types `text` where the cursor is.
+pub fn type_text(text: &str) -> Result<(), String> {
+    crate::flow::os::send_text(text)
 }
 
 /// What the This PC panel's controls ask for (round 3C item 4): the answer,
