@@ -127,7 +127,8 @@ try {
         Start-Sleep -Milliseconds 300
         [TourWin]::mouse_event(0x0002, 0, 0, 0, [System.UIntPtr]::Zero)
         [TourWin]::mouse_event(0x0004, 0, 0, 0, [System.UIntPtr]::Zero)
-        $began = Wait-Log "native settings: typing in secret:deepgram-api-key (" 3
+        # Groovy's log hides what follows "secret:" ([hidden]), so only the prefix is looked for.
+        $began = Wait-Log "native settings: typing in secret:" 3
       }
       Start-Sleep -Milliseconds 500
       $focusClass = try { [System.Windows.Automation.AutomationElement]::FocusedElement.Current.ClassName } catch { "?" }
