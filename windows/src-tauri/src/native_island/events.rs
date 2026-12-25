@@ -4,7 +4,7 @@
 // sheets under the pill (sheet::ask); the shortcuts, the tray's "open" and the
 // island's own "open this view" go to the native home, chat, Settings or sheet.
 // island_sleep::held_native drops what is taken here, so the web island never shows
-// it twice. What has no native view yet (Groovy on the desktop, the recap) still
+// it twice. What has no native view yet (Groovy on the desktop) still
 // wakes the web island, as before. Pure parts first (tested on Linux), then the glue.
 
 #![cfg_attr(not(windows), allow(dead_code))]
@@ -56,6 +56,8 @@ pub fn tray(what: &str) -> Option<Goes> {
         "open" => Goes::Home,
         "settings" => Goes::Quick,
         "wardrobe" => Goes::Settings("wardrobe"),
+        // Stage 6: the weekly recap is a native page too.
+        "recap" => Goes::Settings("recap"),
         _ => return None,
     })
 }
@@ -63,7 +65,14 @@ pub fn tray(what: &str) -> Option<Goes> {
 /// island/shortcuts.ts's openFromNative ("island-open-view"). None: the web island.
 pub fn open_view(what: &str) -> Option<Goes> {
     Some(match what {
-        "home" | "overview" => Goes::Home,
+        "home" => Goes::Home,
+        // Stage 6: the full cards are native pages (settings/cards.rs).
+        "overview" => Goes::Settings("overview"),
+        "music" => Goes::Settings("spotify"),
+        "mail" => Goes::Settings("mailcard"),
+        "discord" => Goes::Settings("discord"),
+        "creative" => Goes::Settings("creative"),
+        "recap" => Goes::Settings("recap"),
         "prompt" => Goes::Chat,
         "settings" => Goes::Quick,
         "system" => Goes::Settings("system"),
@@ -105,7 +114,7 @@ pub fn state_words(state: &str) -> &'static str {
 }
 
 #[cfg(windows)]
-pub use os::{start, task_card};
+pub use os::{open_terminal, start, task_card};
 
 #[cfg(windows)]
 mod os {
@@ -261,7 +270,7 @@ mod os {
         crate::native_island::chat::start_call(app);
     }
 
-    fn open_terminal(t: &crate::native_island::tasks::Task) {
+    pub fn open_terminal(t: &crate::native_island::tasks::Task) {
         if t.id == "integration_claude_desktop" {
             crate::open_claude_desktop();
         } else {
@@ -384,10 +393,18 @@ mod tests {
             assert!(shortcut(a.id).is_some(), "{}", a.id);
         }
         assert_eq!(tray("open"), Some(Goes::Home));
-        assert_eq!(tray("recap"), None);
+        assert_eq!(tray("recap"), Some(Goes::Settings("recap")));
         assert_eq!(open_view("prompt"), Some(Goes::Chat));
         assert_eq!(open_view("system"), Some(Goes::Settings("system")));
-        assert_eq!(open_view("music"), None);
+        assert_eq!(open_view("music"), Some(Goes::Settings("spotify")));
+        assert_eq!(open_view("mail"), Some(Goes::Settings("mailcard")));
+        // Every card the native island can be asked to open is a native page now.
+        let web = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../src/island/shortcuts.ts")).unwrap();
+        let cards = web.split("NATIVE_OPENS_CARDS = [").nth(1).and_then(|r| r.split(']').next()).unwrap();
+        for c in cards.split(',').map(|c| c.trim().trim_matches('"')).filter(|c| !c.is_empty()) {
+            assert!(matches!(open_view(c), Some(Goes::Settings(_))), "{c}");
+        }
+        assert_eq!(open_view("desktop"), None);
         assert!(TAKEN.iter().all(|e| crate::island_sleep::NATIVE_OPENERS.contains(e)));
     }
 

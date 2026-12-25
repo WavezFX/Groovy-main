@@ -79,6 +79,14 @@ pub const HIDDEN: &[NavPage] = &[
     p("shortcuts", n_("Shortcuts"), n_("Work from any app. Click a shortcut to change it, then press the new keys — Esc cancels, Backspace removes it.")),
     // The home's Clipboard card (views/expand.ts's clipboardGrown), drawn here.
     p("clipboard", n_("Clipboard"), ""),
+    // Stage 6: the home's other full cards (cards.rs) and the hub's Music page.
+    p("spotify", "Spotify", ""),
+    p("music", n_("Music"), n_("Spotify and your own music folder.")),
+    p("mailcard", n_("Mail"), ""),
+    p("discord", "Discord", ""),
+    p("creative", n_("Creative apps"), ""),
+    p("overview", n_("Overview"), ""),
+    p("recap", n_("Weekly recap"), ""),
     p("speechsetup", n_("Set up speech"), n_("Three steps, about two minutes: the microphone, the speech model, and a test.")),
     // Dictation's tabs (hub/nav.ts's TABS; notes and insights are its HIDDEN too).
     p("snippets", n_("Snippets"), n_("Say the trigger while dictating: Groovy pastes the whole text in its place.")),
@@ -88,7 +96,7 @@ pub const HIDDEN: &[NavPage] = &[
 ];
 
 /// The pages drawn natively so far; the others open the web Settings on that page.
-pub const NATIVE: &[&str] = &["island", "general", "sounds", "about", "quick", "shortcuts", "speechsetup", "clipboard", "speaking", "listening", "brains", "permissions", "skills", "memory", "system", "reminders", "browser", "accounts", "wardrobe", "dictation", "snippets", "styles", "notes", "insights"];
+pub const NATIVE: &[&str] = &["island", "general", "sounds", "about", "quick", "shortcuts", "speechsetup", "clipboard", "spotify", "music", "mailcard", "discord", "creative", "overview", "recap", "speaking", "listening", "brains", "permissions", "skills", "memory", "system", "reminders", "browser", "accounts", "wardrobe", "dictation", "snippets", "styles", "notes", "insights"];
 
 pub fn is_native(page: &str) -> bool {
     NATIVE.contains(&page)
@@ -108,6 +116,7 @@ pub fn sidebar_of(id: &str) -> &'static str {
     match id {
         "sounds" => "speaking",
         "about" | "shortcuts" | "clipboard" => "general",
+        "spotify" | "music" | "mailcard" | "discord" | "creative" | "overview" | "recap" => "island",
         "speechsetup" => "dictation",
         "snippets" | "styles" | "notes" | "insights" => "dictation",
         _ => nav_pages().find(|p| p.id == id).map(|p| p.id).unwrap_or("island"),
@@ -267,6 +276,13 @@ pub fn page(id: &str, s: &Value, f: &Facts) -> Option<Page> {
         "insights" => insights(f),
         "shortcuts" => shortcuts(s, f),
         "clipboard" => clipboard(s, f),
+        "spotify" => super::cards::spotify(&f.extra),
+        "music" => super::cards::music(&f.extra),
+        "mailcard" => super::cards::mail(&f.extra),
+        "discord" => super::cards::discord(&f.extra),
+        "creative" => super::cards::creative(&f.extra, &|at| f.extra["ago"][at.to_string()].as_str().unwrap_or("").to_string()),
+        "overview" => super::cards::overview(&f.extra),
+        "recap" => super::cards::recap(&f.extra),
         "speechsetup" => speech_setup(s, f),
         _ => return None,
     };
@@ -2926,7 +2942,7 @@ mod tests {
         let ids: Vec<_> = nav_pages().map(|p| p.id).collect();
         assert_eq!(ids, ["wardrobe", "brains", "memory", "skills", "speaking", "listening", "dictation", "island", "accounts", "reminders", "browser", "permissions", "general", "system"]);
         let web = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../src/hub/nav.ts")).unwrap();
-        for p in nav_pages().chain(HIDDEN.iter().filter(|p| !["quick", "shortcuts", "clipboard"].contains(&p.id))) {
+        for p in nav_pages().chain(HIDDEN.iter().filter(|p| !["quick", "shortcuts", "clipboard", "spotify", "mailcard", "discord", "creative", "overview", "recap"].contains(&p.id))) {
             assert!(web.contains(&format!("p(\"{}\"", p.id)) || web.contains(&format!("{{ id: \"{}\"", p.id)), "{} is a web page", p.id);
             assert!(web.contains(&format!("N_(\"{}\")", p.title)), "{}'s title is the web's", p.id);
         }
@@ -3586,7 +3602,7 @@ mod tests {
                 || w.starts_with("Turn on any service")
                 || w.starts_with("Right ")
                 || w.starts_with("Your dictations will show here.")
-                || ["Ctrl + Win", "Whisper", "Parakeet", "Ollama", "LM Studio", "s2-pro", "—"].contains(&w)
+                || ["Ctrl + Win", "Whisper", "Parakeet", "Ollama", "LM Studio", "s2-pro", "—", "…"].contains(&w)
                 // Keys (Ctrl+Alt+N), warnings made of a translated line, templates checked below.
                 || w.contains('+')
                 || w.starts_with('⚠')

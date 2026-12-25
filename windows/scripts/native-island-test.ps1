@@ -12,7 +12,7 @@
 #   8-approval.png, 8-approval-ar.png, 8-question.png, 8-notice.png, 8-drop.png, 8-drop-choose.png
 #                 stage 4's sheets under the pill (the ci build's GROOVY_SHEET_DEMO), Arabic mirrored;
 #                 8-web-approval.png the web island's card, for its MB
-#   9-settings-<page>.png  stage 5's native Settings, each page (-ar: Arabic), 9-settings-quick.png the
+#   9-settings-<page>.png  stage 5's native Settings, each page (-ar: Arabic; stage 6: the home's full cards spotify, music, mailcard, discord, creative, overview, recap), 9-settings-quick.png the
 #                 island's quick settings, 9-web-settings.png the web Settings (for its MB)
 #
 # Prints one table: total private working set (all of Groovy's processes, as
@@ -489,7 +489,7 @@ try {
       continue
     }
     $suffix = $(if ($mode -eq "settings-ar") { "-ar" } else { "" })
-    $pages = $(if ($mode -eq "settings-ar") { @("island", "general", "brains") } else { @("island", "general", "sounds", "about", "speaking", "listening", "brains", "permissions", "skills", "memory", "system", "wardrobe", "accounts", "reminders", "browser", "dictation", "snippets", "styles", "notes", "insights", "backdrop-solid", "quick") })
+    $pages = $(if ($mode -eq "settings-ar") { @("island", "general", "brains", "recap") } else { @("island", "general", "sounds", "about", "speaking", "listening", "brains", "permissions", "skills", "memory", "system", "wardrobe", "accounts", "reminders", "browser", "dictation", "snippets", "styles", "notes", "insights", "spotify", "music", "mailcard", "discord", "creative", "overview", "recap", "backdrop-solid", "quick") })
     foreach ($pg in $pages) {
       $seen = Wait-Log "native settings demo: $pg" 1 40
       Start-Sleep -Milliseconds 700

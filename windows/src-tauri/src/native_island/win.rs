@@ -506,6 +506,11 @@ pub fn first_task() -> Option<super::tasks::Task> {
     STATE.with(|s| s.try_borrow().ok().and_then(|b| b.as_ref().and_then(|s| s.tasks.ordered().first().map(|t| (*t).clone()))))
 }
 
+/// Every task, most in need of the user first: the native overview card. Main thread.
+pub fn all_tasks() -> Vec<super::tasks::Task> {
+    STATE.with(|s| s.try_borrow().ok().and_then(|b| b.as_ref().map(|s| s.tasks.ordered().into_iter().cloned().collect())).unwrap_or_default())
+}
+
 /// The agents at work (their task minis): the native home's Agents tile.
 pub fn busy_tasks() -> usize {
     STATE.with(|s| s.try_borrow().ok().and_then(|b| b.as_ref().map(|s| s.tasks.ordered().len())).unwrap_or(0))

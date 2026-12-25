@@ -44,7 +44,31 @@ pub struct IntegrationEvent {
 }
 
 fn emit(app: &AppHandle, update: IntegrationUpdate) {
+    remember(&update);
     let _ = app.emit_to(WINDOW_LABEL, "integration", update);
+}
+
+/// Each service's last update (Rust UI stage 6: the native overview reads what the web
+/// island's State.integrations keeps). An error keeps the data before it, as there.
+static LAST: Mutex<Vec<(&'static str, Value, Option<String>)>> = Mutex::new(Vec::new());
+
+fn remember(u: &IntegrationUpdate) {
+    let mut l = LAST.lock().unwrap();
+    match l.iter_mut().find(|(id, ..)| *id == u.id) {
+        Some(e) => {
+            if u.error.is_none() {
+                e.1 = u.data.clone();
+            }
+            e.2 = u.error.clone();
+        }
+        None => l.push((u.id, if u.error.is_none() { u.data.clone() } else { Value::Null }, u.error.clone())),
+    }
+}
+
+/// A service's last update as {"data", "error"}, Null before its first.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn last(id: &str) -> Value {
+    LAST.lock().unwrap().iter().find(|(i, ..)| *i == id).map(|(_, d, e)| serde_json::json!({ "data": d, "error": e })).unwrap_or(Value::Null)
 }
 
 fn client() -> reqwest::Client {

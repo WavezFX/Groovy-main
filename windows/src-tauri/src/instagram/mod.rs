@@ -111,6 +111,11 @@ pub fn newest() -> Option<(String, String)> {
     RECENT.lock().unwrap().last.as_ref().map(|(d, _)| (d.sender.clone(), d.preview.clone()))
 }
 
+/// The newest DM's sender as the tile opens their chat (username when known): the native tile.
+pub fn newest_who() -> String {
+    RECENT.lock().unwrap().last.as_ref().map(|(d, _)| d.username.clone().unwrap_or_else(|| d.sender.clone())).unwrap_or_default()
+}
+
 /// Who sent the newest DM, while "reply" still means them.
 pub fn last_sender() -> Option<String> {
     let r = RECENT.lock().unwrap();

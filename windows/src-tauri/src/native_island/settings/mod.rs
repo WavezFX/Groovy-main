@@ -8,11 +8,17 @@
 // paints and names it; win.rs is the window, made on open, destroyed on close.
 
 #[cfg_attr(not(windows), allow(dead_code))]
+pub mod cards;
+#[cfg_attr(not(windows), allow(dead_code))]
 pub mod model;
 #[cfg_attr(not(windows), allow(dead_code))]
 pub mod view;
 #[cfg(windows)]
 pub mod win;
+#[cfg(windows)]
+mod cards_os;
+#[cfg(windows)]
+pub use cards_os::set as card_on;
 
 #[cfg(windows)]
 pub use os::{open, quick};
@@ -44,13 +50,13 @@ mod os {
     /// The newer pages' own state (Facts.extra's parts that aren't read fresh), by page id.
     static EXTRA: std::sync::Mutex<Option<serde_json::Value>> = std::sync::Mutex::new(None);
 
-    fn extra_put(page: &str, f: impl FnOnce(&mut serde_json::Value)) {
+    pub(super) fn extra_put(page: &str, f: impl FnOnce(&mut serde_json::Value)) {
         let mut g = EXTRA.lock().unwrap();
         let v = g.get_or_insert_with(|| serde_json::json!({}));
         f(&mut v[page]);
     }
 
-    fn extra_of(page: &str) -> serde_json::Value {
+    pub(super) fn extra_of(page: &str) -> serde_json::Value {
         EXTRA.lock().unwrap().as_ref().map(|v| v[page].clone()).unwrap_or_default()
     }
 
@@ -140,9 +146,10 @@ mod os {
             "insights" => x["stats"] = serde_json::to_value(crate::flow::flow_stats(app.state::<Arc<crate::flow::Flow>>())).unwrap_or_default(),
             "notes" => x["state"] = serde_json::to_value(crate::notes::notes_state(app.state::<Arc<crate::notes::NoteTaker>>())).unwrap_or_default(),
             "browser" => load_async(app, "browser", &x, || serde_json::json!({ "browsers": crate::browser::browsers(), "agents": serde_json::to_value(crate::agents::list()).unwrap_or_default() })),
-            _ => {}
+            other => {
+                super::cards_os::extra(app, other, &mut x);
+            }
         }
-        let _ = app;
         x
     }
 
@@ -156,7 +163,7 @@ mod os {
 
     /// Reads a page's slow parts once on a thread (`fresh` is false until they come), merges them
     /// into its state and draws it again; Act::Go marks them stale so a visit reads them anew.
-    fn load_async(app: &AppHandle, page: &'static str, x: &serde_json::Value, read: impl FnOnce() -> serde_json::Value + Send + 'static) {
+    pub(super) fn load_async(app: &AppHandle, page: &'static str, x: &serde_json::Value, read: impl FnOnce() -> serde_json::Value + Send + 'static) {
         if x["fresh"] == true || x["reading"] == true {
             return;
         }
@@ -184,7 +191,7 @@ mod os {
 
     /// The newer pages' controls (task:…, agent:…, phone:…); false: not one of theirs.
     /// Draws the page again from a thread's result (main thread), if it's still `page`.
-    fn redraw_if(app: &AppHandle, page: &'static str) {
+    pub(super) fn redraw_if(app: &AppHandle, page: &'static str) {
         let a = app.clone();
         let _ = app.run_on_main_thread(move || {
             if win::page_id() == Some(page) {
@@ -1463,7 +1470,7 @@ mod os {
         crate::show_hub_web(app, Some(page));
     }
 
-    fn on_act(app: &AppHandle, act: Act) {
+    pub(super) fn on_act(app: &AppHandle, act: Act) {
         // What a control did may change what the page reads (a mail account gone, a hook written).
         if let (Act::Set(..) | Act::Press(..), Some(page)) = (&act, win::page_id()) {
             stale(page);
@@ -1471,7 +1478,7 @@ mod os {
         if matches!(&act, Act::Close | Act::Go(_)) || matches!(&act, Act::Press(p) if p.starts_with("page:") || p.starts_with("web:")) {
             leave(app, win::page_id());
         }
-        if extra_act(app, &act) || hop_act(app, &act) {
+        if super::cards_os::act(app, &act) || extra_act(app, &act) || hop_act(app, &act) {
             return;
         }
         match act {
@@ -1940,6 +1947,28 @@ mod os {
         ev("open-wardrobe", serde_json::Value::Null, 2500, "open-wardrobe");
         // The home's System, Reminders and Clipboard tiles open their native pages.
         ev("island-open-view", serde_json::json!("clipboard"), 2500, "clipboard card");
+        // Stage 6: the home's other full cards and the recap, native pages (cards.rs).
+        ev("island-open-view", serde_json::json!("music"), 2500, "spotify card");
+        ev("island-open-view", serde_json::json!("mail"), 2500, "mail card");
+        ev("island-open-view", serde_json::json!("discord"), 3000, "discord card");
+        ev("island-open-view", serde_json::json!("creative"), 3500, "creative card");
+        main(Box::new(|_| super::cards_os::set("overview", "service", serde_json::json!(""))));
+        ev("island-open-view", serde_json::json!("overview"), 2500, "overview card");
+        main(Box::new(|a| {
+            super::cards_os::set("overview", "service", serde_json::json!("integration_github"));
+            on_act(a, Act::Go("overview"));
+        }));
+        wait(2000);
+        say("service card");
+        ev("tray", serde_json::json!("recap"), 2500, "recap");
+        main(Box::new(|a| {
+            on_act(a, Act::Go("music"));
+            on_act(a, Act::Press("card:mu:favonly".into()));
+        }));
+        wait(2000);
+        main(Box::new(|a| on_act(a, Act::Press("card:mu:favonly".into()))));
+        wait(800);
+        say("music page");
         main(Box::new(|_| win::close()));
         wait(500);
         main(Box::new(|a| {
@@ -2100,7 +2129,8 @@ mod os {
             }));
             std::thread::sleep(std::time::Duration::from_secs(3));
             say("island");
-            for page in ["general", "sounds", "about", "speaking", "listening", "brains", "permissions", "skills", "memory", "system", "wardrobe", "accounts", "reminders", "browser", "dictation", "snippets", "styles", "notes", "insights"] {
+            // Stage 6: the home's full cards and the recap after the pages (cards.rs).
+            for page in ["general", "sounds", "about", "speaking", "listening", "brains", "permissions", "skills", "memory", "system", "wardrobe", "accounts", "reminders", "browser", "dictation", "snippets", "styles", "notes", "insights", "spotify", "music", "mailcard", "discord", "creative", "overview", "recap"] {
                 std::thread::sleep(std::time::Duration::from_secs(4));
                 main(&app, Box::new(move |a| on_act(a, Act::Go(page))));
                 std::thread::sleep(std::time::Duration::from_millis(800));

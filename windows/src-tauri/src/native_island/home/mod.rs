@@ -26,15 +26,15 @@ pub mod win;
 pub use os::{close, is_open, show, stale};
 
 #[cfg_attr(not(windows), allow(dead_code))]
-/// What a tile opens: its own thing (an app, a site, a folder), Settings'
-/// island page (add), or a view of the web island until that card is native.
+/// What a tile opens: its own thing (an app, a site, a folder) or its full card, a page of
+/// the native Settings (stage 6: System's live meters, Reminders' tasks, settings/cards.rs's
+/// Spotify, Mail, Discord, Creative and the overview). Instagram opens the newest chat, as
+/// the web tile does.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Opens {
     Launch(&'static str, String),
-    Web(&'static str),
-    /// Stage 6: the card's native counterpart, a page of the native Settings (System's live
-    /// meters, Reminders' tasks).
     Settings(&'static str),
+    Instagram,
 }
 
 #[cfg_attr(not(windows), allow(dead_code))]
@@ -44,15 +44,15 @@ pub fn opens(t: &model::Tile) -> Opens {
         App => Opens::Launch("app", t.target.clone()),
         Site => Opens::Launch("site", t.target.clone()),
         Folder => Opens::Launch("folder", t.target.clone()),
-        Service | Agents => Opens::Web("overview"),
-        Instagram => Opens::Web("home"),
-        Music => Opens::Web("music"),
-        Mail => Opens::Web("mail"),
+        Service | Agents => Opens::Settings("overview"),
+        Instagram => Opens::Instagram,
+        Music => Opens::Settings("spotify"),
+        Mail => Opens::Settings("mailcard"),
         System => Opens::Settings("system"),
         Reminders => Opens::Settings("reminders"),
         Clipboard => Opens::Settings("clipboard"),
-        Discord => Opens::Web("discord"),
-        Creative => Opens::Web("creative"),
+        Discord => Opens::Settings("discord"),
+        Creative => Opens::Settings("creative"),
     }
 }
 
@@ -204,8 +204,22 @@ mod os {
                         crate::log::line(format!("native home: could not open a tile: {e}"));
                     }
                 }
-                Some(Opens::Web(what)) => web(what),
+                Some(Opens::Instagram) => {
+                    close();
+                    crate::native_island::folded_back(app);
+                    let a = app.clone();
+                    tauri::async_runtime::spawn(async move {
+                        if let Err(e) = crate::instagram::instagram_open(a, crate::instagram::newest_who()).await {
+                            crate::log::line(format!("native home: instagram: {e}"));
+                        }
+                    });
+                }
                 Some(Opens::Settings(page)) => {
+                    if page == "overview" {
+                        // The overview of one service's tile, or of the agents at work.
+                        let service = tiles.get(i).filter(|t| t.kind == model::Kind::Service).map(|t| t.target.clone()).unwrap_or_default();
+                        crate::native_island::settings::card_on("overview", "service", serde_json::json!(service));
+                    }
                     close();
                     crate::native_island::folded_back(app);
                     crate::log::line(format!("native home: the {page} card opens natively"));
@@ -291,17 +305,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn tiles_open_their_own_thing_or_the_web_islands_card_until_it_is_native() {
+    fn tiles_open_their_own_thing_or_their_native_card() {
         assert_eq!(opens(&tile(Kind::Site, "https://x.example", "", false)), Opens::Launch("site", "https://x.example".into()));
-        assert_eq!(opens(&tile(Kind::Mail, "", "", false)), Opens::Web("mail"));
-        assert_eq!(opens(&tile(Kind::Agents, "", "", false)), Opens::Web("overview"));
+        assert_eq!(opens(&tile(Kind::Mail, "", "", false)), Opens::Settings("mailcard"));
+        assert_eq!(opens(&tile(Kind::Agents, "", "", false)), Opens::Settings("overview"));
         assert_eq!(opens(&tile(Kind::System, "", "", false)), Opens::Settings("system"));
         assert_eq!(opens(&tile(Kind::Reminders, "", "", false)), Opens::Settings("reminders"));
-        // Every card the web island can open from here is one it knows (island/shortcuts.ts NATIVE_OPENS_CARDS).
-        let web = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../src/island/shortcuts.ts")).unwrap();
+        assert_eq!(opens(&tile(Kind::Instagram, "", "", false)), Opens::Instagram);
+        // Stage 6: no tile opens the web island; every card is a native page.
         for k in Kind::ALL {
-            if let Opens::Web(v) = opens(&tile(k, if k == Kind::Service { "x" } else { "" }, "", false)) {
-                assert!(web.contains(&format!("\"{v}\"")), "{v} is opened by the web island");
+            if let Opens::Settings(p) = opens(&tile(k, if k == Kind::Service { "x" } else { "" }, "", false)) {
+                assert!(crate::native_island::settings::model::is_native(p), "{p} is native");
             }
         }
         assert_eq!(nav_opens(1), Some("prompt"));
