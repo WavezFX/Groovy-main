@@ -113,6 +113,19 @@ fn glide(sr: f32, f0: f32, f1: f32, dur: f32, amp: f32, curve: f32) -> Vec<f32> 
         .collect()
 }
 
+/// sounds-synth.ts's tone: a sine or a triangle at `freq`.
+fn tone(sr: f32, freq: f32, dur: f32, amp: f32, tri: bool, curve: f32) -> Vec<f32> {
+    let n = len(sr, dur);
+    let mut ph = 0.0f32;
+    (0..n)
+        .map(|i| {
+            ph += 2.0 * PI * freq / sr;
+            let v = if tri { (2.0 / PI) * ph.sin().asin() } else { ph.sin() };
+            amp * v * env(i, n, sr, 0.006, 0.05, curve)
+        })
+        .collect()
+}
+
 fn seq(sr: f32, parts: Vec<(f32, Vec<f32>)>) -> Vec<f32> {
     let end = parts.iter().map(|(t, p)| (t * sr).round() as usize + p.len()).max().unwrap_or(0) + (0.02 * sr).round() as usize;
     let mut out = vec![0.0; end];
@@ -137,7 +150,7 @@ fn note(name: &str) -> f32 {
     440.0 * 2f32.powf((semis + 12 * (octave - 4)) as f32 / 12.0)
 }
 
-/// The recipe for `name` ("approval", "question" or "peek"), peak-normalised to 0.8 like renderSound.
+/// The recipe for `name` ("approval", "question", "peek", "pop", "greet", "slap" or "annoyed"), peak-normalised to 0.8 like renderSound.
 pub fn render(name: &str, flavor: Flavor, sr: u32) -> Option<Vec<f32>> {
     let sr = sr as f32;
     let b = |f: &str, dur: f32, amp: f32, bright: f32| bell(sr, flavor, note(f), dur, amp, bright, 4.0);
@@ -146,6 +159,11 @@ pub fn render(name: &str, flavor: Flavor, sr: u32) -> Option<Vec<f32>> {
         "question" => seq(sr, vec![(0.0, b("C5", 0.2, 0.5, 0.35)), (0.12, glide(sr, note("C5"), note("F5"), 0.28, 0.45, 3.0))]),
         // « Hey Groovy » heard: he listens (sounds-synth.ts's peek).
         "peek" => glide(sr, 500.0, 1100.0, 0.14, 0.45, 3.0),
+        // Groovy on the desktop (stage 6): a poke, his annoyed hum, the pop as he lands, hello.
+        "pop" => glide(sr, 900.0, 380.0, 0.09, 0.5, 5.0),
+        "greet" => seq(sr, vec![(0.0, b("C5", 0.25, 0.5, 0.35)), (0.09, b("E5", 0.25, 0.5, 0.35)), (0.18, b("G5", 0.45, 0.5, 0.35))]),
+        "slap" => seq(sr, vec![(0.0, noise(sr, 0.09, 0.8, 0.35, 18.0)), (0.0, tone(sr, 180.0, 0.08, 0.4, false, 10.0))]),
+        "annoyed" => seq(sr, vec![(0.0, tone(sr, note("D4"), 0.14, 0.45, true, 3.0)), (0.13, tone(sr, note("C#4"), 0.25, 0.45, true, 3.0))]),
         _ => return None,
     };
     let peak = out.iter().fold(1e-9f32, |m, v| m.max(v.abs()));
