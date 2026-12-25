@@ -693,11 +693,13 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
             }
         }
         WM_LBUTTONUP => {
+            // The press is read before ReleaseCapture: it sends WM_CAPTURECHANGED at once, which
+            // clears it (read after, no click in Settings ever did anything).
+            let pressed = with(|s| s.pressed.take()).flatten();
             let _ = ReleaseCapture();
             let (x, y) = at();
             if let Some(acts) = with(|s| {
                 let mut acts = Vec::new();
-                let pressed = s.pressed.take();
                 let h = view::hit(&s.frame, s.scroll, x / s.cfg.scale, y / s.cfg.scale);
                 // A click anywhere but the field being typed in ends it.
                 if s.edit.as_ref().is_some_and(|e| Some(e.item) != h) {
