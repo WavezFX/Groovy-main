@@ -119,12 +119,18 @@ try {
     if ($null -eq $field) {
       $secretRow = "the masked field was not found by UI Automation"
     } else {
-      $b = $field.Current.BoundingRectangle
-      [System.Windows.Forms.Cursor]::Position = New-Object System.Drawing.Point ([int]($b.X + $b.Width / 2)), ([int]($b.Y + $b.Height / 2))
-      Start-Sleep -Milliseconds 300
-      [TourWin]::mouse_event(0x0002, 0, 0, 0, [System.UIntPtr]::Zero)
-      [TourWin]::mouse_event(0x0004, 0, 0, 0, [System.UIntPtr]::Zero)
-      Start-Sleep -Milliseconds 800
+      # Clicked until Groovy says typing began in that field (up to three times).
+      $began = $false
+      for ($try = 0; $try -lt 3 -and -not $began; $try++) {
+        $b = $field.Current.BoundingRectangle
+        [System.Windows.Forms.Cursor]::Position = New-Object System.Drawing.Point ([int]($b.X + $b.Width / 2)), ([int]($b.Y + $b.Height / 2))
+        Start-Sleep -Milliseconds 300
+        [TourWin]::mouse_event(0x0002, 0, 0, 0, [System.UIntPtr]::Zero)
+        [TourWin]::mouse_event(0x0004, 0, 0, 0, [System.UIntPtr]::Zero)
+        $began = Wait-Log "native settings: typing in secret:deepgram-api-key (" 3
+      }
+      Start-Sleep -Milliseconds 500
+      $focusClass = try { [System.Windows.Automation.AutomationElement]::FocusedElement.Current.ClassName } catch { "?" }
       # A made-up key, new each run: it must be kept and logged nowhere.
       $key = "ci-test-" + [guid]::NewGuid().ToString("N").Substring(0, 16)
       [System.Windows.Forms.SendKeys]::SendWait($key)
@@ -135,7 +141,7 @@ try {
       $removed = Wait-Log "native tour: secret removed: true" 10
       Start-Sleep -Seconds 1
       $leaked = @(Get-ChildItem -Path $local, $roaming -Recurse -File -Include *.log, *.txt, *.json -ErrorAction SilentlyContinue | Select-String -SimpleMatch $key -ErrorAction SilentlyContinue).Count
-      $secretRow = "typed into the masked RichEdit: stored and read back from the store: $stored; kept: $kept; removed after: $removed; found in Groovy's logs or files: $leaked time(s)"
+      $secretRow = "the click began typing: $began (keyboard on: $focusClass); typed into the masked RichEdit: stored and read back from the store: $stored; kept: $kept; removed after: $removed; found in Groovy's logs or files: $leaked time(s)"
     }
   } else {
     $secretRow = "the tour never reached the key field"
@@ -155,7 +161,7 @@ try {
   foreach ($l in $why) { $md += "| Groovy's reason | $l |" }
   $md | Set-Content -Path (Join-Path $OutDir "stage6-tour.md") -Encoding utf8
   $md | ForEach-Object { Write-Host $_ }
-  if (Test-Path $log) { Select-String -Path $log -Pattern "native tour|native settings: .* stored" | Select-Object -First 50 | ForEach-Object { "log: " + $_.Line } | Write-Host }
+  if (Test-Path $log) { Select-String -Path $log -Pattern "native tour|native settings: .* stored|native settings: typing in" | Select-Object -First 50 | ForEach-Object { "log: " + $_.Line } | Write-Host }
   if ($FailOnWebView -and $seenLines.Count -gt 0) { $exitCode = 1 }
 }
 catch {

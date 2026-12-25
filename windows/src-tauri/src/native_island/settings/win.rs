@@ -21,7 +21,7 @@ use windows::Win32::System::LibraryLoader::LoadLibraryW;
 use windows::Win32::UI::Controls::RichEdit::{CFM_COLOR, CFM_FACE, CFM_SIZE, CHARFORMAT2W, EM_SETBKGNDCOLOR, EM_SETCHARFORMAT, MSFTEDIT_CLASS, SCF_ALL};
 use windows::Win32::UI::Controls::EM_SETCUEBANNER;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetKeyState, ReleaseCapture, SetCapture, SetFocus, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT, VK_DOWN, VK_END, VK_ESCAPE, VK_HOME, VK_LEFT, VK_NEXT,
+    GetFocus, GetKeyState, ReleaseCapture, SetCapture, SetFocus, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT, VK_DOWN, VK_END, VK_ESCAPE, VK_HOME, VK_LEFT, VK_NEXT,
     VK_PRIOR, VK_RETURN, VK_RIGHT, VK_SHIFT, VK_SPACE, VK_TAB, VK_UP,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -52,7 +52,7 @@ const EM_SETSEL: u32 = 0x00B1;
 const EM_LIMITTEXT: u32 = 0x00C5;
 
 /// How typing in a field ended.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Done {
     /// Esc: nothing is written.
     Cancel = 0,
@@ -451,8 +451,10 @@ unsafe fn begin_edit(s: &mut State, i: usize, key: String, value: &str, hint: &s
     SendMessageW(edit, EM_SETCUEBANNER, Some(WPARAM(1)), Some(LPARAM(cue.as_ptr() as isize)));
     let old = SetWindowLongPtrW(edit, GWLP_WNDPROC, field_proc as *const () as usize as isize);
     EDIT_PROC.with(|p| *p.borrow_mut() = std::mem::transmute::<isize, WNDPROC>(old));
-    s.edit = Some(Edit { hwnd: edit, item: i, key, secret });
     let _ = SetFocus(Some(edit));
+    // Which field is being typed in and whether the keyboard reached it; never what is typed.
+    crate::log::line(format!("native settings: typing in {key} (keyboard there: {}, window in front: {})", GetFocus() == edit, foreground(s.hwnd)));
+    s.edit = Some(Edit { hwnd: edit, item: i, key, secret });
     crate::native_island::chat::win::opaque(edit);
 }
 
@@ -473,6 +475,7 @@ unsafe fn end_edit(s: &mut State, how: Done) -> Option<Act> {
         let _ = SetFocus(Some(s.hwnd));
     }
     render(s);
+    crate::log::line(format!("native settings: typing in {} ended ({how:?}, empty: {})", e.key, text.is_empty()));
     let write = match how {
         Done::Cancel => false,
         Done::Away => !e.secret,
