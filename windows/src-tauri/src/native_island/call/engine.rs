@@ -27,6 +27,8 @@ enum Cmd {
     Delta(String),
     Answer(Option<String>),
     SaidOne(u64),
+    /// Instant voice's model said something (instant.rs).
+    Live(super::instant::Ev),
     Mute,
     Interrupt,
     End,
@@ -242,6 +244,28 @@ fn run(app: &AppHandle, mode: Mode, tx: mpsc::Sender<Cmd>, rx: mpsc::Receiver<Cm
         }
     };
     let voice_tx = speaker(app, tx.clone());
+    // Instant voice when chosen and keyed (a WebSocket, no WebRTC); Groovy's own voice if it
+    // can't start, as the web call does.
+    let live = if mode == Mode::Call && mic.is_some() {
+        super::instant::Provider::of(&s.instant_voice).and_then(|p| {
+            let tx2 = tx.clone();
+            match super::instant::start(app, p, move |e| {
+                let _ = tx2.send(Cmd::Live(e));
+            }) {
+                Ok(sess) => Some(sess),
+                Err(e) => {
+                    crate::log::voice(format!("native call: instant voice could not start ({e}); Groovy's own voice instead"));
+                    None
+                }
+            }
+        })
+    } else {
+        None
+    };
+    if let Some(l) = &live {
+        c.brain = if l.provider == super::instant::Provider::Gemini { "Gemini Live".into() } else { "OpenAI Realtime".into() };
+        c.draw();
+    }
     let mut ending = mic.is_none() && mode == Mode::Dictate;
     while !ending {
         let cmd = match rx.recv_timeout(Duration::from_millis(250)) {
@@ -252,6 +276,73 @@ fn run(app: &AppHandle, mode: Mode, tx: mpsc::Sender<Cmd>, rx: mpsc::Receiver<Cm
         match cmd {
             None => {}
             Some(Cmd::End) => ending = true,
+            Some(Cmd::Frame(f)) if live.is_some() => {
+                let l = live.as_ref().unwrap();
+                let p = voice::power(&f);
+                c.bar.level = if c.state == CallState::Muted { 0.0 } else { meter.feed(p) };
+                let speaking = l.speaking();
+                // No echo cancelling here: while he speaks the microphone is held back unless
+                // "Let me interrupt him" is on (headphones advised, as the setting says).
+                if c.state != CallState::Muted && (!speaking || s.voice_interrupt) {
+                    l.send(&f);
+                }
+                if c.state == CallState::Speaking && !speaking {
+                    c.event(CallEvent::Spoke);
+                    c.heard = None;
+                    c.draw();
+                }
+            }
+            Some(Cmd::Live(e)) => {
+                use super::instant::Ev;
+                let Some(l) = live.as_ref() else { continue };
+                match e {
+                    Ev::Ready | Ev::Groovy(_) => {}
+                    Ev::You(t) => {
+                        c.heard = Some(t);
+                        if c.state == CallState::Listening {
+                            c.event(CallEvent::Heard);
+                        }
+                        c.draw();
+                    }
+                    Ev::Audio(a) => {
+                        if c.state != CallState::Muted {
+                            l.play(a);
+                            if c.state == CallState::Listening {
+                                c.event(CallEvent::Heard);
+                            }
+                            if c.state == CallState::Processing {
+                                c.event(CallEvent::Answered);
+                                c.draw();
+                            }
+                        }
+                    }
+                    Ev::Interrupted => {
+                        l.stop_voice();
+                        if c.state == CallState::Speaking {
+                            c.event(CallEvent::Interrupt);
+                            c.draw();
+                        }
+                    }
+                    Ev::Turn(you, him) => {
+                        if !you.is_empty() || !him.is_empty() {
+                            chat::basic_turn(app, you.clone(), him.clone());
+                            if voice::is_end_phrase(&you) {
+                                ending = true;
+                            }
+                            c.turns.push((you, him));
+                        }
+                    }
+                    Ev::Closed(why) => match why {
+                        Some(w) => {
+                            crate::log::voice(format!("native call: instant voice ended: {w}"));
+                            c.reason = Some(w);
+                            c.event(CallEvent::Fail);
+                            c.draw();
+                        }
+                        None => ending = true,
+                    },
+                }
+            }
             Some(Cmd::Frame(f)) => {
                 let p = voice::power(&f);
                 c.bar.level = if c.state == CallState::Muted { 0.0 } else { meter.feed(p) };
@@ -379,6 +470,9 @@ fn run(app: &AppHandle, mode: Mode, tx: mpsc::Sender<Cmd>, rx: mpsc::Receiver<Cm
                 }
             }
             Some(Cmd::Interrupt) => {
+                if let Some(l) = &live {
+                    l.stop_voice();
+                }
                 if c.state == CallState::Speaking {
                     crate::speech::tts::tts_stop();
                     GENERATION.fetch_add(1, Ordering::SeqCst);
@@ -416,6 +510,7 @@ fn run(app: &AppHandle, mode: Mode, tx: mpsc::Sender<Cmd>, rx: mpsc::Receiver<Cm
     GENERATION.fetch_add(1, Ordering::SeqCst);
     crate::speech::tts::tts_stop();
     drop(voice_tx);
+    drop(live);
     drop(mic);
     if mode == Mode::Call {
         crate::calls::voice_call_active(app.clone(), false);

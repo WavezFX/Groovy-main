@@ -3,9 +3,8 @@
 // (island/voice.ts): the microphone through speech::audio (as callmic.rs gives
 // it to the page), voice_call_active, voice_transcribe, voice_basic, chat_turn
 // spoken, tts_say / tts_stop and the call summary. What the web call decides in
-// TypeScript is ported, with its tests, to voice.rs. Instant voice (WebRTC /
-// WebSocket) stays on the web island: a call with it chosen
-// opens the web chat as before.
+// TypeScript is ported, with its tests, to voice.rs. Instant voice (Gemini Live,
+// OpenAI Realtime) runs here too, over its WebSocket (instant.rs).
 //
 // Nothing runs between calls: the microphone, the worker and the speaker exist
 // only while a call or a dictation does; the call bar redraws on a change of
@@ -42,22 +41,7 @@ impl CallBar {
     }
 }
 
-/// Whether a call with these settings runs natively (not instant voice).
-#[cfg_attr(not(windows), allow(dead_code))]
-pub fn runs_natively(instant_voice: &str) -> bool {
-    !matches!(instant_voice, "openai" | "gemini")
-}
-
 #[cfg(windows)]
 pub mod engine;
+pub mod instant;
 
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn instant_voice_stays_on_the_web_island() {
-        assert!(super::runs_natively(""));
-        assert!(super::runs_natively("off"));
-        assert!(!super::runs_natively("openai"));
-        assert!(!super::runs_natively("gemini"));
-    }
-}

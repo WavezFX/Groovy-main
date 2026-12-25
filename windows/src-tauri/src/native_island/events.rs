@@ -293,9 +293,6 @@ mod os {
             Wake::Cancelled => {}
             Wake::InCall => engine::heard(text.unwrap_or_default()),
             Wake::Call => {
-                if !crate::native_island::call::runs_natively(&s.instant_voice) {
-                    return to_web(app, "voice-wake", payload);
-                }
                 home::close();
                 if !chat::is_open() && !crate::native_island::chat_here(app) {
                     return to_web(app, "voice-wake", payload);
@@ -335,13 +332,8 @@ mod os {
         }
     }
 
-    /// « Hey Groovy, let's talk »: the native chat and its call, when the call runs natively
-    /// (instant voice still runs in the web island).
+    /// « Hey Groovy, let's talk »: the native chat and its call (instant voice too).
     fn call_start(app: &AppHandle, payload: &str) {
-        let instant = app.state::<crate::Shared>().settings.lock().unwrap().instant_voice.clone();
-        if !crate::native_island::call::runs_natively(&instant) {
-            return to_web(app, "voice-call-start", payload);
-        }
         crate::native_island::home::close();
         if !crate::native_island::chat::is_open() && !crate::native_island::chat_here(app) {
             return to_web(app, "voice-call-start", payload);

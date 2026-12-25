@@ -241,6 +241,24 @@ pub async fn instant_gemini_token(app: AppHandle) -> Result<Value, String> {
     }))
 }
 
+/// The native island's instant voice (Rust UI stage 6): OpenAI Realtime over its WebSocket,
+/// no WebRTC. The address, the user's key (sent only to OpenAI, from here) and the session.
+pub(crate) fn instant_openai_ws(app: &AppHandle) -> Result<(String, String, Value), String> {
+    let key = crate::secrets::get(OPENAI_KEY).ok_or_else(|| t("Add an OpenAI key in Settings to use Instant voice."))?;
+    let session = json!({
+        "type": "session.update",
+        "session": {
+            "type": "realtime",
+            "instructions": instructions(app),
+            "audio": {
+                "input": { "format": { "type": "audio/pcm", "rate": 24000 }, "transcription": { "model": "gpt-4o-mini-transcribe" }, "turn_detection": { "type": "server_vad" } },
+                "output": { "format": { "type": "audio/pcm", "rate": 24000 }, "voice": "marin" }
+            }
+        }
+    });
+    Ok((format!("wss://api.openai.com/v1/realtime?model={OPENAI_MODEL}"), key, session))
+}
+
 /// UTC (year, month, day, hour, minute, second) of a Unix time.
 fn time_of(secs: u64) -> (i64, u32, u32, u32, u32, u32) {
     let days = (secs / 86_400) as i64;
