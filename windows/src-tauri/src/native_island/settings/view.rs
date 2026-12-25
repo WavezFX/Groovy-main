@@ -672,8 +672,13 @@ mod tests {
     }
 
     fn page(id: &str) -> Page {
+        page_with(id, |_| {})
+    }
+
+    fn page_with(id: &str, change: impl FnOnce(&mut serde_json::Value)) -> Page {
         let mut s = serde_json::to_value(Settings::default()).unwrap();
         s["_flow"] = serde_json::to_value(crate::flow::store::Prefs::default()).unwrap();
+        change(&mut s);
         let f = Facts {
             version: "0.9".into(),
             ai_line: "Claude ✓ connected".into(),
@@ -785,6 +790,22 @@ mod tests {
         assert!(s > 0.0 && s <= f.max_scroll());
         let r = on_screen(&f, &f.items[last], s);
         assert!(r.y >= f.view.y && r.y + r.h <= f.view.y + f.view.h);
+    }
+
+    /// The native tour's key check clicks the centre UI Automation gives the masked field
+    /// (Dictation's Deepgram key, shown with "Cloud speech first" on): that point is the field.
+    #[test]
+    fn the_masked_fields_screen_reader_bounds_are_where_a_click_hits_it() {
+        let p = page_with("dictation", |s| s["_flow"]["cloudSpeech"] = serde_json::json!(true));
+        for k in [1.0f32, 1.5] {
+            let f = layout(Mode::Full, &p, "dictation", &mut BoxText { scale: k }, k, false);
+            let tree = tree(&p, &f, k, 0.0, None);
+            let (id, n) = tree.nodes.iter().find(|(_, n)| n.role() == Role::PasswordInput).expect("the Deepgram field is in the tree");
+            let b = n.bounds().unwrap();
+            let (x, y) = (((b.x0 + b.x1) / 2.0) as f32 / k, ((b.y0 + b.y1) / 2.0) as f32 / k);
+            assert_eq!(hit(&f, 0.0, x, y), target(*id), "scale {k}");
+            assert!(y < f.view.y + f.view.h, "the field is on screen without scrolling (scale {k})");
+        }
     }
 
     #[test]

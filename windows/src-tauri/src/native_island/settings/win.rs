@@ -425,6 +425,7 @@ unsafe fn begin_edit(s: &mut State, i: usize, key: String, value: &str, hint: &s
         None,
         None,
     ) else {
+        crate::log::line(format!("native settings: typing in {key}: the field could not be made"));
         return;
     };
     // The capsule's colour as it shows (a child window can't be see-through), white text, the UI font.
