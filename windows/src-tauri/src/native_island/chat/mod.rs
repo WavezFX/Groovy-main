@@ -267,21 +267,11 @@ mod os {
         }
     }
 
-    /// The bar's phone: a call here, unless instant voice or LiveKit is chosen
-    /// (those run in the web island, which opens for it as before).
+    /// The bar's phone: a call here (instant voice too, over its WebSocket: call/instant.rs).
     fn call_button(app: &AppHandle) {
-        use crate::native_island::call::{engine, runs_natively};
+        use crate::native_island::call::engine;
         if engine::mode().is_some() {
             engine::end();
-            return;
-        }
-        let s = settings(app);
-        if !runs_natively(&s.voice_engine, &s.instant_voice) {
-            crate::log::line("native chat: this call runs in the web island (instant voice or LiveKit)");
-            close();
-            crate::native_island::folded_back(app);
-            crate::island_sleep::keep_for_wake("voice-call-start", "null");
-            crate::island_sleep::wake_up(app, "the native chat's call");
             return;
         }
         engine::start(app, engine::Mode::Call);

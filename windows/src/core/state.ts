@@ -228,15 +228,12 @@ export interface Settings {
   lookAt: number;
   /** Voice (Settings → Voice): listening for the wake words. */
   voiceEnabled: boolean;
-  /** "local" (Whisper on this computer) or "livekit". */
-  voiceEngine: "local" | "livekit";
+  /** "local": speech is heard on this computer (LiveKit was removed, Dec 2026). */
+  voiceEngine: "local";
   /** Whisper model: "base" (the default), "base.en", "tiny", "tiny.en" or "small". */
   voiceModel: string;
   /** Set once the quantized speech models were offered (round 3D item 7). */
   smallSpeechSet: boolean;
-  /** The user's LiveKit server and room; the key and secret stay in the keychain. */
-  livekitUrl: string;
-  livekitRoom: string;
   /** After the wake word, keep the conversation going like a call. */
   voiceCall: boolean;
   /** Read answers to spoken questions aloud. */
@@ -371,8 +368,6 @@ export const DEFAULT_SETTINGS: Settings = {
   voiceEngine: "local",
   voiceModel: "base",
   smallSpeechSet: true,
-  livekitUrl: "",
-  livekitRoom: "groovy",
   voiceCall: true,
   voiceSpeak: true,
   voiceTts: "",
@@ -456,7 +451,7 @@ class AppState {
   voiceQuery: string | null = null;
   /** What the controller is doing, for the listening indicator. */
   voicePhase: "off" | "wake" | "command" | "transcribing" | "paused" = "off";
-  /** A live LiveKit conversation's latest line. */
+  /** A line the call bar shows while it connects or listens. */
   voiceCaption: string | null = null;
   /** Why voice couldn't start (no model, no microphone), shown in the chat. */
   voiceProblem: string | null = null;

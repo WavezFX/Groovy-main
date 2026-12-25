@@ -706,6 +706,72 @@ pub async fn tts_say(app: AppHandle, text: String) -> Option<&'static str> {
     .flatten()
 }
 
+/// Plays sound Groovy already has (an ElevenLabs MP3, a voice's WAV) as `tts_say` plays
+/// a sentence: stopped by `tts_stop`. False: it couldn't be played (no audio device).
+pub fn play_bytes(bytes: Vec<u8>, mime: &'static str) -> bool {
+    let generation = SAY_GENERATION.load(std::sync::atomic::Ordering::SeqCst);
+    play(&Audio { mime, bytes, provider: "given" }, generation)
+}
+
+/// Windows' own voice, when none of Groovy's can speak: the web island's speechSynthesis
+/// fallback (live.ts's sayWithSystem), natively (Rust UI stage 6). A voice of `lang`
+/// ("fr-FR"; None: the system's) and `gender` when Windows has one. Played here; false:
+/// no voice or no audio device.
+pub fn say_with_system(text: &str, lang: Option<&str>, gender: &str) -> bool {
+    #[cfg(windows)]
+    {
+        let generation = SAY_GENERATION.load(std::sync::atomic::Ordering::SeqCst);
+        match system_wav(text, lang, gender) {
+            Some(wav) => play(&Audio { mime: "audio/wav", bytes: wav, provider: "windows" }, generation),
+            None => false,
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (text, lang, gender);
+        false
+    }
+}
+
+/// The voice for `lang` and `gender` among Windows' (live.ts's systemVoice): the language and
+/// the gender, else the language, else the gender; None: the default voice.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn pick_system_voice(voices: &[(String, bool)], lang: Option<&str>, female: bool) -> Option<usize> {
+    let short = lang.map(|l| l.split('-').next().unwrap_or("").to_lowercase()).filter(|l| !l.is_empty());
+    let of_lang = |l: &str| short.as_ref().is_some_and(|s| l.to_lowercase().split('-').next() == Some(s.as_str()));
+    voices
+        .iter()
+        .position(|(l, f)| of_lang(l) && *f == female)
+        .or_else(|| short.as_ref().and_then(|_| voices.iter().position(|(l, _)| of_lang(l))))
+        .or_else(|| if short.is_none() { voices.iter().position(|(_, f)| *f == female) } else { None })
+}
+
+/// Windows' speech synthesizer (WinRT, no new dependency): `text` as a WAV.
+#[cfg(windows)]
+fn system_wav(text: &str, lang: Option<&str>, gender: &str) -> Option<Vec<u8>> {
+    use windows::core::HSTRING;
+    use windows::Media::SpeechSynthesis::{SpeechSynthesizer, VoiceGender};
+    use windows::Storage::Streams::DataReader;
+    let synth = SpeechSynthesizer::new().ok()?;
+    if let Ok(all) = SpeechSynthesizer::AllVoices() {
+        let list: Vec<_> = (0..all.Size().unwrap_or(0)).filter_map(|i| all.GetAt(i).ok()).collect();
+        let described: Vec<(String, bool)> = list.iter().map(|v| (v.Language().map(|l| l.to_string()).unwrap_or_default(), v.Gender().is_ok_and(|g| g == VoiceGender::Female))).collect();
+        if let Some(i) = pick_system_voice(&described, lang, gender != "male") {
+            let _ = synth.SetVoice(&list[i]);
+        }
+    }
+    let stream = synth.SynthesizeTextToStreamAsync(&HSTRING::from(text)).ok()?.get().ok()?;
+    let size = stream.Size().ok()?;
+    if size == 0 || size > 64 * 1024 * 1024 {
+        return None;
+    }
+    let reader = DataReader::CreateDataReader(&stream.GetInputStreamAt(0).ok()?).ok()?;
+    let loaded = reader.LoadAsync(size as u32).ok()?.get().ok()?;
+    let mut bytes = vec![0u8; loaded as usize];
+    reader.ReadBytes(&mut bytes).ok()?;
+    Some(bytes)
+}
+
 /// Barge-in, a hang-up: what Groovy is saying stops at once, and what was
 /// still to be said is dropped.
 #[tauri::command]
@@ -831,6 +897,16 @@ pub fn tts_status(app: AppHandle) -> TtsStatus {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn windows_voice_is_picked_as_live_ts_picks_it() {
+        let v = |l: &str, f: bool| (l.to_string(), f);
+        let voices = [v("en-US", false), v("en-GB", true), v("fr-FR", false)];
+        assert_eq!(super::pick_system_voice(&voices, Some("en-US"), true), Some(1), "language and gender");
+        assert_eq!(super::pick_system_voice(&voices, Some("fr-FR"), true), Some(2), "the language first");
+        assert_eq!(super::pick_system_voice(&voices, None, false), Some(0));
+        assert_eq!(super::pick_system_voice(&voices, Some("de-DE"), true), None, "the default voice");
+    }
+
     #[test]
     fn in_local_mode_no_voice_request_is_built_even_with_a_key() {
         let p = |cloud: bool, pick: &str| super::Prefs {

@@ -40,7 +40,6 @@ mod island_sleep;
 mod native_island;
 mod island_tiles;
 mod tile_icons;
-mod livekit;
 mod local_chat;
 mod log;
 mod clipboard;
@@ -854,7 +853,7 @@ async fn ollama_setup(app: AppHandle, shared: State<'_, Shared>, model: Option<S
     Ok(model)
 }
 
-// ── Voice (voice.rs, livekit.rs) ──────────────────────────────────────────────
+// ── Voice (voice.rs) ──────────────────────────────────────────────────────────
 
 /// One spoken segment to text, with the Whisper model chosen in Settings.
 #[tauri::command]
@@ -986,17 +985,6 @@ async fn voice_download_model(app: AppHandle, model: String) -> Result<(), Strin
 #[tauri::command]
 fn voice_delete_model(model: String) -> Result<(), String> {
     voice::delete(&model)
-}
-
-/// A short-lived token for the user's LiveKit room, signed here with the
-/// secret from the keychain; the secret itself never reaches the island.
-#[tauri::command]
-fn livekit_token(shared: State<'_, Shared>) -> Result<livekit::Access, String> {
-    let (url, room) = {
-        let s = shared.settings.lock().unwrap();
-        (s.livekit_url.clone(), s.livekit_room.clone())
-    };
-    livekit::token(&url, &room, secrets::get("livekit-api-key"), secrets::get("livekit-api-secret"))
 }
 
 /// The models a provider offers, for the picker in the chat view. Only asked
@@ -1757,7 +1745,6 @@ pub fn run() {
             voice_status,
             voice_download_model,
             voice_delete_model,
-            livekit_token,
             ingest_file,
             secret_present,
             secret_set,

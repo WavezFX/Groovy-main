@@ -3779,17 +3779,6 @@
    "ru": "Прилив",
    "id": "Pasang"
   },
-  "LiveKit conversation": {
-   "zh-Hans": "LiveKit 对话",
-   "hi": "LiveKit बातचीत",
-   "es": "Conversación LiveKit",
-   "ar": "محادثة LiveKit",
-   "fr": "Conversation LiveKit",
-   "bn": "LiveKit কথোপকথন",
-   "pt-BR": "Conversa LiveKit",
-   "ru": "Разговор через LiveKit",
-   "id": "Percakapan LiveKit"
-  },
   "Download": {
    "zh-Hans": "下载",
    "hi": "डाउनलोड",
@@ -3855,17 +3844,6 @@
    "pt-BR": "Segredo da API",
    "ru": "Секрет API",
    "id": "Rahasia API"
-  },
-  "Groovy joins this room after the wake word and talks with the voice agent you run there (LiveKit Agents). The key and secret stay in the {store}; Groovy only uses them to sign its own short-lived token.": {
-   "zh-Hans": "听到唤醒词后，Groovy 会加入这个房间，与你在那里运行的语音代理（LiveKit Agents）对话。密钥和 secret 保存在{store}中；Groovy 只用它们为自己签发短期令牌。",
-   "hi": "वेक वर्ड के बाद Groovy इस रूम में जुड़ता है और वहाँ चल रहे आपके वॉइस एजेंट (LiveKit Agents) से बात करता है। की और सीक्रेट {store} में रहते हैं; Groovy इनका उपयोग केवल अपना अल्पकालिक टोकन साइन करने के लिए करता है।",
-   "es": "Tras la palabra de activación, Groovy entra en esta sala y habla con el agente de voz que ejecutas allí (LiveKit Agents). La clave y el secreto se quedan en {store}; Groovy solo los usa para firmar su propio token de corta duración.",
-   "ar": "بعد كلمة التنبيه ينضم Groovy إلى هذه الغرفة ويتحدث مع وكيل الصوت الذي تشغّله هناك (LiveKit Agents). يبقى المفتاح والسرّ في {store}؛ ولا يستخدمهما Groovy إلا لتوقيع رمزه القصير الأمد.",
-   "fr": "Après le mot d’éveil, Groovy rejoint cette salle et parle avec l’agent vocal que vous y faites tourner (LiveKit Agents). La clé et le secret restent dans {store} ; Groovy s’en sert seulement pour signer son propre jeton de courte durée.",
-   "bn": "ওয়েক ওয়ার্ডের পর Groovy এই রুমে যোগ দেয় এবং সেখানে আপনার চালানো ভয়েস এজেন্টের (LiveKit Agents) সাথে কথা বলে। কী ও সিক্রেট {store}-এ থাকে; Groovy শুধু নিজের স্বল্পমেয়াদি টোকেন সই করতে এগুলো ব্যবহার করে।",
-   "pt-BR": "Depois da palavra de ativação, o Groovy entra nesta sala e conversa com o agente de voz que você roda lá (LiveKit Agents). A chave e o segredo ficam no {store}; o Groovy só os usa para assinar o próprio token de curta duração.",
-   "ru": "После слова пробуждения Groovy заходит в эту комнату и говорит с вашим голосовым агентом (LiveKit Agents). Ключ и секрет хранятся в {store}; Groovy использует их только чтобы подписать свой краткосрочный токен.",
-   "id": "Setelah kata pemicu, Groovy masuk ke ruang ini dan berbicara dengan agen suara yang Anda jalankan di sana (LiveKit Agents). Kunci dan rahasia tetap di {store}; Groovy hanya memakainya untuk menandatangani tokennya sendiri yang berumur pendek."
   },
   "Speech model": {
    "zh-Hans": "语音模型",
@@ -11709,17 +11687,6 @@
    "pt-BR": "A IA não respondeu.",
    "ru": "ИИ не ответил.",
    "id": "AI tidak menjawab."
-  },
-  "On this computer": {
-   "zh-Hans": "在这台电脑上",
-   "hi": "इसी कंप्यूटर पर",
-   "es": "En este ordenador",
-   "ar": "على هذا الحاسوب",
-   "fr": "Sur cet ordinateur",
-   "bn": "এই কম্পিউটারে",
-   "pt-BR": "Neste computador",
-   "ru": "На этом компьютере",
-   "id": "Di komputer ini"
   },
   "Downloaded once and used everywhere: calls, dictation, the Notetaker and « Hey Groovy ».": {
    "zh-Hans": "下载一次，处处可用：通话、听写、笔记助手和 « Hey Groovy »。",
@@ -20454,39 +20421,6 @@
    "pt-BR": "Voz na nuvem",
    "ru": "Облачный голос",
    "id": "Suara cloud"
-  },
-  "Test connection": {
-   "zh-Hans": "测试连接",
-   "hi": "कनेक्शन जाँचें",
-   "es": "Probar conexión",
-   "ar": "اختبار الاتصال",
-   "fr": "Tester la connexion",
-   "bn": "সংযোগ পরীক্ষা করুন",
-   "pt-BR": "Testar conexão",
-   "ru": "Проверить подключение",
-   "id": "Uji koneksi"
-  },
-  "Groovy can only reach LiveKit Cloud (wss://….livekit.cloud).": {
-   "zh-Hans": "Groovy 只能连接 LiveKit Cloud（wss://….livekit.cloud）。",
-   "hi": "Groovy केवल LiveKit Cloud (wss://….livekit.cloud) तक पहुँच सकता है।",
-   "es": "Groovy solo puede conectar con LiveKit Cloud (wss://….livekit.cloud).",
-   "ar": "يمكن لـ Groovy الوصول إلى LiveKit Cloud فقط (wss://….livekit.cloud).",
-   "fr": "Groovy ne peut joindre que LiveKit Cloud (wss://….livekit.cloud).",
-   "bn": "Groovy কেবল LiveKit Cloud (wss://….livekit.cloud)-এ পৌঁছাতে পারে।",
-   "pt-BR": "Groovy só consegue acessar o LiveKit Cloud (wss://….livekit.cloud).",
-   "ru": "Groovy может подключаться только к LiveKit Cloud (wss://….livekit.cloud).",
-   "id": "Groovy hanya bisa menjangkau LiveKit Cloud (wss://….livekit.cloud)."
-  },
-  "Connected to LiveKit.": {
-   "zh-Hans": "已连接到 LiveKit。",
-   "hi": "LiveKit से जुड़ गया।",
-   "es": "Conectado a LiveKit.",
-   "ar": "تم الاتصال بـ LiveKit.",
-   "fr": "Connecté à LiveKit.",
-   "bn": "LiveKit-এ সংযুক্ত হয়েছে।",
-   "pt-BR": "Conectado ao LiveKit.",
-   "ru": "Подключено к LiveKit.",
-   "id": "Terhubung ke LiveKit."
   },
   "Google account (Gemini)": {
    "zh-Hans": "Google 账号（Gemini）",

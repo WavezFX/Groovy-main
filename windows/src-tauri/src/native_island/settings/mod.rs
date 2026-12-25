@@ -119,8 +119,6 @@ mod os {
                     *c = serde_json::json!({});
                 }
                 c["instant"] = serde_json::json!(crate::calls::instant_voice_options());
-                c["livekitKey"] = serde_json::json!(crate::secrets::present("livekit-api-key"));
-                c["livekitSecret"] = serde_json::json!(crate::secrets::present("livekit-api-secret"));
                 c["installed"] = serde_json::json!(installed);
                 c["whisper"] = serde_json::json!(crate::flow::uses_whisper(app));
             }
@@ -1944,6 +1942,13 @@ mod os {
             crate::native_island::chat::close();
         }));
         wait(1000);
+        // « Hey Groovy »: the wake alone opens the chat listening; a question is asked there
+        // (the time: answered without the AI, as voice_basic does).
+        ev("voice-wake", serde_json::json!({ "text": null, "cancelled": false }), 2000, "wake: listen");
+        ev("voice-wake", serde_json::json!({ "text": "what time is it", "cancelled": false }), 3000, "wake: ask");
+        ev("voice-wake", serde_json::json!({ "text": null, "cancelled": true }), 600, "wake: cancelled");
+        main(Box::new(|_| crate::native_island::chat::close()));
+        wait(500);
         ev("open-wardrobe", serde_json::Value::Null, 2500, "open-wardrobe");
         // The home's System, Reminders and Clipboard tiles open their native pages.
         ev("island-open-view", serde_json::json!("clipboard"), 2500, "clipboard card");

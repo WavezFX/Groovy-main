@@ -14,7 +14,7 @@
 //   command   the next thing said, ended by a longer pause, is the turn (or
 //             the dictation). Nothing said within a few seconds, or "never
 //             mind", goes back to waiting.
-//   paused    a LiveKit conversation (or anything else) has the microphone.
+//   paused    something else (a call) has the microphone.
 
 import { EnergyVAD, power } from "./vad";
 import { isEndPhrase, splitWake } from "./wake";
@@ -96,7 +96,7 @@ export class VoiceController {
     this.setPhase("off");
   }
 
-  /** Someone else has the microphone (a LiveKit conversation): stop listening. */
+  /** Someone else has the microphone (a call): stop listening. */
   pause() {
     this.epoch++;
     this.clearSegment();

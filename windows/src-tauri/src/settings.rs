@@ -75,8 +75,8 @@ pub struct Settings {
     pub look_at: f64,
     /// Voice: Groovy listens for "Groovy" / "Hey Groovy" / "Yo Groovy" while on.
     pub voice_enabled: bool,
-    /// "local" (Whisper on this computer) or "livekit" (a live conversation
-    /// with the user's own LiveKit agent after the wake word).
+    /// "local" (Whisper on this computer), the only engine: LiveKit was removed (the owner,
+    /// Dec 2026), so an old "livekit" reads as "local" (`parse`).
     pub voice_engine: String,
     /// The Whisper model voice.rs loads (voice::MODELS); "base" by default.
     pub voice_model: String,
@@ -85,10 +85,6 @@ pub struct Settings {
     /// "base"). Missing from an older file means false.
     #[serde(default)]
     pub small_speech_set: bool,
-    /// The user's LiveKit server (wss://…) and the room Groovy joins. The API
-    /// key and secret are in the keychain (secrets.rs), never here.
-    pub livekit_url: String,
-    pub livekit_room: String,
     /// Where along the top of the screen the island sits: 0 = left edge,
     /// 0.5 = centre (the default), 1 = right edge. Set by dragging the island;
     /// owned by the Rust side (what a webview sends back is ignored).
@@ -329,8 +325,6 @@ impl Default for Settings {
             voice_engine: "local".into(),
             voice_model: crate::voice::DEFAULT_MODEL.into(),
             small_speech_set: true,
-            livekit_url: String::new(),
-            livekit_room: "groovy".into(),
             island_x: 0.5,
             voice_call: true,
             voice_speak: true,
@@ -616,7 +610,13 @@ fn parse(bytes: &[u8]) -> Option<Settings> {
         return None;
     };
     let whole = serde_json::from_value(Value::Object(fields.clone()));
-    Some(whole.unwrap_or_else(|_| salvage(fields)))
+    let mut s: Settings = whole.unwrap_or_else(|_| salvage(fields));
+    // LiveKit is gone: its choice falls back to the default call (its URL and room are dropped
+    // as unknown fields).
+    if s.voice_engine != "local" {
+        s.voice_engine = "local".into();
+    }
+    Some(s)
 }
 
 /// Settings from the fields of a settings.json that does not load as a whole.
@@ -839,11 +839,9 @@ mod tests {
   "groovyLook": "tide",
   "lookAt": 1760000000000.5,
   "voiceEnabled": true,
-  "voiceEngine": "livekit",
+  "voiceEngine": "local",
   "voiceModel": "tiny.en",
   "smallSpeechSet": true,
-  "livekitUrl": "wss://me.livekit.cloud",
-  "livekitRoom": "den",
   "islandX": 0.25,
   "voiceCall": false,
   "voiceSpeak": false,
@@ -1202,7 +1200,12 @@ mod tests {
         let old: Value = serde_json::from_str(include_str!("../../tests/fixtures/settings-0.5.1.json")).unwrap();
         let loaded = shown(&parse(old.to_string().as_bytes()).expect("the 0.5.1 file loads"));
         for (key, value) in old.as_object().unwrap() {
-            assert_eq!(loaded.get(key), Some(value), "{key} kept");
+            // LiveKit is gone (Dec 2026): its room and server are dropped, its engine is the call's.
+            match key.as_str() {
+                "livekitUrl" | "livekitRoom" => assert!(loaded.get(key).is_none(), "{key} dropped"),
+                "voiceEngine" => assert_eq!(loaded.get(key), Some(&json!("local")), "LiveKit falls back to the default call"),
+                _ => assert_eq!(loaded.get(key), Some(value), "{key} kept"),
+            }
         }
     }
 
@@ -1674,8 +1677,6 @@ mod tests {
                 "voiceEngine",
                 "voiceModel",
                 "smallSpeechSet",
-                "livekitUrl",
-                "livekitRoom",
                 "islandX",
                 "voiceCall",
                 "voiceSpeak",

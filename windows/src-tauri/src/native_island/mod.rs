@@ -21,6 +21,7 @@ pub mod settings;
 pub mod sheet;
 pub mod sound;
 pub mod tasks;
+pub mod voiceask;
 #[cfg(windows)]
 pub mod win;
 

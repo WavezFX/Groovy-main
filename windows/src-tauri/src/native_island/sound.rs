@@ -137,13 +137,15 @@ fn note(name: &str) -> f32 {
     440.0 * 2f32.powf((semis + 12 * (octave - 4)) as f32 / 12.0)
 }
 
-/// The recipe for `name` ("approval" or "question"), peak-normalised to 0.8 like renderSound.
+/// The recipe for `name` ("approval", "question" or "peek"), peak-normalised to 0.8 like renderSound.
 pub fn render(name: &str, flavor: Flavor, sr: u32) -> Option<Vec<f32>> {
     let sr = sr as f32;
     let b = |f: &str, dur: f32, amp: f32, bright: f32| bell(sr, flavor, note(f), dur, amp, bright, 4.0);
     let mut out = match name {
         "approval" => seq(sr, vec![(0.0, b("E5", 0.3, 0.5, 0.5)), (0.16, b("B5", 0.3, 0.5, 0.5)), (0.42, b("E5", 0.25, 0.5, 0.35)), (0.56, b("B5", 0.3, 0.5, 0.35))]),
         "question" => seq(sr, vec![(0.0, b("C5", 0.2, 0.5, 0.35)), (0.12, glide(sr, note("C5"), note("F5"), 0.28, 0.45, 3.0))]),
+        // « Hey Groovy » heard: he listens (sounds-synth.ts's peek).
+        "peek" => glide(sr, 500.0, 1100.0, 0.14, 0.45, 3.0),
         _ => return None,
     };
     let peak = out.iter().fold(1e-9f32, |m, v| m.max(v.abs()));
@@ -202,6 +204,8 @@ mod tests {
         assert!(q.len() > 18_000 && q.len() < 21_000);
         assert_ne!(render("approval", Flavor::Warm, 48_000), render("approval", Flavor::Glass, 48_000), "the look's timbre");
         assert!(render("nope", Flavor::Wood, 48_000).is_none());
+        let p = render("peek", Flavor::Wood, 48_000).unwrap();
+        assert!((p.len() as f32 / 48_000.0 - 0.14).abs() < 0.02, "the wake's peek is short");
         assert_eq!(flavor_of("ember"), Flavor::Warm);
     }
 }
