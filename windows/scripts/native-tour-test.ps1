@@ -2,7 +2,10 @@
 # Settings -> Island -> "Native island (preview)" on, through everything native
 # (the ci build's GROOVY_SETTINGS_DEMO=tour: the home, the chat, an approval
 # card, every native Settings page, a tile's menu, the phone's pairing code, the
-# quick settings), while a watcher looks for WebView2 four times a second.
+# quick settings; stage 6: the shortcuts, the tray, reminders, « look at the screen? »,
+# mail, a task card, the wake word's call, Shortcuts, Set up speech, local models,
+# memory editing), while a watcher looks for WebView2 four times a second; the report
+# has a row per part saying whether a WebView2 process started during it.
 # It records whether any WebView2 process of Groovy's ever started, when, during
 # which part of the tour, and Groovy's own reason (its "webview: ... built" and
 # "island: waking" log lines).
