@@ -1928,6 +1928,15 @@ mod os {
         wait(500);
         ev("hook", serde_json::json!({ "hook_event_name": "Notification", "session_id": "ci-tour-2", "groovy_agent": "codex", "message": "Codex needs your input" }), 2500, "task card");
         let _ = app.emit("hook", serde_json::json!({ "hook_event_name": "SessionEnd", "session_id": "ci-tour-2", "groovy_agent": "codex" }));
+        // Stage 6, item 3: the wake word's call, native (the runner has no microphone: the bar says so).
+        ev("voice-call-start", serde_json::Value::Null, 3500, "wake call");
+        main(Box::new(|_| {
+            if crate::native_island::call::engine::mode().is_some() {
+                crate::native_island::call::engine::end();
+            }
+            crate::native_island::chat::close();
+        }));
+        wait(1000);
         ev("open-wardrobe", serde_json::Value::Null, 2500, "open-wardrobe");
         // The home's System, Reminders and Clipboard tiles open their native pages.
         ev("island-open-view", serde_json::json!("clipboard"), 2500, "clipboard card");

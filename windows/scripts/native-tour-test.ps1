@@ -97,7 +97,7 @@ try {
   Remove-Item Env:GROOVY_SLEEP_TEST; Remove-Item Env:GROOVY_SETTINGS_DEMO -ErrorAction SilentlyContinue
   $on = Wait-Log "native island: on" 40
   Write-Host "native island on: $on"
-  $parts = @("home", "chat", "approval", "shortcut: island", "shortcut: chat", "shortcut: alert", "shortcut: mute", "shortcut: unmute", "tray: open", "open view: chat", "reminder", "look at the screen", "mail", "task card", "open-wardrobe", "clipboard card", "island", "general", "sounds", "about", "speaking", "listening", "brains", "permissions", "skills", "memory", "system", "wardrobe", "accounts", "reminders", "browser", "dictation", "snippets", "styles", "notes", "insights", "shortcuts", "speechsetup", "fish audio", "local models", "memory edit", "agents by skills", "pairing", "quick", "quick-brains")
+  $parts = @("home", "chat", "approval", "shortcut: island", "shortcut: chat", "shortcut: alert", "shortcut: mute", "shortcut: unmute", "tray: open", "open view: chat", "reminder", "look at the screen", "mail", "task card", "wake call", "open-wardrobe", "clipboard card", "island", "general", "sounds", "about", "speaking", "listening", "brains", "permissions", "skills", "memory", "system", "wardrobe", "accounts", "reminders", "browser", "dictation", "snippets", "styles", "notes", "insights", "shortcuts", "speechsetup", "fish audio", "local models", "memory edit", "agents by skills", "pairing", "quick", "quick-brains")
   foreach ($part in $parts) {
     Stage "before $part"
     $seen = Wait-Log "native tour: $part" 40

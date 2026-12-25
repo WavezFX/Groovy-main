@@ -12,7 +12,7 @@
 use serde_json::Value;
 
 /// The events handled here instead of waking the web island.
-pub const TAKEN: &[&str] = &["mail-notification", "open-wardrobe", "reminder", "screen-look-ask", "shortcut", "tray", "island-open-view"];
+pub const TAKEN: &[&str] = &["mail-notification", "open-wardrobe", "reminder", "screen-look-ask", "shortcut", "tray", "island-open-view", "voice-call-start"];
 
 /// Where a shortcut, the tray's item or an "open this view" goes natively; None: the web island.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -162,6 +162,7 @@ mod os {
             "reminder" => return reminder(app, v, 0),
             "screen-look-ask" => return look_ask(app, v["id"].as_u64().unwrap_or(0)),
             "mail-notification" => return mail(app, &v),
+            "voice-call-start" => return call_start(app, payload),
             _ => None,
         };
         match goes {
@@ -240,6 +241,24 @@ mod os {
             }
             Goes::Nothing => {}
         }
+    }
+
+    /// « Hey Groovy, let's talk »: the native chat and its call, when the call runs natively
+    /// (instant voice and LiveKit still run in the web island).
+    fn call_start(app: &AppHandle, payload: &str) {
+        let (engine, instant) = {
+            let s = app.state::<crate::Shared>().settings.lock().unwrap().clone();
+            (s.voice_engine, s.instant_voice)
+        };
+        if !crate::native_island::call::runs_natively(&engine, &instant) {
+            return to_web(app, "voice-call-start", payload);
+        }
+        crate::native_island::home::close();
+        if !crate::native_island::chat::is_open() && !crate::native_island::chat_here(app) {
+            return to_web(app, "voice-call-start", payload);
+        }
+        crate::log::line("native events: the wake word's call starts natively");
+        crate::native_island::chat::start_call(app);
     }
 
     fn open_terminal(t: &crate::native_island::tasks::Task) {

@@ -21,7 +21,7 @@ pub mod paint;
 pub mod win;
 
 #[cfg(windows)]
-pub use os::{basic_turn, close, dictated, is_open, open, open_with_file, set_call, spoken_turn};
+pub use os::{basic_turn, close, dictated, is_open, open, open_with_file, set_call, spoken_turn, start_call};
 
 #[cfg(windows)]
 mod os {
@@ -257,6 +257,14 @@ mod os {
     /// A dictation's words: into the field, to edit and send by hand.
     pub fn dictated(app: &AppHandle, text: String) {
         let _ = app.run_on_main_thread(move || win::set_field(&text));
+    }
+
+    /// The wake word's call (« Hey Groovy, let's talk »: voice-call-start), as the phone starts
+    /// it; nothing when one is already on.
+    pub fn start_call(app: &AppHandle) {
+        if crate::native_island::call::engine::mode().is_none() {
+            call_button(app);
+        }
     }
 
     /// The bar's phone: a call here, unless instant voice or LiveKit is chosen
