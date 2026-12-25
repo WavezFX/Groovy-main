@@ -22,13 +22,13 @@ use windows::Win32::UI::Controls::RichEdit::{CFM_COLOR, CFM_FACE, CFM_SIZE, CHAR
 use windows::Win32::UI::Controls::EM_SETCUEBANNER;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetFocus, GetKeyState, ReleaseCapture, SetCapture, SetFocus, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT, VK_DOWN, VK_END, VK_ESCAPE, VK_HOME, VK_LEFT, VK_NEXT,
-    VK_PRIOR, VK_RETURN, VK_RIGHT, VK_SHIFT, VK_SPACE, VK_TAB, VK_UP,
+    VK_PRIOR, VK_RETURN, VK_RIGHT, VK_SHIFT, VK_SPACE, VK_TAB, VK_UP, VK_CONTROL, VK_MENU, VK_LWIN, VK_RWIN,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CallWindowProcW, CreateWindowExW, DefWindowProcW, DestroyWindow, GetWindowTextLengthW, GetWindowTextW, LoadCursorW, PostMessageW, RegisterClassW, SendMessageW,
     SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, SetWindowTextW, ShowWindow, GWLP_WNDPROC, HTCAPTION, WINDOW_EX_STYLE, WINDOW_STYLE, WM_CHAR, WNDPROC,
     WS_CHILD, WS_VISIBLE, IDC_ARROW, SWP_NOACTIVATE, SWP_NOMOVE, SW_SHOW, WA_INACTIVE, WM_ACTIVATE, WM_CAPTURECHANGED,
-    WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCLBUTTONDOWN, WM_PAINT, WNDCLASSW, WS_EX_APPWINDOW,
+    WM_ERASEBKGND, WM_KEYDOWN, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_SYSCHAR, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCLBUTTONDOWN, WM_PAINT, WNDCLASSW, WS_EX_APPWINDOW,
     WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 
@@ -149,6 +149,13 @@ impl accesskit::ActivationHandler for Initial {
 /// The open window's kind.
 pub fn open_mode() -> Option<Mode> {
     STATE.with(|s| s.try_borrow().ok().and_then(|b| b.as_ref().map(|s| s.mode)))
+}
+
+/// A shortcut is being recorded: key presses go to the glue as "sc:press" (none to the page).
+static RECORDING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn record(on: bool) {
+    RECORDING.store(on, std::sync::atomic::Ordering::Relaxed);
 }
 
 pub fn page_id() -> Option<&'static str> {
@@ -732,6 +739,14 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
                 .flatten(),
             );
         }
+        // Recording a shortcut (General → Shortcuts): the next press, whatever it is, goes to the
+        // glue with the modifiers held (model::record_press reads it); Alt's own keys too.
+        WM_KEYDOWN | WM_SYSKEYDOWN if RECORDING.load(std::sync::atomic::Ordering::Relaxed) => {
+            let held = |vk: u16| GetKeyState(vk as i32) < 0;
+            let press = serde_json::json!([wparam.0 as u16, held(VK_CONTROL.0), held(VK_MENU.0), held(VK_SHIFT.0), held(VK_LWIN.0) || held(VK_RWIN.0)]);
+            out.push(Act::Set("sc:press".into(), press));
+        }
+        WM_SYSKEYUP | WM_SYSCHAR if RECORDING.load(std::sync::atomic::Ordering::Relaxed) => {}
         WM_KEYDOWN => {
             out.extend(with(|s| key(s, wparam.0 as u16)).flatten());
         }

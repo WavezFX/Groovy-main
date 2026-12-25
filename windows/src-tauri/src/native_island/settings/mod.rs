@@ -118,6 +118,17 @@ mod os {
                 c["installed"] = serde_json::json!(installed);
                 c["whisper"] = serde_json::json!(crate::flow::uses_whisper(app));
             }
+            "shortcuts" => x["report"] = serde_json::to_value(crate::shortcuts::status(app)).unwrap_or_default(),
+            "speechsetup" => {
+                // The microphone opens with the page (its level meter) and closes when it's left.
+                if x["micOpen"] != true {
+                    extra_put("speechsetup", |v| v["micOpen"] = serde_json::json!(true));
+                    setup_mic(app);
+                    x = extra_of("speechsetup");
+                }
+            }
+            "speaking" => x["eleven"] = serde_json::json!(crate::secrets::present("elevenlabs-api-key")),
+            "brains" => x["customKey"] = serde_json::json!(crate::secrets::present(crate::local_chat::CUSTOM_KEY)),
             // Dictation's tabs: Flow's lists and the Notetaker's state, as their pages get them.
             "snippets" => x["list"] = serde_json::to_value(crate::flow::flow_snippets(app.state::<Arc<crate::flow::Flow>>())).unwrap_or_default(),
             "styles" => {
@@ -171,6 +182,390 @@ mod os {
     }
 
     /// The newer pages' controls (task:…, agent:…, phone:…); false: not one of theirs.
+    /// Draws the page again from a thread's result (main thread), if it's still `page`.
+    fn redraw_if(app: &AppHandle, page: &'static str) {
+        let a = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            if win::page_id() == Some(page) {
+                redraw(&a);
+            }
+        });
+    }
+
+    /// The memory page's own state (MEMORY): one member changed, then drawn again.
+    fn memory_put(app: &AppHandle, f: impl FnOnce(&mut serde_json::Value)) {
+        {
+            let mut g = MEMORY.lock().unwrap();
+            f(g.get_or_insert_with(|| serde_json::json!({})));
+        }
+        redraw(app);
+    }
+
+    /// Stage 6: the buttons that opened the web Settings, done here (Fish Audio's test,
+    /// Parakeet's download, local models, a memory's editing). True: handled.
+    fn hop_act(app: &AppHandle, act: &Act) -> bool {
+        let clean = |e: String| e.trim_start_matches("Error: ").to_string();
+        match act {
+            Act::Press(id) if id == "fish-test" => {
+                // voice.ts's Test voice: Fish Audio alone, so its own error shows.
+                extra_put("speaking", |v| v["fishTest"] = serde_json::json!("…"));
+                redraw(app);
+                let a = app.clone();
+                let _ = std::thread::Builder::new().name("groovy-settings-fish".into()).spawn(move || {
+                    let r = crate::speech::tts::fish_test_play(&a);
+                    extra_put("speaking", |v| v["fishTest"] = serde_json::json!(r.err().unwrap_or_default()));
+                    redraw_if(&a, "speaking");
+                });
+            }
+            Act::Press(id) if id == "models-download" => {
+                // flowsettings.ts's Download / Retry: the progress comes in speech-models events.
+                crate::log::line("native settings: Parakeet download started");
+                crate::flow::flow_models_download(app.clone());
+                redraw(app);
+            }
+            Act::Press(id) if id == "models-remove" => {
+                // ✓ Installed, then "Remove the models" (twice, as the web's confirm).
+                let page = win::page_id().unwrap_or("listening");
+                if extra_of(page)["removeModels"] == true {
+                    extra_put(page, |v| v["removeModels"] = serde_json::Value::Null);
+                    crate::flow::flow_models_remove(app.clone());
+                } else {
+                    extra_put(page, |v| v["removeModels"] = serde_json::json!(true));
+                }
+                redraw(app);
+            }
+            Act::Set(key, value) if key.starts_with("local-url:") => {
+                let id = key.trim_start_matches("local-url:").to_string();
+                let text = value.as_str().unwrap_or("").trim().to_string();
+                extra_put("brains", |v| v["local"][&id]["url"] = serde_json::json!(text));
+                redraw(app);
+            }
+            Act::Set(key, value) if key == "local-key" => {
+                // The custom server's key, kept for the address beside it (local_set_key binds it there).
+                let id = "custom";
+                let typed = extra_of("brains")["local"][id]["url"].as_str().unwrap_or("").to_string();
+                let key_text = value.as_str().unwrap_or("").trim().to_string();
+                let r = if key_text.is_empty() { crate::secrets::clear(crate::local_chat::CUSTOM_KEY) } else { crate::local_chat::set_custom_key(&typed, &key_text) };
+                drop(key_text);
+                let msg = match r {
+                    Ok(()) => {
+                        crate::log::line(format!("native settings: the custom server's key stored (read back: {})", crate::secrets::present(crate::local_chat::CUSTOM_KEY)));
+                        String::new()
+                    }
+                    Err(e) => clean(e),
+                };
+                extra_put("brains", |v| v["local"][id]["status"] = serde_json::json!(msg));
+                redraw(app);
+            }
+            Act::Press(id) if id.starts_with("local-connect:") => {
+                // main.ts's Connect: does the server answer, with which models? Saved when it has some.
+                let id = id.trim_start_matches("local-connect:").to_string();
+                let Some(&(pid, name, field, _)) = model::LOCAL.iter().find(|l| l.0 == id) else { return true };
+                let typed = extra_of("brains")["local"][pid]["url"].as_str().unwrap_or("").to_string();
+                extra_put("brains", |v| {
+                    v["local"][pid]["busy"] = serde_json::json!(true);
+                    v["local"][pid]["status"] = serde_json::json!(t("Connecting…"));
+                });
+                redraw(app);
+                let a = app.clone();
+                tauri::async_runtime::spawn(async move {
+                    let r = crate::local_chat::connect(pid, &typed).await;
+                    let status = match r {
+                        Ok(server) if server.models.is_empty() => tf("No models yet. Download one in {name} first.", &[("name", &if pid == "custom" { t(name) } else { name.to_string() })]),
+                        Ok(server) => {
+                            let mut json = settings_json(&a);
+                            json[field] = serde_json::json!(server.url);
+                            let have = json["chatModels"][pid].as_str().is_some_and(|m| server.models.iter().any(|x| x == m));
+                            if !have {
+                                json["chatModels"][pid] = serde_json::json!(server.models[0]);
+                            }
+                            if let Ok(next) = serde_json::from_value::<crate::settings::Settings>(json) {
+                                crate::save_settings(a.clone(), a.state::<crate::Shared>(), next);
+                            }
+                            crate::log::line(format!("native settings: {pid} connected ({} models)", server.models.len()));
+                            String::new()
+                        }
+                        Err(e) => clean(e),
+                    };
+                    extra_put("brains", |v| {
+                        v["local"][pid]["busy"] = serde_json::Value::Null;
+                        v["local"][pid]["status"] = serde_json::json!(status);
+                    });
+                    redraw_if(&a, "brains");
+                });
+            }
+            Act::Press(id) if id.starts_with("local-use:") || id.starts_with("local-off:") => {
+                let (off, pid) = (id.starts_with("local-off:"), &id[10..]);
+                let Some(&(pid, _, field, _)) = model::LOCAL.iter().find(|l| l.0 == pid) else { return true };
+                let mut json = settings_json(app);
+                if off {
+                    json[field] = serde_json::json!("");
+                    if json["chatProvider"] == pid {
+                        json["chatProvider"] = serde_json::json!("anthropic");
+                    }
+                    if pid == "custom" {
+                        let _ = crate::secrets::clear(crate::local_chat::CUSTOM_KEY);
+                    }
+                } else {
+                    json["chatProvider"] = serde_json::json!(pid);
+                }
+                if let Ok(next) = serde_json::from_value::<crate::settings::Settings>(json) {
+                    crate::log::line(format!("native settings: {pid} {}", if off { "disconnected" } else { "used in chat" }));
+                    crate::save_settings(app.clone(), app.state::<crate::Shared>(), next);
+                }
+                redraw(app);
+            }
+            Act::Press(id) if id == "local-busy" => {}
+            // ── Shortcuts (settings/main.ts's record) ──
+            Act::Press(id) if id.starts_with("sc:rec:") => {
+                let sc = id[7..].to_string();
+                // Ours let go meanwhile, so the keys reach the recorder (shortcuts_suspend(true)).
+                crate::shortcuts::suspend(app);
+                win::record(true);
+                extra_put("shortcuts", |v| {
+                    v["recording"] = serde_json::json!(sc);
+                    v["feedback"] = serde_json::json!("");
+                });
+                redraw(app);
+            }
+            Act::Set(key, value) if key == "sc:press" => {
+                let Some(sc) = extra_of("shortcuts")["recording"].as_str().map(str::to_string) else {
+                    win::record(false);
+                    return true;
+                };
+                let b = |i: usize| value[i].as_bool().unwrap_or(false);
+                let (keys, feedback) = match model::record_press(value[0].as_u64().unwrap_or(0) as u16, b(1), b(2), b(3), b(4)) {
+                    model::Recorded::Pending => return true,
+                    model::Recorded::NeedsModifier => (None, Some(t("Hold Ctrl, Alt or the Windows key with it."))),
+                    model::Recorded::Unsupported => (None, Some(t("That key can't be used in a shortcut."))),
+                    model::Recorded::Cancel => (Some(None), None),
+                    model::Recorded::Clear => (Some(Some(String::new())), None),
+                    model::Recorded::Keys(k) => (Some(Some(k)), None),
+                };
+                let Some(keys) = keys else {
+                    extra_put("shortcuts", |v| v["feedback"] = serde_json::json!(feedback));
+                    redraw(app);
+                    return true;
+                };
+                shortcuts_done(app);
+                if let Some(k) = keys {
+                    crate::log::line(format!("native settings: shortcut {sc} recorded ({})", if k.is_empty() { "none" } else { &k }));
+                    on_act(app, Act::Set(format!("sc:keys:{sc}"), serde_json::json!(k)));
+                }
+                redraw(app);
+            }
+            Act::Press(id) if id == "sc-reset" => on_act(app, Act::Set("sc-reset".into(), serde_json::json!(true))),
+            // ── Set up speech (speechsetup.ts) ──
+            Act::Press(id) if id == "setup-test" => {
+                if extra_of("speechsetup")["testing"] == true {
+                    return true;
+                }
+                crate::speech::check::speech_check_reset();
+                extra_put("speechsetup", |v| {
+                    v["testing"] = serde_json::json!(true);
+                    v["test"] = serde_json::json!(tf("Listening… {0}", &[("0", "5")]));
+                });
+                redraw(app);
+                let a = app.clone();
+                let _ = std::thread::Builder::new().name("groovy-settings-test".into()).spawn(move || {
+                    for left in (1..5).rev() {
+                        std::thread::sleep(std::time::Duration::from_secs(1));
+                        extra_put("speechsetup", |v| v["test"] = serde_json::json!(tf("Listening… {0}", &[("0", &left.to_string())])));
+                        redraw_if(&a, "speechsetup");
+                    }
+                    std::thread::sleep(std::time::Duration::from_secs(1));
+                    extra_put("speechsetup", |v| v["test"] = serde_json::json!(t("Writing it down…")));
+                    redraw_if(&a, "speechsetup");
+                    let r = tauri::async_runtime::block_on(crate::speech::check::speech_check_stop());
+                    extra_put("speechsetup", |v| {
+                        v["testing"] = serde_json::Value::Null;
+                        match &r {
+                            Ok(heard) => {
+                                v["test"] = serde_json::json!(tf("Heard: “{0}”", &[("0", heard)]));
+                                v["heard"] = serde_json::json!(true);
+                            }
+                            Err(e) => v["test"] = serde_json::json!(format!("⚠ {e}")),
+                        }
+                    });
+                    let b = a.clone();
+                    let _ = a.run_on_main_thread(move || {
+                        if win::page_id() == Some("speechsetup") {
+                            setup_mic(&b);
+                            redraw(&b);
+                        }
+                    });
+                });
+            }
+            Act::Press(id) if id == "setup-done" => {
+                let what = extra_of("speechsetup")["pending"].as_str().unwrap_or("").to_string();
+                let flow = app.state::<Arc<crate::flow::Flow>>();
+                let mut prefs = flow.store.lock().unwrap().prefs.clone();
+                prefs.speech_setup_done = true;
+                match what.as_str() {
+                    "dictation" => prefs.enabled = true,
+                    "voice" => prefs.voice = true,
+                    _ => {}
+                }
+                crate::flow::flow_set_prefs(app.clone(), flow, prefs);
+                crate::log::line(format!("native settings: speech set up{}", if what.is_empty() { String::new() } else { format!(" ({what} on)") }));
+                setup_leave();
+                extra_put("speechsetup", |v| *v = serde_json::json!({}));
+                let page = if what == "voice" { "listening" } else { "dictation" };
+                win::show(build(app, page), model::sidebar_of(page));
+            }
+            Act::Set(key, value) if matches!(key.as_str(), "/_flow/voice" | "/_flow/enabled") && value == &serde_json::json!(true) && setup_needed(app) => {
+                // speechsetup.ts's needsSetup: the setup first, turning it on when done.
+                let what = if key == "/_flow/voice" { "voice" } else { "dictation" };
+                extra_put("speechsetup", |v| v["pending"] = serde_json::json!(what));
+                crate::log::line(format!("native settings: speech isn't set up: the setup opens first ({what})"));
+                win::show(build(app, "speechsetup"), model::sidebar_of("speechsetup"));
+            }
+            Act::Set(key, value) if key == "/_flow/mic" && win::page_id() == Some("speechsetup") => {
+                // The microphone picked is opened at once, so its level shows (speechsetup.ts's open).
+                let Ok(mut prefs) = serde_json::from_value::<crate::flow::store::Prefs>(settings_json(app)["_flow"].clone()) else { return true };
+                prefs.mic = value.as_str().unwrap_or("").to_string();
+                crate::flow::flow_set_prefs(app.clone(), app.state::<Arc<crate::flow::Flow>>(), prefs);
+                setup_mic(app);
+                redraw(app);
+            }
+            // ── Memory (memory.ts) ──
+            Act::Set(key, value) if key == "mem:addkind" => {
+                let v = value.clone();
+                memory_put(app, |m| m["addKind"] = v);
+            }
+            Act::Set(key, value) if key == "mem:add" => {
+                let text = value.as_str().unwrap_or("").trim().to_string();
+                if text.is_empty() {
+                    return true;
+                }
+                let kind = MEMORY.lock().unwrap().as_ref().and_then(|m| m["addKind"].as_str().map(str::to_string)).unwrap_or_else(|| "fact".into());
+                let msg = crate::memory::memory_add(kind, text).err().map(clean).unwrap_or_default();
+                memory_put(app, |m| m["message"] = serde_json::json!(msg));
+            }
+            Act::Press(id) if id.starts_with("mem:open:") => {
+                let mid: i64 = id[9..].parse().unwrap_or(0);
+                memory_put(app, |m| {
+                    m["open"] = if m["open"].as_i64() == Some(mid) { serde_json::Value::Null } else { serde_json::json!(mid) };
+                    m["delete"] = serde_json::Value::Null;
+                });
+            }
+            Act::Set(key, value) if key.starts_with("mem:text:") || key.starts_with("mem:kind:") => {
+                let mid: i64 = key[9..].parse().unwrap_or(0);
+                let Some(e) = crate::memory::memory_list(None).ok().and_then(|l| l.into_iter().find(|e| e.id == mid)) else { return true };
+                let v = value.as_str().unwrap_or("").to_string();
+                let (kind, content) = if key.starts_with("mem:kind:") { (v, e.content) } else { (e.kind, v) };
+                let msg = crate::memory::memory_update(mid, kind, content, e.pinned).err().map(clean).unwrap_or_default();
+                memory_put(app, |m| m["message"] = serde_json::json!(msg));
+            }
+            Act::Press(id) if id.starts_with("mem:pin:") => {
+                let mid: i64 = id[8..].parse().unwrap_or(0);
+                let Some(e) = crate::memory::memory_list(None).ok().and_then(|l| l.into_iter().find(|e| e.id == mid)) else { return true };
+                let msg = crate::memory::memory_update(mid, e.kind, e.content, !e.pinned).err().map(clean).unwrap_or_default();
+                memory_put(app, |m| m["message"] = serde_json::json!(msg));
+            }
+            Act::Press(id) if id.starts_with("mem:del:") => {
+                // Twice, as memory.ts's confirmClick.
+                let mid: i64 = id[8..].parse().unwrap_or(0);
+                let armed = MEMORY.lock().unwrap().as_ref().and_then(|m| m["delete"].as_i64()) == Some(mid);
+                if armed {
+                    let msg = crate::memory::memory_delete(mid).err().map(clean).unwrap_or_default();
+                    memory_put(app, |m| {
+                        m["delete"] = serde_json::Value::Null;
+                        m["open"] = serde_json::Value::Null;
+                        m["message"] = serde_json::json!(msg);
+                    });
+                } else {
+                    memory_put(app, |m| m["delete"] = serde_json::json!(mid));
+                }
+            }
+            Act::Set(key, value) if key == "mem:dir" => {
+                let msg = crate::memory::memory_set_dir(value.as_str().unwrap_or("").to_string()).err().map(clean).unwrap_or_default();
+                memory_put(app, |m| m["message"] = serde_json::json!(msg));
+            }
+            Act::Press(id) if id == "mem-export" => {
+                let msg = match crate::memory::memory_export() {
+                    Ok(path) => tf("Saved to {path}", &[("path", &path)]),
+                    Err(e) => clean(e),
+                };
+                memory_put(app, |m| m["message"] = serde_json::json!(msg));
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    /// speechsetup.ts's needsSetup: not set up yet, or the engine's model missing.
+    fn setup_needed(app: &AppHandle) -> bool {
+        let done = app.state::<Arc<crate::flow::Flow>>().store.lock().unwrap().prefs.speech_setup_done;
+        !(done && crate::speech::is_ready())
+    }
+
+    /// A recording ends: our shortcuts registered again from what is saved by now.
+    fn shortcuts_done(app: &AppHandle) {
+        win::record(false);
+        extra_put("shortcuts", |v| v["recording"] = serde_json::Value::Null);
+        let stored = app.state::<crate::Shared>().settings.lock().unwrap().shortcuts.clone();
+        crate::shortcuts::apply(app, &stored);
+    }
+
+    /// Set up speech: the microphone opened for its level meter (speech_check_start).
+    fn setup_mic(app: &AppHandle) {
+        let mic = app.state::<Arc<crate::flow::Flow>>().store.lock().unwrap().prefs.mic.clone();
+        let err = crate::speech::check::speech_check_start(app.clone(), mic).err().unwrap_or_default();
+        extra_put("speechsetup", |v| v["micError"] = serde_json::json!(err));
+    }
+
+    /// Set up speech left: the microphone closed (speechsetup.ts's onLeave).
+    fn setup_leave() {
+        crate::speech::check::speech_check_cancel();
+        extra_put("speechsetup", |v| {
+            v["level"] = serde_json::Value::Null;
+            v["micOpen"] = serde_json::Value::Null;
+        });
+    }
+
+    /// What a page holds open is let go when it is left or closed: a shortcut being recorded,
+    /// the setup's microphone.
+    fn leave(app: &AppHandle, from: Option<&str>) {
+        match from {
+            Some("shortcuts") if extra_of("shortcuts")["recording"].is_string() => shortcuts_done(app),
+            Some("speechsetup") => setup_leave(),
+            _ => {}
+        }
+    }
+
+    /// Download progress and voice changes made elsewhere: the voice pages drawn again (one
+    /// listener each for the run, registered on the first open; nothing runs at rest).
+    fn listen_once(app: &AppHandle) {
+        static ONCE: std::sync::Once = std::sync::Once::new();
+        ONCE.call_once(|| {
+            use tauri::Listener;
+            // The setup's microphone level (≤ 15 a second, only while that page holds it open).
+            let a = app.clone();
+            app.listen_any("speech-level", move |event| {
+                let level: f64 = serde_json::from_str(event.payload()).unwrap_or(0.0);
+                extra_put("speechsetup", |v| v["level"] = serde_json::json!(level));
+                let b = a.clone();
+                let _ = a.run_on_main_thread(move || {
+                    if win::page_id() == Some("speechsetup") {
+                        redraw(&b);
+                    }
+                });
+            });
+            for ev in ["speech-models", "tts-status-changed"] {
+                let a = app.clone();
+                app.listen_any(ev, move |_| {
+                    let b = a.clone();
+                    let _ = a.run_on_main_thread(move || {
+                        if matches!(win::page_id(), Some("listening" | "speaking" | "dictation" | "speechsetup")) {
+                            redraw(&b);
+                        }
+                    });
+                });
+            }
+        });
+    }
+
     fn extra_act(app: &AppHandle, act: &Act) -> bool {
         match act {
             Act::Set(key, value) if key == "task:add" => {
@@ -866,6 +1261,7 @@ mod os {
             }
             let list = project.as_ref().and_then(|p| tauri::async_runtime::block_on(crate::skills::manage::skills_list(p.clone(), None)).ok());
             skills_put(|v| {
+                v["reading"] = serde_json::Value::Null;
                 v["projects"] = serde_json::json!(projects);
                 v["project"] = serde_json::json!(project);
                 v["list"] = serde_json::to_value(&list).unwrap_or_default();
@@ -875,7 +1271,7 @@ mod os {
             });
             let a = app.clone();
             let _ = app.run_on_main_thread(move || {
-                if win::page_id() == Some("skills") {
+                if matches!(win::page_id(), Some("skills" | "permissions")) {
                     redraw(&a);
                 }
             });
@@ -907,6 +1303,9 @@ mod os {
             if let Ok(l) = crate::memory::history_list() {
                 f.memory["conversations"] = serde_json::to_value(l).unwrap_or_default();
             }
+            if let Ok(d) = crate::memory::memory_dir() {
+                f.memory["dir"] = serde_json::json!(d);
+            }
             return f;
         }
         if id_skills {
@@ -917,6 +1316,12 @@ mod os {
             f.tools = crate::tools::tools_list().ok().and_then(|l| serde_json::to_value(l).ok()).unwrap_or_default();
             f.log = crate::tools::tools_log().ok().and_then(|l| serde_json::to_value(l).ok()).unwrap_or_default();
             f.clear_log = *CLEAR_LOG.lock().unwrap();
+            // What the project's skills let coding agents do (Skills' list, read off the main thread).
+            f.skills = skills_state();
+            if f.skills["list"].is_null() && f.skills["reading"] != true {
+                skills_put(|v| v["reading"] = serde_json::json!(true));
+                skills_load(app, None);
+            }
             return f;
         }
         if brains {
@@ -956,7 +1361,7 @@ mod os {
     }
 
     fn build(app: &AppHandle, id: &str) -> model::Page {
-        let mut f = facts(app, id == "quick", matches!(id, "speaking" | "listening" | "dictation" | "styles"), id == "brains", id == "permissions", id == "skills", id == "memory");
+        let mut f = facts(app, id == "quick", matches!(id, "speaking" | "listening" | "dictation" | "styles" | "speechsetup"), id == "brains", id == "permissions", id == "skills", id == "memory");
         f.extra = page_extra(app, id);
         model::page(id, &settings_json(app), &f).unwrap_or_else(|| model::web_page(id))
     }
@@ -972,7 +1377,11 @@ mod os {
     pub fn open(app: &AppHandle, page: Option<&str>) -> bool {
         // A tab drawn as a card of its page here (nav.ts's TABS / ALIASES).
         let page = page.map(|p| match p {
-            "flowsettings" | "dictionary" => "dictation",
+            "flowsettings" | "dictionary" | "settings" => "dictation",
+            // nav.ts's ALIASES (the ids of before round 3D) and the hub's own Home.
+            "assistant" | "chat" | "models" => "brains",
+            "pills" | "home" => "island",
+            "voice" | "calls" => "listening",
             "breaks" => "reminders",
             "agents" | "phone" => "browser",
             "mail" => "accounts",
@@ -986,6 +1395,7 @@ mod os {
         };
         let Some((_, area, scale)) = crate::island::native_spot(app) else { return false };
         let scale = scale as f32;
+        listen_once(app);
         if id == "brains" {
             read_accounts(app, None);
         }
@@ -1045,7 +1455,10 @@ mod os {
         if let (Act::Set(..) | Act::Press(..), Some(page)) = (&act, win::page_id()) {
             stale(page);
         }
-        if extra_act(app, &act) {
+        if matches!(&act, Act::Close | Act::Go(_)) || matches!(&act, Act::Press(p) if p.starts_with("page:") || p.starts_with("web:")) {
+            leave(app, win::page_id());
+        }
+        if extra_act(app, &act) || hop_act(app, &act) {
             return;
         }
         match act {
@@ -1491,6 +1904,60 @@ mod os {
             wait(1500);
             say(page);
         }
+        // Stage 6, item 1: what opened the web Settings from native pages, now native.
+        main(Box::new(|a| {
+            on_act(a, Act::Go("general"));
+            on_act(a, Act::Press("page:shortcuts".into()));
+            on_act(a, Act::Press("sc:rec:muteToggle".into()));
+        }));
+        wait(1200);
+        // Ctrl alone waits, a bare key asks for a modifier, Esc cancels (nothing saved).
+        main(Box::new(|a| {
+            on_act(a, Act::Set("sc:press".into(), serde_json::json!([0x11, true, false, false, false])));
+            on_act(a, Act::Set("sc:press".into(), serde_json::json!([0x4B, false, false, false, false])));
+        }));
+        wait(800);
+        main(Box::new(|a| on_act(a, Act::Set("sc:press".into(), serde_json::json!([0x1B, false, false, false, false])))));
+        wait(700);
+        say("shortcuts");
+        main(Box::new(|a| on_act(a, Act::Go("speechsetup"))));
+        wait(2500);
+        say("speechsetup");
+        main(Box::new(|a| {
+            on_act(a, Act::Go("speaking"));
+            on_act(a, Act::Press("fish-test".into()));
+        }));
+        wait(2500);
+        say("fish audio");
+        main(Box::new(|a| {
+            on_act(a, Act::Go("brains"));
+            on_act(a, Act::Set("local-url:ollama".into(), serde_json::json!("http://127.0.0.1:11434")));
+            on_act(a, Act::Press("local-connect:ollama".into()));
+        }));
+        wait(4000);
+        say("local models");
+        main(Box::new(|a| {
+            on_act(a, Act::Go("memory"));
+            on_act(a, Act::Set("mem:add".into(), serde_json::json!("CI tour: a memory to edit")));
+        }));
+        wait(800);
+        main(Box::new(|a| {
+            let id = crate::memory::memory_list(None).ok().and_then(|l| l.into_iter().find(|m| m.content == "CI tour: a memory to edit")).map(|m| m.id);
+            crate::log::line(format!("native tour: memory added: {}", id.is_some()));
+            if let Some(id) = id {
+                on_act(a, Act::Press(format!("mem:open:{id}")));
+                on_act(a, Act::Set(format!("mem:kind:{id}"), serde_json::json!("task")));
+                on_act(a, Act::Press(format!("mem:del:{id}")));
+                on_act(a, Act::Press(format!("mem:del:{id}")));
+                let gone = crate::memory::memory_list(None).map(|l| !l.iter().any(|m| m.id == id)).unwrap_or(false);
+                crate::log::line(format!("native tour: memory edited and deleted: {gone}"));
+            }
+        }));
+        wait(1200);
+        say("memory edit");
+        main(Box::new(|a| on_act(a, Act::Go("permissions"))));
+        wait(2500);
+        say("agents by skills");
         main(Box::new(|a| {
             on_act(a, Act::Go("browser"));
             on_act(a, Act::Set("phone:on".into(), serde_json::json!(true)));
@@ -1507,6 +1974,10 @@ mod os {
         }));
         wait(2000);
         say("quick");
+        // Its AI · Change: the native Brains.
+        main(Box::new(|a| on_act(a, Act::Press("page:brains".into()))));
+        wait(2000);
+        say("quick-brains");
         // The masked key: the script clicks the field and types it; only whether it is kept is logged.
         main(Box::new(|a| {
             win::close();

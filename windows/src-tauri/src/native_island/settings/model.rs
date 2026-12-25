@@ -75,6 +75,9 @@ pub const HIDDEN: &[NavPage] = &[
     p("sounds", n_("Sounds"), n_("The little sounds the island makes.")),
     p("about", n_("About & updates"), n_("Version, licences and credits.")),
     p("quick", n_("Quick settings"), ""),
+    // General's Shortcuts (settings/main.ts's shortcutsSection) and the guided speech setup.
+    p("shortcuts", n_("Shortcuts"), n_("Work from any app. Click a shortcut to change it, then press the new keys — Esc cancels, Backspace removes it.")),
+    p("speechsetup", n_("Set up speech"), n_("Three steps, about two minutes: the microphone, the speech model, and a test.")),
     // Dictation's tabs (hub/nav.ts's TABS; notes and insights are its HIDDEN too).
     p("snippets", n_("Snippets"), n_("Say the trigger while dictating: Groovy pastes the whole text in its place.")),
     p("styles", n_("Styles"), n_("Groovy's AI cleans up what you say, in the style of the app you write in.")),
@@ -83,7 +86,7 @@ pub const HIDDEN: &[NavPage] = &[
 ];
 
 /// The pages drawn natively so far; the others open the web Settings on that page.
-pub const NATIVE: &[&str] = &["island", "general", "sounds", "about", "quick", "speaking", "listening", "brains", "permissions", "skills", "memory", "system", "reminders", "browser", "accounts", "wardrobe", "dictation", "snippets", "styles", "notes", "insights"];
+pub const NATIVE: &[&str] = &["island", "general", "sounds", "about", "quick", "shortcuts", "speechsetup", "speaking", "listening", "brains", "permissions", "skills", "memory", "system", "reminders", "browser", "accounts", "wardrobe", "dictation", "snippets", "styles", "notes", "insights"];
 
 pub fn is_native(page: &str) -> bool {
     NATIVE.contains(&page)
@@ -102,7 +105,8 @@ pub fn page_def(id: &str) -> Option<&'static NavPage> {
 pub fn sidebar_of(id: &str) -> &'static str {
     match id {
         "sounds" => "speaking",
-        "about" => "general",
+        "about" | "shortcuts" => "general",
+        "speechsetup" => "dictation",
         "snippets" | "styles" | "notes" | "insights" => "dictation",
         _ => nav_pages().find(|p| p.id == id).map(|p| p.id).unwrap_or("island"),
     }
@@ -259,6 +263,8 @@ pub fn page(id: &str, s: &Value, f: &Facts) -> Option<Page> {
         "styles" => styles(s, f),
         "notes" => notes(f),
         "insights" => insights(f),
+        "shortcuts" => shortcuts(s, f),
+        "speechsetup" => speech_setup(s, f),
         _ => return None,
     };
     Some(Page { id: def.id, title: t(def.title), subtitle: t(def.subtitle), cards })
@@ -663,7 +669,241 @@ fn general(s: &Value) -> Vec<Card> {
                 row("No telemetry. Network requests only go to the services you configure yourself.", None, Ctl::None),
             ],
         },
-        Card { title: None, rows: vec![row("Shortcuts", None, button("web:general", "Edit", false)), row("About & updates", None, button("page:about", "Open", false))] },
+        Card { title: None, rows: vec![row("Shortcuts", None, button("page:shortcuts", "Edit", false)), row("About & updates", None, button("page:about", "Open", false))] },
+    ]
+}
+
+// ── Shortcuts (settings/main.ts's shortcutsSection, core/shortcuts.ts) ──────────────────────
+
+/// What a key press in the recorder means (shortcuts.ts's Recorded).
+#[derive(Clone, Debug, PartialEq)]
+pub enum Recorded {
+    /// A modifier alone: wait for the key.
+    Pending,
+    Cancel,
+    Clear,
+    Unsupported,
+    NeedsModifier,
+    Keys(String),
+}
+
+/// shortcuts.ts's PUNCTUATION by Windows virtual key (US positions), and its glyph.
+const VK_PUNCT: [(u16, &str, &str); 11] = [
+    (0xBC, "Comma", ","),
+    (0xBE, "Period", "."),
+    (0xBF, "Slash", "/"),
+    (0xBA, "Semicolon", ";"),
+    (0xDE, "Quote", "'"),
+    (0xC0, "Backquote", "`"),
+    (0xDB, "BracketLeft", "["),
+    (0xDD, "BracketRight", "]"),
+    (0xDC, "Backslash", "\\"),
+    (0xBD, "Minus", "-"),
+    (0xBB, "Equal", "="),
+];
+
+/// shortcuts.ts's pressedKey, from a Windows virtual key: letters, digits, F1–F24, NAMED and
+/// the punctuation; None for any other key.
+pub fn vk_name(vk: u16) -> Option<String> {
+    Some(match vk {
+        0x41..=0x5A | 0x30..=0x39 => (vk as u8 as char).to_string(),
+        0x70..=0x87 => format!("F{}", vk - 0x6F),
+        0x20 => "Space".into(),
+        0x0D => "Enter".into(),
+        0x09 => "Tab".into(),
+        0x08 => "Backspace".into(),
+        0x2E => "Delete".into(),
+        0x2D => "Insert".into(),
+        0x24 => "Home".into(),
+        0x23 => "End".into(),
+        0x21 => "PageUp".into(),
+        0x22 => "PageDown".into(),
+        0x25 => "Left".into(),
+        0x26 => "Up".into(),
+        0x27 => "Right".into(),
+        0x28 => "Down".into(),
+        _ => return VK_PUNCT.iter().find(|p| p.0 == vk).map(|p| p.1.to_string()),
+    })
+}
+
+/// shortcuts.ts's recordPress, for a Windows key press and the modifiers held.
+pub fn record_press(vk: u16, ctrl: bool, alt: bool, shift: bool, meta: bool) -> Recorded {
+    // Shift, Ctrl, Alt (and their left / right keys), the Windows keys.
+    if matches!(vk, 0x10 | 0x11 | 0x12 | 0x5B | 0x5C | 0xA0..=0xA5) {
+        return Recorded::Pending;
+    }
+    let bare = !ctrl && !alt && !meta && !shift;
+    if vk == 0x1B && bare {
+        return Recorded::Cancel;
+    }
+    if (vk == 0x08 || vk == 0x2E) && bare {
+        return Recorded::Clear;
+    }
+    let Some(key) = vk_name(vk) else { return Recorded::Unsupported };
+    if !(ctrl || alt || meta) {
+        return Recorded::NeedsModifier;
+    }
+    let mut parts = vec![];
+    if ctrl {
+        parts.push("Ctrl".to_string());
+    }
+    if alt {
+        parts.push("Alt".into());
+    }
+    if shift {
+        parts.push("Shift".into());
+    }
+    if meta {
+        parts.push("Super".into());
+    }
+    parts.push(key);
+    Recorded::Keys(parts.join("+"))
+}
+
+/// shortcuts.ts's displayKeys: "Ctrl+Alt+→", "Win+Space"; "—" for none.
+pub fn display_keys(keys: &str) -> String {
+    let keys = keys.trim();
+    if keys.is_empty() {
+        return "—".into();
+    }
+    keys.split('+')
+        .map(|p| match p.trim() {
+            "Super" | "Meta" | "Win" => "Win".to_string(),
+            "Up" => "↑".into(),
+            "Down" => "↓".into(),
+            "Left" => "←".into(),
+            "Right" => "→".into(),
+            other => VK_PUNCT.iter().find(|x| x.1 == other).map(|x| x.2.to_string()).unwrap_or_else(|| other.to_string()),
+        })
+        .collect::<Vec<_>>()
+        .join("+")
+}
+
+/// The (id, keys) of the shortcuts used twice (shortcuts.ts's duplicates over activeKeys).
+pub fn duplicate_shortcuts(s: &Value) -> Vec<&'static str> {
+    let stored: crate::shortcuts::Bindings = serde_json::from_value(s["shortcuts"].clone()).unwrap_or_default();
+    let active: Vec<(&str, String)> = crate::shortcuts::ACTIONS
+        .iter()
+        .filter(|d| d.ported)
+        .map(|d| (d.id, crate::shortcuts::effective(d, &stored)))
+        .filter(|(_, b)| b.enabled && !b.keys.is_empty())
+        .map(|(id, b)| (id, b.keys.to_ascii_lowercase().replace(' ', "")))
+        .collect();
+    active.iter().filter(|(id, k)| active.iter().any(|(o, k2)| o != id && k2 == k)).map(|(id, _)| *id).collect()
+}
+
+/// General → Shortcuts: each action's switch and its keys (pressed to record new ones), its
+/// status from shortcuts::status, Reset to defaults. `f.extra`: {"report": shortcuts::Report,
+/// "recording": the id being recorded, "feedback": "…"}.
+fn shortcuts(s: &Value, f: &Facts) -> Vec<Card> {
+    let stored: crate::shortcuts::Bindings = serde_json::from_value(s["shortcuts"].clone()).unwrap_or_default();
+    let dups = duplicate_shortcuts(s);
+    let recording = f.extra["recording"].as_str();
+    let mut rows = vec![];
+    if let Some(fb) = f.extra["feedback"].as_str().filter(|x| !x.is_empty()) {
+        rows.push(Row { name: format!("⚠ {fb}"), detail: None, ctl: Ctl::None });
+    }
+    for d in crate::shortcuts::ACTIONS.iter().filter(|d| d.ported) {
+        let b = crate::shortcuts::effective(d, &stored);
+        let st = f.extra["report"]["actions"].as_array().and_then(|l| l.iter().find(|a| a["id"] == d.id)).cloned().unwrap_or_default();
+        let tag = if !b.enabled {
+            None
+        } else if dups.contains(&d.id) {
+            Some(t("Used twice"))
+        } else {
+            match st["status"].as_str() {
+                Some("inUse") => Some(t("In use by another app")),
+                Some("duplicate") => Some(t("Used twice")),
+                Some("invalid") => Some(t("Not a valid shortcut")),
+                Some("typesCharacter") => Some(tf("Types “{char}”", &[("char", st["typed"].as_str().unwrap_or("?"))])),
+                Some("unsupported") => Some(t("Not available")),
+                Some("refused") => Some(t("Not set by your desktop")),
+                _ => None,
+            }
+        };
+        rows.push(Row { name: t(crate::shortcuts::description(d.id)), detail: tag, ctl: Ctl::Toggle { key: format!("sc:on:{}", d.id), on: b.enabled } });
+        let label = if recording == Some(d.id) { t("Press keys…") } else if b.keys.is_empty() { t("None") } else { display_keys(&b.keys) };
+        if b.enabled {
+            rows.push(Row { name: String::new(), detail: None, ctl: Ctl::Button { id: format!("sc:rec:{}", d.id), label, primary: recording == Some(d.id) } });
+        }
+    }
+    rows.push(row("Reset to defaults", None, button("sc-reset", "Reset to defaults", false)));
+    vec![Card { title: Some(t("From anywhere")), rows }]
+}
+
+/// shortcuts.ts's store: one action's binding written as settings.shortcuts[id].
+pub fn set_shortcut(s: &mut Value, id: &str, keys: Option<&str>, enabled: Option<bool>) -> bool {
+    let Some(def) = crate::shortcuts::find(id) else { return false };
+    let stored: crate::shortcuts::Bindings = serde_json::from_value(s["shortcuts"].clone()).unwrap_or_default();
+    let mut b = crate::shortcuts::effective(def, &stored);
+    if let Some(k) = keys {
+        b.keys = k.to_string();
+    }
+    if let Some(e) = enabled {
+        b.enabled = e;
+    }
+    if !s["shortcuts"].is_object() {
+        s["shortcuts"] = json!({});
+    }
+    s["shortcuts"][id] = json!({ "keys": b.keys, "enabled": b.enabled });
+    true
+}
+
+// ── Set up speech (hub/pages/speechsetup.ts) ─────────────────────────────────
+
+/// The guided setup: 1. the microphone and its level, 2. the engine and its model, 3. a five
+/// second test and Done. `f.flow`: flow_status; `f.extra`: {"level": 0..1, "micError": "…",
+/// "test": "…" (its line), "heard": true, "pending": "dictation" | "voice" | ""}.
+fn speech_setup(s: &Value, f: &Facts) -> Vec<Card> {
+    let p = prefs(s);
+    let x = &f.extra;
+    let mut mics = vec![(json!(""), t("System default"))];
+    for m in f.flow["mics"].as_array().into_iter().flatten() {
+        if let Some(n) = m["name"].as_str() {
+            mics.push((json!(n), n.to_string()));
+        }
+    }
+    if let Some(m) = p["mic"].as_str().filter(|m| !m.is_empty() && !mics.iter().any(|(v, _)| v == m)) {
+        mics.push((json!(m), m.to_string()));
+    }
+    let level = x["level"].as_f64().unwrap_or(0.0).clamp(0.0, 1.0) as f32;
+    let mic_note = x["micError"].as_str().filter(|e| !e.is_empty()).map(|e| format!("⚠ {e}")).unwrap_or_else(|| t("Speak: the bar should move. If it doesn't, pick another microphone."));
+    let mic = vec![
+        row("Microphone", None, choice(s, "/_flow/mic", mics)),
+        Row { name: mic_note, detail: None, ctl: Ctl::Meter { value: level, label: format!("{} %", (level * 100.0).round() as u32) } },
+    ];
+    let engines = vec![(json!("whisper"), t("Whisper (light, 99 languages)")), (json!("parakeet"), t("Parakeet: high accuracy (uses more memory)"))];
+    let mut model = vec![row("Speech engine", None, choice(s, "/_flow/engine", engines))];
+    let ready = f.flow["engineReady"] == true;
+    if p["engine"] == "parakeet" {
+        model.push(row("Parakeet uses about 670 MB while it listens: over Groovy's 400 MB limit. Whisper (light) keeps Groovy under it.", None, Ctl::None));
+        let mut r = parakeet_row(f);
+        let mb = f.flow["models"]["downloadMb"].as_f64().unwrap_or(0.0);
+        if r.detail.as_deref() == Some(t("Speech model not downloaded").as_str()) {
+            r.detail = Some(tf("The most accurate, offline, 25 languages. Downloaded once (about {0} MB).", &[("0", &format!("{mb:.0}"))]));
+        }
+        model.push(r);
+    } else if ready {
+        model.push(row("The Whisper model is ready.", None, Ctl::None));
+    } else {
+        model.push(row("Download a multilingual Whisper model (base or small) in Groovy → Voice calls.", None, button("page:listening", "Open Voice calls", false)));
+    }
+    let pending = x["pending"].as_str().unwrap_or("");
+    let done_label = match pending {
+        "voice" => "Done: turn on « Hey Groovy »",
+        "dictation" => "Done: turn on dictation",
+        _ => "Done",
+    };
+    let can_finish = x["heard"] == true || (p["speechSetupDone"] == true && ready);
+    let test_line = x["test"].as_str().filter(|l| !l.is_empty()).map(str::to_string).unwrap_or_else(|| t("Press Test, then say a sentence. Five seconds."));
+    let test = vec![
+        Row { name: test_line, detail: None, ctl: button("setup-test", "Test (5 s)", true) },
+        Row { name: String::new(), detail: None, ctl: if can_finish { button("setup-done", done_label, true) } else { Ctl::None } },
+    ];
+    vec![
+        Card { title: Some(t("1. Microphone")), rows: mic },
+        Card { title: Some(t("2. Speech model")), rows: model },
+        Card { title: Some(t("3. Test")), rows: test },
     ]
 }
 
@@ -762,7 +1002,8 @@ fn speaking(s: &Value, f: &Facts) -> Vec<Card> {
     ];
     if p["voiceOutput"] == "elevenlabs" {
         answers.push(row("Voice", None, choice(s, "/_flow/voiceGender", opts(&[("female", "Female"), ("male", "Male")]))));
-        answers.push(row("ElevenLabs key", None, button("web:speaking", "Manage", false)));
+        // voice.ts's keyBox: masked, stored in the credential store, never read back.
+        answers.push(row("ElevenLabs key", None, secret("elevenlabs-api-key", f.extra["eleven"] == true, "ElevenLabs key")));
     }
     vec![
         Card {
@@ -778,9 +1019,9 @@ fn speaking(s: &Value, f: &Facts) -> Vec<Card> {
             rows: vec![
                 row("Speed", None, choice(s, "speed", SPEEDS.iter().map(|v| (json!(v), format!("{v:.2}×"))).collect())),
                 row("Offline voice", Some(offline_line), choice(s, "/_flow/offlineVoice", opts(&[("light", "Light voice (smaller, faster)"), ("kokoro", "Kokoro (richer, uses more memory)")]))),
-                Row { name: t("Fish Audio account"), detail: Some(usage), ctl: button("web:speaking", "Manage", false) },
             ],
         },
+        fish_card(s, f, usage),
         Card {
             title: Some(t("Listening")),
             rows: vec![
@@ -792,6 +1033,56 @@ fn speaking(s: &Value, f: &Facts) -> Vec<Card> {
     ]
 }
 
+/// voice.ts's groovyVoiceCard: the Fish Audio key, the voice ID, the model and its test.
+/// `f.extra`: {"eleven": the ElevenLabs key is stored, "fishTest": "…" while testing or its error}.
+fn fish_card(s: &Value, f: &Facts, usage: String) -> Card {
+    let p = prefs(s);
+    let mut models: Vec<(Value, String)> = f.tts["fishModels"].as_array().into_iter().flatten().filter_map(Value::as_str).map(|m| (json!(m), m.to_string())).collect();
+    if models.is_empty() {
+        models.push((json!("s2-pro"), "s2-pro".into()));
+    }
+    if let Some(m) = p["fishModel"].as_str().filter(|m| !m.is_empty() && !models.iter().any(|(v, _)| v == m)) {
+        models.push((json!(m), m.to_string()));
+    }
+    let key = f.tts["fishKey"] == true;
+    let mut rows = vec![];
+    if let Some(note) = f.tts["fishNote"].as_str().filter(|n| !n.is_empty()) {
+        rows.push(Row { name: format!("⚠ {note}"), detail: None, ctl: Ctl::None });
+    }
+    rows.push(Row {
+        name: t("Fish Audio key"),
+        detail: Some(tf("Your own key, kept in the {store}. Fish Audio bills by text length; its terms apply.", &[("store", "Windows Credential Manager")])),
+        ctl: secret("fish-audio-api-key", key, "Fish Audio key"),
+    });
+    rows.push(row("Voice ID", Some("The model ID on the voice's page at fish.audio."), Ctl::Field { key: "/_flow/fishVoice".into(), value: p["fishVoice"].as_str().unwrap_or("").to_string(), hint: t("Voice ID from fish.audio"), secret: false, stored: false }));
+    rows.push(row("Model", None, choice(s, "/_flow/fishModel", models)));
+    let test = f.extra["fishTest"].as_str().filter(|x| !x.is_empty()).map(str::to_string);
+    let detail = if key { Some(tf("About £{gbp} this month ({chars} characters sent)", &[("gbp", &format!("{:.2}", f.tts["monthGbp"].as_f64().unwrap_or(0.0))), ("chars", &f.tts["monthChars"].as_u64().unwrap_or(0).to_string())])) } else { Some(usage) };
+    rows.push(Row { name: t("Test voice"), detail: test.or(detail), ctl: button("fish-test", "Test voice", false) });
+    Card { title: Some("Fish Audio".into()), rows }
+}
+
+/// flowsettings.ts's modelsControl: Parakeet's Download, its progress, Retry, and Remove (twice).
+/// `f.flow["models"]["parakeet"]`: {state: missing | downloading | failed | ready, fraction, error};
+/// `f.extra["removeModels"]`: Remove pressed once.
+pub fn parakeet_row(f: &Facts) -> Row {
+    let m = &f.flow["models"]["parakeet"];
+    let name = t("Parakeet, on your computer");
+    match m["state"].as_str() {
+        Some("ready") => Row {
+            name,
+            detail: Some(t("Speech model ready")),
+            ctl: if f.extra["removeModels"] == true { button("models-remove", "Remove the models", true) } else { Ctl::Button { id: "models-remove".into(), label: format!("✓ {}", t("Installed")), primary: false } },
+        },
+        Some("downloading") => {
+            let frac = m["fraction"].as_f64().unwrap_or(0.0).clamp(0.0, 1.0) as f32;
+            Row { name, detail: Some(tf("Downloading… {pct}%", &[("pct", &((frac * 100.0).round() as u32).to_string())])), ctl: Ctl::Meter { value: frac, label: format!("{} %", (frac * 100.0).round() as u32) } }
+        }
+        Some("failed") => Row { name, detail: m["error"].as_str().map(str::to_string), ctl: button("models-download", "Retry", true) },
+        _ => Row { name, detail: Some(t("Speech model not downloaded")), ctl: button("models-download", "Download", true) },
+    }
+}
+
 /// The speed's steps (the web's slider runs 0.5 to 2).
 pub const SPEEDS: [f64; 5] = [0.75, 1.0, 1.25, 1.5, 2.0];
 
@@ -800,16 +1091,11 @@ fn listening(s: &Value, f: &Facts) -> Vec<Card> {
     let ok = &f.ok;
     let mark = |good: bool, text: String| Row { name: format!("{} {text}", if good { "✓" } else { "✗" }), detail: None, ctl: Ctl::None };
     let mic = ok["mic"].as_str().filter(|m| !m.is_empty()).map(str::to_string).unwrap_or_else(|| t("the default microphone"));
-    let parakeet = f.flow["models"]["parakeet"]["state"] == "ready";
     let on = ok["on"] == true;
     let name = s["assistant"]["name"].as_str().unwrap_or("Groovy");
     let mut main = vec![
         row("Listen for « Hey Groovy »", Some("The microphone stays open; only what follows « Hey Groovy » goes further."), toggle(s, "/_flow/voice")),
-        Row {
-            name: t("Parakeet, on your computer"),
-            detail: Some(if parakeet { t("Speech model ready") } else { t("Speech model not downloaded") }),
-            ctl: if parakeet { Ctl::None } else { button("web:listening", "Download", true) },
-        },
+        parakeet_row(f),
     ];
     if name != "Groovy" && !name.is_empty() {
         main.push(Row { name: t("Also wake to his name"), detail: Some(tf("Say “{name}” or “Hey {name}” as well as « Hey Groovy ».", &[("name", name)])), ctl: toggle(s, "/wakeToName") });
@@ -1051,8 +1337,73 @@ fn brains(s: &Value, f: &Facts) -> Vec<Card> {
                 row("Commands", Some("« Hey Groovy »"), choice(s, "/assistant/jobBrains/commands", jobs_brains)),
             ],
         },
-        Card { title: Some(t("On this PC")), rows: vec![row("Local models", None, button("web:brains", n_("Open in the full Settings"), false))] },
+        local_models(s, f),
     ]
+}
+
+/// settings/main.ts's LOCAL: id, name, the settings' address key, the usual address.
+pub const LOCAL: [(&str, &str, &str, &str); 3] = [
+    ("ollama", "Ollama", "ollamaUrl", "http://127.0.0.1:11434"),
+    ("lmstudio", "LM Studio", "lmstudioUrl", "http://127.0.0.1:1234"),
+    ("custom", n_("OpenAI-compatible"), "customUrl", ""),
+];
+
+/// providers.ts's urlExposure, as the hint under an address (main.ts's exposureNotice).
+pub fn exposure_note(url: &str, with_key: bool) -> Option<String> {
+    let text = url.trim();
+    if text.is_empty() {
+        return Some(t("Nothing leaves your PC: the server runs on this computer."));
+    }
+    let parsed = reqwest::Url::parse(&if text.contains("://") { text.to_string() } else { format!("http://{text}") }).ok();
+    let Some(u) = parsed.filter(|u| matches!(u.scheme(), "http" | "https") && u.host_str().is_some_and(|h| !h.is_empty()) && u.username().is_empty() && u.password().is_none()) else {
+        return Some(t("Not a valid http:// or https:// address."));
+    };
+    Some(if crate::net::is_loopback_url(&u) {
+        t("Nothing leaves your PC: the server runs on this computer.")
+    } else if u.scheme() == "https" {
+        t("This address is another machine: what you ask is sent to it.")
+    } else if with_key {
+        t("Warning: the key would be sent unencrypted (http://) to another machine. Use https://, or a server on this computer.")
+    } else {
+        t("This address is another machine, over plain http: what you ask travels unencrypted.")
+    })
+}
+
+/// Brains → Local models (main.ts's localSection): each server connected (its address, Use in
+/// chat, Disconnect) or not (its address typed, Connect; the custom one's optional key).
+/// `f.extra["local"]`: {"<id>": {"url": typed, "status": "…", "busy": true}}, "customKey": stored.
+fn local_models(s: &Value, f: &Facts) -> Card {
+    let x = &f.extra["local"];
+    let mut rows = vec![Row { name: t("Chat with a model you run yourself: Ollama or LM Studio (leave the address empty for the usual one on this computer), or any server that speaks the OpenAI API, such as vLLM or llama.cpp. Once connected, pick it above the chat box."), detail: None, ctl: Ctl::None }];
+    let custom_key = f.extra["customKey"] == true;
+    for (id, name, field, usual) in LOCAL {
+        let name = if id == "custom" { t(name) } else { name.to_string() };
+        let url = s[field].as_str().unwrap_or("");
+        let st = &x[id];
+        if !url.is_empty() {
+            let in_use = s["chatProvider"] == id;
+            rows.push(Row {
+                name: format!("● {name}"),
+                detail: Some([Some(url.to_string()), exposure_note(url, id == "custom" && custom_key)].into_iter().flatten().collect::<Vec<_>>().join(" · ")),
+                ctl: if in_use { Ctl::Button { id: format!("local-use:{id}"), label: t("In use"), primary: false } } else { button(&format!("local-use:{id}"), "Use in chat", true) },
+            });
+            rows.push(Row { name: String::new(), detail: None, ctl: button(&format!("local-off:{id}"), "Disconnect", false) });
+            continue;
+        }
+        let typed = st["url"].as_str().unwrap_or("");
+        let status = st["status"].as_str().filter(|x| !x.is_empty()).map(str::to_string);
+        let note = exposure_note(if typed.is_empty() { usual } else { typed }, id == "custom" && custom_key);
+        rows.push(Row {
+            name,
+            detail: status.or(note),
+            ctl: Ctl::Field { key: format!("local-url:{id}"), value: typed.to_string(), hint: if usual.is_empty() { "https://llm.example.com".into() } else { usual.to_string() }, secret: false, stored: false },
+        });
+        if id == "custom" {
+            rows.push(Row { name: String::new(), detail: None, ctl: secret("local-key", custom_key, "API key (optional)") });
+        }
+        rows.push(Row { name: String::new(), detail: None, ctl: if st["busy"] == true { Ctl::Button { id: "local-busy".into(), label: t("Connecting…"), primary: false } } else { button(&format!("local-connect:{id}"), "Connect", true) } });
+    }
+    Card { title: Some(t("Local models")), rows }
 }
 
 // ── Permissions (settings/permissions.ts) ────────────────────────────────────
@@ -1161,8 +1512,79 @@ fn permissions(s: &Value, f: &Facts) -> Vec<Card> {
     }
     log.push(row("Clear the log", None, button("log-clear", if f.clear_log { "Click again to clear" } else { "Clear the log" }, f.clear_log)));
     cards.push(Card { title: Some(t("Activity log")), rows: log });
-    cards.push(Card { title: Some(t("Coding agents: allowed by skills")), rows: vec![row("Skills", None, button("web:permissions", n_("Open in the full Settings"), false))] });
+    cards.push(agents_allowed(&f.skills["list"]));
     cards
+}
+
+/// permissions.ts's PLAIN: an agent's tool in plain words.
+const PLAIN_TOOLS: [(&str, &str); 9] = [
+    ("Bash", n_("Run commands in a terminal")),
+    ("Read", n_("Read files")),
+    ("Write", n_("Create and change files")),
+    ("Edit", n_("Create and change files")),
+    ("MultiEdit", n_("Create and change files")),
+    ("Glob", n_("Look through files")),
+    ("Grep", n_("Look through files")),
+    ("WebFetch", n_("Open web pages")),
+    ("WebSearch", n_("Search the web")),
+];
+
+/// permissions.ts's plainTool: "Bash(npm test)" → "Run commands in a terminal: npm test".
+pub fn plain_tool(tool: &str) -> String {
+    let tool = tool.trim();
+    let (base, arg) = match tool.split_once('(') {
+        Some((b, rest)) if rest.ends_with(')') => (b, Some(&rest[..rest.len() - 1])),
+        Some(_) => return tool.to_string(),
+        None => (tool, None),
+    };
+    if !base.chars().all(|c| c.is_ascii_alphabetic()) || base.is_empty() {
+        return tool.to_string();
+    }
+    match PLAIN_TOOLS.iter().find(|(k, _)| *k == base) {
+        Some((_, plain)) => match arg {
+            Some(a) => format!("{}: {a}", t(plain)),
+            None => t(plain),
+        },
+        None => tool.to_string(),
+    }
+}
+
+/// permissions.ts's agentTools: each tool a skill lets coding agents use without asking, in
+/// plain words, sorted by the tool, with the skills that allow it. `list`: skills_list's views.
+pub fn agent_tools(list: &Value) -> Vec<(String, String, Vec<String>)> {
+    let mut by: std::collections::BTreeMap<String, Vec<String>> = Default::default();
+    for s in list.as_array().into_iter().flatten() {
+        let name = s["name"].as_str().unwrap_or("").to_string();
+        for tool in s["allowedTools"].as_array().into_iter().flatten().filter_map(Value::as_str) {
+            by.entry(tool.to_string()).or_default().push(name.clone());
+        }
+    }
+    by.into_iter().map(|(tool, names)| (plain_tool(&tool), tool, names)).collect()
+}
+
+/// Permissions → Coding agents: allowed by skills (the shown project's skills, as Skills reads them).
+fn agents_allowed(list: &Value) -> Card {
+    let mut rows = vec![row("Some skills let your coding agent (Claude Code, Codex…) do things without asking you. These are the agent's permissions, not Groovy's: to change them, edit or remove the skill.", None, Ctl::None)];
+    if list.is_null() {
+        rows.push(row("Loading…", None, Ctl::None));
+    } else {
+        let tools = agent_tools(list);
+        if tools.is_empty() {
+            rows.push(row("No skill in this project lets an agent skip asking.", None, Ctl::None));
+        }
+        for (plain, tool, names) in tools {
+            let mut detail = String::new();
+            if plain != tool {
+                detail.push_str(&tool);
+                detail.push_str(" · ");
+            }
+            detail.push_str(&t("Allowed without asking by:"));
+            detail.push(' ');
+            detail.push_str(&names.join(", "));
+            rows.push(Row { name: plain, detail: Some(detail), ctl: button("page:skills", "Skills", false) });
+        }
+    }
+    Card { title: Some(t("Coding agents: allowed by skills")), rows }
 }
 
 // ── Skills (hub/pages/skills.ts) ──────────────────────────────────────────────
@@ -1261,8 +1683,11 @@ fn from_github(k: &Value) -> Card {
 /// memory.ts's RETENTION (0: forever).
 pub const RETENTION: [u64; 5] = [7, 30, 90, 365, 0];
 
+/// memory.ts's KINDS.
+pub const MEMORY_KINDS: [(&str, &str); 4] = [("preference", n_("Preference")), ("fact", n_("Fact")), ("project", n_("Project")), ("task", n_("Task"))];
+
 /// AI → Memory: what he remembers and the chat history, each on or off, each cleared apart (twice).
-/// Adding and editing a memory, the folder and export open the web page.
+/// Adding and editing a memory (memory.ts's memoryRow behind each one's Edit), the notes folder, export.
 fn memory(s: &Value, f: &Facts) -> Vec<Card> {
     let m = &f.memory;
     let mut keep: Vec<(Value, String)> = RETENTION.iter().map(|d| (json!(d), if *d == 0 { t("Forever") } else { tf("{days} days", &[("days", &d.to_string())]) })).collect();
@@ -1275,12 +1700,37 @@ fn memory(s: &Value, f: &Facts) -> Vec<Card> {
     if let Some(msg) = m["message"].as_str().filter(|x| !x.is_empty()) {
         mem.push(Row { name: msg.to_string(), detail: None, ctl: Ctl::None });
     }
-    for e in m["memories"].as_array().into_iter().flatten().take(12) {
+    // Adding one (memory.ts's kind select, field and Remember: Enter adds it).
+    let add_kind = m["addKind"].as_str().unwrap_or("fact");
+    mem.push(row("Remember", None, Ctl::Choice { key: "mem:addkind".into(), options: MEMORY_KINDS.iter().map(|(k, l)| (json!(k), t(l))).collect(), at: MEMORY_KINDS.iter().position(|(k, _)| *k == add_kind).unwrap_or(1) }));
+    mem.push(Row { name: String::new(), detail: None, ctl: Ctl::Field { key: "mem:add".into(), value: String::new(), hint: t("e.g. I prefer TypeScript over JavaScript"), secret: false, stored: false } });
+    let list = m["memories"].as_array().cloned().unwrap_or_default();
+    if list.is_empty() {
+        mem.push(row("Nothing remembered yet.", None, Ctl::None));
+    }
+    let open = m["open"].as_i64();
+    for e in list.iter().take(40) {
+        let id = e["id"].as_i64().unwrap_or(0);
+        let kind = e["kind"].as_str().unwrap_or("fact");
         let text: String = e["content"].as_str().unwrap_or("").chars().take(160).collect();
-        mem.push(Row { name: text, detail: e["kind"].as_str().map(str::to_string), ctl: Ctl::None });
+        let pinned = e["pinned"] == true;
+        let kind_label = MEMORY_KINDS.iter().find(|(k, _)| *k == kind).map(|(_, l)| t(l)).unwrap_or_else(|| kind.to_string());
+        let detail = if pinned { format!("{kind_label} · {}", t("Pinned")) } else { kind_label };
+        let is_open = open == Some(id);
+        mem.push(Row { name: text, detail: Some(detail), ctl: Ctl::Button { id: format!("mem:open:{id}"), label: if is_open { t("Done") } else { t("Edit") }, primary: is_open } });
+        if is_open {
+            // memory.ts's memoryRow: the text, its kind, Pin and Delete (twice), each saved as changed.
+            mem.push(Row { name: String::new(), detail: None, ctl: Ctl::Field { key: format!("mem:text:{id}"), value: e["content"].as_str().unwrap_or("").to_string(), hint: String::new(), secret: false, stored: false } });
+            mem.push(Row { name: String::new(), detail: None, ctl: Ctl::Choice { key: format!("mem:kind:{id}"), options: MEMORY_KINDS.iter().map(|(k, l)| (json!(k), t(l))).collect(), at: MEMORY_KINDS.iter().position(|(k, _)| *k == kind).unwrap_or(1) } });
+            mem.push(Row { name: t("Pinned memories always go into the prompt first."), detail: None, ctl: Ctl::Button { id: format!("mem:pin:{id}"), label: if pinned { t("Pinned") } else { t("Pin") }, primary: pinned } });
+            let armed_del = m["delete"].as_i64() == Some(id);
+            mem.push(Row { name: String::new(), detail: None, ctl: Ctl::Button { id: format!("mem:del:{id}"), label: if armed_del { t("Click again to delete") } else { t("Delete") }, primary: armed_del } });
+        }
     }
     let armed = m["armed"].as_str();
-    mem.push(row("Every memory is a markdown note in this folder. Open it in Obsidian or any editor; [[links]] connect notes.", None, button("web:memory", "Open in the full Settings", false)));
+    mem.push(row("Every memory is a markdown note in this folder. Open it in Obsidian or any editor; [[links]] connect notes.", None, Ctl::None));
+    mem.push(row("Notes folder", None, Ctl::Field { key: "mem:dir".into(), value: m["dir"].as_str().unwrap_or("").to_string(), hint: t("Notes folder"), secret: false, stored: false }));
+    mem.push(row("Export everything", None, button("mem-export", "Export everything", false)));
     mem.push(row("Clear all memories", None, button("memory-clear", if armed == Some("memory") { "Click again: chats are kept" } else { "Clear all memories" }, armed == Some("memory"))));
     let mut chats = vec![
         row("Save conversations", None, toggle(s, "/assistant/historyEnabled")),
@@ -2156,7 +2606,7 @@ fn quick(s: &Value, f: &Facts) -> Vec<Card> {
         rows: vec![
             row("Sound", None, toggle(s, "/soundEnabled")),
             row("Island closes", None, choice(s, "/autoCloseInterval", closes)),
-            Row { name: t("AI"), detail: Some(f.ai_line.clone()), ctl: button("web:brains", "Change", false) },
+            Row { name: t("AI"), detail: Some(f.ai_line.clone()), ctl: button("page:brains", "Change", false) },
             Row { name: t("« Hey Groovy »"), detail: None, ctl: Ctl::Toggle { key: "wake".into(), on: f.wake_on } },
             Row { name: f.voice_line.clone(), detail: None, ctl: button("page:island", "All settings →", false) },
         ],
@@ -2352,6 +2802,12 @@ pub fn set(s: &mut Value, key: &str, v: Value) -> bool {
             s["assistant"]["brainOrder"] = json!(next);
         }
         "speed" => s["_flow"]["voiceSpeed"] = v,
+        // A shortcut's switch, or its recorded keys ("" for none): settings.shortcuts[id].
+        k if k.starts_with("sc:on:") => return set_shortcut(s, &k[6..], None, v.as_bool()),
+        k if k.starts_with("sc:keys:") => return set_shortcut(s, &k[8..], v.as_str(), Some(true)),
+        "sc-reset" => s["shortcuts"] = json!({}),
+        // voice.ts: the voice ID trimmed.
+        "/_flow/fishVoice" => s["_flow"]["fishVoice"] = json!(v.as_str().unwrap_or("").trim()),
         // voice.ts: the server trimmed; an empty room is "groovy".
         "/livekitUrl" => s["livekitUrl"] = json!(v.as_str().unwrap_or("").trim()),
         "/livekitRoom" => s["livekitRoom"] = json!(Some(v.as_str().unwrap_or("").trim()).filter(|r| !r.is_empty()).unwrap_or("groovy")),
@@ -2443,7 +2899,7 @@ mod tests {
         let ids: Vec<_> = nav_pages().map(|p| p.id).collect();
         assert_eq!(ids, ["wardrobe", "brains", "memory", "skills", "speaking", "listening", "dictation", "island", "accounts", "reminders", "browser", "permissions", "general", "system"]);
         let web = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../src/hub/nav.ts")).unwrap();
-        for p in nav_pages().chain(HIDDEN.iter().filter(|p| p.id != "quick")) {
+        for p in nav_pages().chain(HIDDEN.iter().filter(|p| p.id != "quick" && p.id != "shortcuts")) {
             assert!(web.contains(&format!("p(\"{}\"", p.id)) || web.contains(&format!("{{ id: \"{}\"", p.id)), "{} is a web page", p.id);
             assert!(web.contains(&format!("N_(\"{}\")", p.title)), "{}'s title is the web's", p.id);
         }
@@ -2462,7 +2918,12 @@ mod tests {
             assert!(!p.cards.is_empty(), "{id}");
         }
         assert!(page("notes", &s, &f).is_some(), "the Notetaker is native now");
-        assert!(page("speechsetup", &s, &f).is_none(), "Set up speech stays web");
+        assert!(page("speechsetup", &s, &f).is_some(), "Set up speech is native now");
+        // Stage 6: no native page has a button that opens the web Settings.
+        for id in NATIVE {
+            let p = format!("{:?}", page(id, &s, &f).unwrap());
+            assert!(!p.contains("id: \"web"), "{id} still opens the web Settings");
+        }
         // Dictation's tabs: each page reads its own state, none opens the web Settings.
         let x = Facts { extra: json!({
             "list": [{ "id": "a", "trigger": "sig", "text": "Best, Sam", "name": "Word", "style": "polished" }],
@@ -2899,6 +3360,147 @@ mod tests {
     }
 
     #[test]
+    fn shortcuts_are_recorded_as_the_web_records_them() {
+        // shortcuts.ts's recordPress, from Windows' virtual keys.
+        assert_eq!(record_press(0x11, true, false, false, false), Recorded::Pending, "Ctrl alone waits");
+        assert_eq!(record_press(0xA4, false, true, false, false), Recorded::Pending);
+        assert_eq!(record_press(0x1B, false, false, false, false), Recorded::Cancel);
+        assert_eq!(record_press(0x08, false, false, false, false), Recorded::Clear);
+        assert_eq!(record_press(0x2E, false, false, false, false), Recorded::Clear);
+        assert_eq!(record_press(0x4B, false, false, true, false), Recorded::NeedsModifier, "Shift alone isn't enough");
+        assert_eq!(record_press(0xAD, true, true, false, false), Recorded::Unsupported, "a media key");
+        assert_eq!(record_press(0x4B, true, true, false, false), Recorded::Keys("Ctrl+Alt+K".into()));
+        assert_eq!(record_press(0x20, true, false, true, true), Recorded::Keys("Ctrl+Shift+Super+Space".into()));
+        assert_eq!(record_press(0xBC, true, true, false, false), Recorded::Keys("Ctrl+Alt+Comma".into()));
+        assert_eq!(record_press(0x27, true, true, false, false), Recorded::Keys("Ctrl+Alt+Right".into()));
+        assert_eq!(record_press(0x7B, false, true, false, false), Recorded::Keys("Alt+F12".into()));
+        // Every recorded key parses in Rust (what shortcuts::apply registers).
+        for vk in (0x08..=0xDEu16).filter(|v| vk_name(*v).is_some()) {
+            if let Recorded::Keys(k) = record_press(vk, true, true, false, false) {
+                assert!(crate::shortcuts::parse(&k).is_some(), "{k} parses");
+            }
+        }
+        assert_eq!(display_keys("Ctrl+Alt+Right"), "Ctrl+Alt+→");
+        assert_eq!(display_keys("Ctrl+Alt+Comma"), "Ctrl+Alt+,");
+        assert_eq!(display_keys("Super+Space"), "Win+Space");
+        assert_eq!(display_keys(""), "—");
+        // The page: each ported action's switch and keys; a switch and a recording write settings.shortcuts.
+        let mut s = defaults();
+        let f = Facts { extra: json!({ "recording": "openChat" }), ..Default::default() };
+        let p = page("shortcuts", &s, &f).unwrap();
+        let rows: Vec<&Row> = p.cards.iter().flat_map(|c| &c.rows).collect();
+        let ported = crate::shortcuts::ACTIONS.iter().filter(|d| d.ported).count();
+        assert_eq!(rows.iter().filter(|r| matches!(&r.ctl, Ctl::Toggle { key, .. } if key.starts_with("sc:on:"))).count(), ported);
+        assert!(rows.iter().any(|r| matches!(&r.ctl, Ctl::Button { id, label, .. } if id == "sc:rec:openChat" && label == "Press keys…")));
+        assert!(rows.iter().any(|r| matches!(&r.ctl, Ctl::Button { id, label, .. } if id == "sc:rec:muteToggle" && label == "Ctrl+Alt+S")));
+        assert!(!rows.iter().any(|r| matches!(&r.ctl, Ctl::Button { id, .. } if id == "sc:rec:toggleIsland")), "off by default: no keys to press");
+        assert!(set(&mut s, "sc:on:toggleIsland", json!(true)));
+        assert_eq!(s["shortcuts"]["toggleIsland"], json!({ "keys": "Ctrl+Alt+N", "enabled": true }));
+        assert!(set(&mut s, "sc:keys:openChat", json!("Ctrl+Alt+K")));
+        // Ctrl+Alt+K is circleAsk's too: both are marked, as the web's duplicates.
+        let mut d = duplicate_shortcuts(&s);
+        d.sort();
+        assert_eq!(d, ["circleAsk", "openChat"]);
+        let p = format!("{:?}", page("shortcuts", &s, &Facts::default()).unwrap());
+        assert!(p.contains("Used twice"));
+        assert!(serde_json::from_value::<Settings>(s.clone()).is_ok(), "survives the settings' type");
+        assert!(set(&mut s, "sc-reset", json!(true)));
+        assert_eq!(s["shortcuts"], json!({}));
+        assert_eq!(sidebar_of("shortcuts"), "general");
+        assert!(format!("{:?}", page("general", &defaults(), &Facts::default()).unwrap()).contains("page:shortcuts"));
+    }
+
+    #[test]
+    fn the_hops_to_the_web_settings_are_native() {
+        let s = defaults();
+        // Speaking: the Fish Audio card (key masked, voice ID, model, test) and ElevenLabs' key.
+        let mut sp = defaults();
+        sp["_flow"]["voiceOutput"] = json!("elevenlabs");
+        sp["_flow"]["fishVoice"] = json!("abc");
+        let f = Facts { tts: json!({ "fishKey": true, "fishModels": ["s1", "s2-pro"], "monthGbp": 1.5, "monthChars": 300 }), extra: json!({ "eleven": true }), ..Default::default() };
+        let p = page("speaking", &sp, &f).unwrap();
+        let rows: Vec<&Row> = p.cards.iter().flat_map(|c| &c.rows).collect();
+        assert!(rows.iter().any(|r| matches!(&r.ctl, Ctl::Field { key, secret: true, stored: true, value, .. } if key == "secret:fish-audio-api-key" && value.is_empty())));
+        assert!(rows.iter().any(|r| matches!(&r.ctl, Ctl::Field { key, secret: true, stored: true, .. } if key == "secret:elevenlabs-api-key")));
+        assert!(rows.iter().any(|r| matches!(&r.ctl, Ctl::Field { key, value, secret: false, .. } if key == "/_flow/fishVoice" && value == "abc")));
+        assert!(rows.iter().any(|r| matches!(&r.ctl, Ctl::Choice { key, options, at } if key == "/_flow/fishModel" && options.len() == 2 && *at == 1)));
+        assert!(rows.iter().any(|r| r.name == "Test voice" && r.detail.as_deref() == Some("About £1.50 this month (300 characters sent)")));
+        let mut v = defaults();
+        assert!(set(&mut v, "/_flow/fishVoice", json!("  id42 ")));
+        assert_eq!(v["_flow"]["fishVoice"], "id42", "trimmed, as voice.ts");
+        // Listening: Parakeet's download, its progress, a failure's Retry, ✓ Installed then Remove.
+        let pk = |st: Value, extra: Value| parakeet_row(&Facts { flow: json!({ "models": { "parakeet": st } }), extra, ..Default::default() });
+        assert!(matches!(pk(json!({ "state": "missing" }), json!({})).ctl, Ctl::Button { ref id, .. } if id == "models-download"));
+        let r = pk(json!({ "state": "downloading", "fraction": 0.42 }), json!({}));
+        assert!(matches!(r.ctl, Ctl::Meter { value, .. } if (value - 0.42).abs() < 1e-6));
+        assert_eq!(r.detail.as_deref(), Some("Downloading… 42%"));
+        assert!(matches!(pk(json!({ "state": "failed", "error": "no net" }), json!({})).ctl, Ctl::Button { ref label, .. } if label == "Retry"));
+        assert!(matches!(pk(json!({ "state": "ready" }), json!({})).ctl, Ctl::Button { ref label, .. } if label == "✓ Installed"));
+        assert!(matches!(pk(json!({ "state": "ready" }), json!({ "removeModels": true })).ctl, Ctl::Button { ref label, primary: true, .. } if label == "Remove the models"));
+        // Brains → Local models: Connect for each; once connected, Use in chat and Disconnect.
+        let p = format!("{:?}", page("brains", &s, &Facts::default()).unwrap());
+        for id in ["ollama", "lmstudio", "custom"] {
+            assert!(p.contains(&format!("local-connect:{id}")) && p.contains(&format!("local-url:{id}")));
+        }
+        assert!(p.contains("secret:local-key"));
+        let mut c = defaults();
+        c["ollamaUrl"] = json!("http://127.0.0.1:11434");
+        c["chatProvider"] = json!("ollama");
+        let p = format!("{:?}", page("brains", &c, &Facts::default()).unwrap());
+        assert!(p.contains("local-off:ollama") && p.contains("label: \"In use\"") && !p.contains("local-connect:ollama"));
+        assert_eq!(exposure_note("", false).unwrap(), "Nothing leaves your PC: the server runs on this computer.");
+        assert_eq!(exposure_note("localhost:1234", false).unwrap(), "Nothing leaves your PC: the server runs on this computer.");
+        assert_eq!(exposure_note("https://llm.example.com", false).unwrap(), "This address is another machine: what you ask is sent to it.");
+        assert!(exposure_note("http://10.0.0.2:8000", true).unwrap().starts_with("Warning"));
+        assert_eq!(exposure_note("ftp://x", false).unwrap(), "Not a valid http:// or https:// address.");
+        // Permissions → what skills let coding agents do, in plain words (permissions.ts's agentTools).
+        assert_eq!(plain_tool("Bash(npm test)"), "Run commands in a terminal: npm test");
+        assert_eq!(plain_tool("Read"), "Read files");
+        assert_eq!(plain_tool("mcp__x"), "mcp__x");
+        let list = json!([{ "name": "deploy", "allowedTools": ["Bash(npm test)", "Read"] }, { "name": "docs", "allowedTools": ["Read"] }]);
+        let tools = agent_tools(&list);
+        assert_eq!(tools.len(), 2);
+        assert_eq!(tools[1], ("Read files".to_string(), "Read".to_string(), vec!["deploy".to_string(), "docs".to_string()]));
+        let f = Facts { skills: json!({ "list": list }), ..Default::default() };
+        let p = format!("{:?}", page("permissions", &s, &f).unwrap());
+        assert!(p.contains("Allowed without asking by: deploy, docs"));
+        let p = format!("{:?}", page("permissions", &s, &Facts { skills: json!({ "list": [] }), ..Default::default() }).unwrap());
+        assert!(p.contains("No skill in this project lets an agent skip asking."));
+        // Memory: add, and each memory's Edit opens its text, kind, Pin and Delete (twice).
+        let m = json!({ "memories": [{ "id": 7, "kind": "project", "content": "Groovy is Rust", "pinned": true }], "open": 7, "delete": 7, "dir": "C:/notes" });
+        let p = page("memory", &s, &Facts { memory: m, ..Default::default() }).unwrap();
+        let rows: Vec<&Row> = p.cards.iter().flat_map(|c| &c.rows).collect();
+        assert!(rows.iter().any(|r| matches!(&r.ctl, Ctl::Field { key, .. } if key == "mem:add")));
+        assert!(rows.iter().any(|r| r.name == "Groovy is Rust" && r.detail.as_deref() == Some("Project · Pinned")));
+        assert!(rows.iter().any(|r| matches!(&r.ctl, Ctl::Field { key, value, .. } if key == "mem:text:7" && value == "Groovy is Rust")));
+        assert!(rows.iter().any(|r| matches!(&r.ctl, Ctl::Choice { key, at: 2, .. } if key == "mem:kind:7")));
+        assert!(rows.iter().any(|r| matches!(&r.ctl, Ctl::Button { id, label, .. } if id == "mem:del:7" && label == "Click again to delete")));
+        assert!(rows.iter().any(|r| matches!(&r.ctl, Ctl::Field { key, value, .. } if key == "mem:dir" && value == "C:/notes")));
+        // Quick settings' AI goes to the native Brains.
+        assert!(format!("{:?}", page("quick", &s, &Facts::default()).unwrap()).contains("page:brains"));
+    }
+
+    #[test]
+    fn speech_is_set_up_natively() {
+        let mut s = defaults();
+        s["_flow"]["engine"] = json!("parakeet");
+        let f = Facts { flow: json!({ "mics": [{ "name": "USB mic" }], "models": { "parakeet": { "state": "missing" }, "downloadMb": 640 } }), extra: json!({ "level": 0.5, "pending": "voice" }), ..Default::default() };
+        let p = page("speechsetup", &s, &f).unwrap();
+        let rows: Vec<&Row> = p.cards.iter().flat_map(|c| &c.rows).collect();
+        assert_eq!(p.cards.len(), 3);
+        assert!(rows.iter().any(|r| matches!(&r.ctl, Ctl::Choice { key, options, .. } if key == "/_flow/mic" && options.len() == 2)));
+        assert!(rows.iter().any(|r| matches!(&r.ctl, Ctl::Meter { value, .. } if (*value - 0.5).abs() < 1e-6)));
+        assert!(rows.iter().any(|r| r.detail.as_deref() == Some("The most accurate, offline, 25 languages. Downloaded once (about 640 MB).")));
+        assert!(!rows.iter().any(|r| matches!(&r.ctl, Ctl::Button { id, .. } if id == "setup-done")), "no Done before a test heard something");
+        let f2 = Facts { extra: json!({ "heard": true, "pending": "voice", "test": "Heard: “hello”" }), ..f };
+        let p = page("speechsetup", &s, &f2).unwrap();
+        let rows: Vec<&Row> = p.cards.iter().flat_map(|c| &c.rows).collect();
+        assert!(rows.iter().any(|r| matches!(&r.ctl, Ctl::Button { id, label, .. } if id == "setup-done" && label == "Done: turn on « Hey Groovy »")));
+        assert!(rows.iter().any(|r| r.name == "Heard: “hello”"));
+        assert_eq!(sidebar_of("speechsetup"), "dictation");
+    }
+
+    #[test]
     fn every_word_is_in_all_ten_languages() {
         // The native pages use the web's strings (and extra.json's): each has its translations.
         let s = defaults();
@@ -2941,7 +3543,11 @@ mod tests {
                 || w.starts_with("Turn on any service")
                 || w.starts_with("Right ")
                 || w.starts_with("Your dictations will show here.")
-                || ["Ctrl + Win", "Whisper", "Parakeet"].contains(&w)
+                || ["Ctrl + Win", "Whisper", "Parakeet", "Ollama", "LM Studio", "s2-pro", "—"].contains(&w)
+                // Keys (Ctrl+Alt+N), warnings made of a translated line, templates checked below.
+                || w.contains('+')
+                || w.starts_with('⚠')
+                || w.starts_with("Your own key, kept in the ")
                 || ["Fish Audio", "DuckDuckGo", "Ivy", "Leo", "ElevenLabs", "Claude", "Gemini", "OpenAI", "OpenRouter", "Claude Code", "Codex", "Gemini (sign-in)"].contains(&w)
         };
         let mut missing = Vec::new();
@@ -2952,7 +3558,10 @@ mod tests {
                 }
             }
         }
-        for key in ["More for {name}", "in {n} min", "Tomorrow {time}", "Every {0} min", "in {h} h {m} min", "in {n} days", "overdue · {date}", "Right {0}", "Your dictations will show here. Hold {0} in any app and speak.", "Connect {name}", "{name} needs its key to show anything: paste it here.", "iCloud needs an app-specific password, not your Apple ID password: ", "how to make one", " (Sign-In and Security → App-Specific Passwords).", "Turn on any service: each one gets a tile on the island, in the order set in My island. Keys are stored in the {store}, never on disk."] {
+        for key in ["More for {name}", "in {n} min", "Tomorrow {time}", "Every {0} min", "in {h} h {m} min", "in {n} days", "overdue · {date}", "Right {0}", "Your dictations will show here. Hold {0} in any app and speak.", "Connect {name}", "{name} needs its key to show anything: paste it here.", "iCloud needs an app-specific password, not your Apple ID password: ", "how to make one", " (Sign-In and Security → App-Specific Passwords).", "Turn on any service: each one gets a tile on the island, in the order set in My island. Keys are stored in the {store}, never on disk.",
+            // Stage 6's pages.
+            "Your own key, kept in the {store}. Fish Audio bills by text length; its terms apply.", "About £{gbp} this month ({chars} characters sent)", "Downloading… {pct}%", "Heard: “{0}”", "Listening… {0}", "Types “{char}”",
+            "No models yet. Download one in {name} first.", "Saved to {path}", "The most accurate, offline, 25 languages. Downloaded once (about {0} MB)."] {
             for lang in crate::i18n::LANGUAGES.iter().filter(|l| **l != "en") {
                 if !crate::i18n::has(lang, key) {
                     missing.push(format!("{lang}: {key}"));

@@ -97,7 +97,8 @@ try {
   Remove-Item Env:GROOVY_SLEEP_TEST; Remove-Item Env:GROOVY_SETTINGS_DEMO -ErrorAction SilentlyContinue
   $on = Wait-Log "native island: on" 40
   Write-Host "native island on: $on"
-  foreach ($part in @("home", "chat", "approval", "island", "general", "sounds", "about", "speaking", "listening", "brains", "permissions", "skills", "memory", "system", "wardrobe", "accounts", "reminders", "browser", "dictation", "snippets", "styles", "notes", "insights", "pairing", "quick")) {
+  $parts = @("home", "chat", "approval", "island", "general", "sounds", "about", "speaking", "listening", "brains", "permissions", "skills", "memory", "system", "wardrobe", "accounts", "reminders", "browser", "dictation", "snippets", "styles", "notes", "insights", "shortcuts", "speechsetup", "fish audio", "local models", "memory edit", "agents by skills", "pairing", "quick", "quick-brains")
+  foreach ($part in $parts) {
     Stage "before $part"
     $seen = Wait-Log "native tour: $part" 40
     Stage "after $part"
@@ -159,6 +160,15 @@ try {
   $result = if ($seenLines.Count -eq 0) { "no WebView2 process started" } else { "$($seenLines.Count) WebView2 process(es) started" }
   $md = @("| Stage 6 prep: a native tour | |", "|---|---|", "| WebView2 during the tour | $result |", "| masked key | $secretRow |")
   foreach ($l in $seenLines) { $md += "| started | $l |" }
+  # Each part of the tour: whether a WebView2 process started while it ran (stage 6, items 1-4).
+  $md += ""
+  $md += "| part | WebView2 started |"
+  $md += "|---|---|"
+  foreach ($part in $parts) {
+    $n = @($seenLines | Where-Object { $_ -like "*during 'before $part'*" -or $_ -like "*during 'after $part'*" }).Count
+    $reached = (Count-Log "native tour: $part") -ge 1
+    $md += "| $part | $(if (-not $reached) { 'not reached' } elseif ($n -eq 0) { 'no' } else { "yes ($n)" }) |"
+  }
   foreach ($l in $why) { $md += "| Groovy's reason | $l |" }
   $md | Set-Content -Path (Join-Path $OutDir "stage6-tour.md") -Encoding utf8
   $md | ForEach-Object { Write-Host $_ }

@@ -1402,7 +1402,7 @@ pub fn show_hub(app: &AppHandle, page: Option<&str>) {
     // Rust UI stage 5: with the native island, Settings is native too (pages
     // not native yet open the web Settings from there).
     #[cfg(windows)]
-    if native_island::active() && page.is_none_or(|p| p != "speechsetup") {
+    if native_island::active() {
         let handle = app.clone();
         let page = page.map(str::to_string);
         let _ = app.run_on_main_thread(move || {

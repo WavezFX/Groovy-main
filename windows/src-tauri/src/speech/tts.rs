@@ -751,20 +751,30 @@ async fn preview(app: AppHandle, which: Offline, gender: String) -> Result<TtsAu
 /// Settings → Voice → Test voice: Fish Audio alone, so its own error shows.
 #[tauri::command]
 pub async fn fish_test(app: AppHandle) -> Result<TtsAudio, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let p = prefs(&app);
-        let key = crate::secrets::get(FISH_KEY).ok_or_else(|| t("Add your Fish Audio key first."))?;
-        if p.voice.is_empty() {
-            return Err(t("Add the voice ID first."));
-        }
-        let text = t("Hi, I'm Groovy. This is how I sound.");
-        let bytes = fish(&key, &p.voice, &p.model, &text, p.speed).map_err(|e| e.note())?;
-        record_usage(text.chars().count() as u64);
-        fish_state().lock().unwrap().note = None;
-        Ok(TtsAudio::from(Audio { mime: "audio/mpeg", bytes, provider: "fish" }))
-    })
-    .await
-    .map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || fish_test_audio(&app).map(TtsAudio::from)).await.map_err(|e| e.to_string())?
+}
+
+/// The test sentence from Fish Audio alone (blocking).
+fn fish_test_audio(app: &AppHandle) -> Result<Audio, String> {
+    let p = prefs(app);
+    let key = crate::secrets::get(FISH_KEY).ok_or_else(|| t("Add your Fish Audio key first."))?;
+    if p.voice.is_empty() {
+        return Err(t("Add the voice ID first."));
+    }
+    let text = t("Hi, I'm Groovy. This is how I sound.");
+    let bytes = fish(&key, &p.voice, &p.model, &text, p.speed).map_err(|e| e.note())?;
+    record_usage(text.chars().count() as u64);
+    fish_state().lock().unwrap().note = None;
+    Ok(Audio { mime: "audio/mpeg", bytes, provider: "fish" })
+}
+
+/// The native Settings' Test voice: fish_test's sentence, played here (the page has no audio of
+/// its own). Blocking; Err: why Fish Audio couldn't speak, as fish_test says it.
+pub fn fish_test_play(app: &AppHandle) -> Result<(), String> {
+    let audio = fish_test_audio(app)?;
+    let generation = SAY_GENERATION.load(std::sync::atomic::Ordering::SeqCst);
+    play(&audio, generation);
+    Ok(())
 }
 
 #[derive(Serialize)]
