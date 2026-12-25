@@ -561,6 +561,7 @@ jobs:
       - name: Speed bench, median and p95 per stage (report only)
         if: always()
         continue-on-error: true
+        timeout-minutes: 8
         shell: pwsh
         run: |
           cargo test --workspace speed_bench -- --ignored --nocapture 2>&1 | Select-String -Pattern '^\||speed bench' | ForEach-Object { $_.Line }

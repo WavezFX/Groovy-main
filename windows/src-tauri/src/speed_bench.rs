@@ -32,6 +32,15 @@ pub const MOCK_REST: Duration = Duration::from_millis(150);
 
 const RUNS: usize = 10;
 
+#[cfg(windows)]
+/// The whole bench stops adding rows after this (CI's step has its own limit).
+const BUDGET: Duration = Duration::from_secs(240);
+
+#[cfg(windows)]
+fn over(started: Instant) -> bool {
+    started.elapsed() > BUDGET
+}
+
 fn ms(at: Instant) -> f64 {
     at.elapsed().as_secs_f64() * 1000.0
 }
@@ -155,7 +164,7 @@ fn w_notepad() -> windows::core::PCWSTR {
 }
 
 #[cfg(windows)]
-fn tools_on_windows() {
+fn tools_on_windows(started: Instant) {
     // The browser list is found once a run; its first use is what a first search waits for.
     let at = Instant::now();
     let _ = crate::browser::installed();
@@ -172,6 +181,9 @@ fn tools_on_windows() {
     // Until Notepad's window is there: explorer.exe (as before) beside Groovy's way now.
     let notepad = crate::tools::best_app(&crate::tools::app_shortcuts(), "notepad").map(|(_, p)| p.clone());
     for _ in 0..3 {
+        if over(started) {
+            break;
+        }
         for stage in ["open app, explorer.exe (until its window)", "open app, Groovy's way (until its window)"] {
             let _ = std::process::Command::new("taskkill").args(["/IM", "notepad.exe", "/F"]).output();
             std::thread::sleep(Duration::from_millis(500));
@@ -182,7 +194,7 @@ fn tools_on_windows() {
             } else {
                 let _ = crate::tools::open_app("notepad");
             }
-            if target::wait_window(w_notepad(), Duration::from_secs(15)) {
+            if target::wait_window(w_notepad(), Duration::from_secs(8)) {
                 perf::record("tool", stage, ms(at));
             }
         }
@@ -198,15 +210,20 @@ fn tools_on_windows() {
                 ("type 1800 chars, SendInput batch", "l", crate::flow::os::send_text),
                 ("type 1800 chars, Groovy's way", "l", crate::pc::type_text),
             ];
-            for _ in 0..RUNS {
+            'typing: for _ in 0..RUNS {
                 for (stage, which, way) in ways {
+                    if over(started) {
+                        break 'typing;
+                    }
                     let text = if which == "s" { short } else { long.as_str() };
                     edit.clear();
                     let at = Instant::now();
                     let _ = way(text);
-                    if edit.wait_for(text.encode_utf16().count(), Duration::from_secs(30)) {
-                        perf::record("tool", stage, ms(at));
+                    if !edit.wait_for(text.encode_utf16().count(), Duration::from_secs(5)) {
+                        println!("speed bench: the typed text didn't all arrive in 5 s ({stage}); typing not timed further");
+                        break 'typing;
                     }
+                    perf::record("tool", stage, ms(at));
                     // The clipboard comes back 700 ms after a paste.
                     std::thread::sleep(Duration::from_millis(800));
                 }
@@ -215,6 +232,9 @@ fn tools_on_windows() {
         None => println!("speed bench: no window of its own in front, typing not timed"),
     }
     for _ in 0..RUNS {
+        if over(started) {
+            break;
+        }
         let at = Instant::now();
         let _ = crate::tools::search_files("groovy-speed-bench-none");
         perf::record("tool", "file search", ms(at));
@@ -318,6 +338,7 @@ mod target {
 #[test]
 #[ignore = "the speed bench: CI runs it on Windows with --ignored"]
 fn speed_bench() {
+    let started = Instant::now();
     let url = mock_brain();
     // The mock brain's own turn, through the shared client (connection kept).
     for _ in 0..RUNS {
@@ -328,7 +349,9 @@ fn speed_bench() {
     }
     decide_all(&url);
     #[cfg(windows)]
-    tools_on_windows();
+    tools_on_windows(started);
+    #[cfg(not(windows))]
+    let _ = started;
     // How long after the last word a command is handed on (the end-pointing wait).
     let hangover = crate::okgroovy::wake::Vad::default().hangover;
     perf::record("voice", "end of speech → handed on", (hangover * crate::okgroovy::wake::FRAME * 1000 / crate::speech::SAMPLE_RATE as usize) as f64);
