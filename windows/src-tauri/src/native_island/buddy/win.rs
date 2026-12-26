@@ -320,6 +320,9 @@ pub fn snapshot(snap: Snapshot) {
         if s.snap == snap {
             return;
         }
+        if s.snap.state != snap.state {
+            crate::log::line(format!("desktop Groovy: shows {} (was {}, frames {})", snap.state, s.snap.state, s.frames));
+        }
         s.snap = snap.clone();
         let t = now(s);
         if logic::agent_active(&snap.state) {

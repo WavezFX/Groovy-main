@@ -4,7 +4,8 @@
 # card, every native Settings page, a tile's menu, the phone's pairing code, the
 # quick settings; stage 6: the shortcuts, the tray, reminders, « look at the screen? »,
 # mail, a task card, the wake word's call, Shortcuts, Set up speech, local models,
-# memory editing; Groovy on the desktop out, poked, dizzy and home, each photographed
+# memory editing; Groovy on the desktop out, poked, dizzy and home, each photographed,
+# and the recap's share picture kept beside the shots
 # with groovy.exe's MB), while a watcher looks for WebView2 four times a second; the report
 # has a row per part saying whether a WebView2 process started during it.
 # It records whether any WebView2 process of Groovy's ever started, when, during
@@ -212,7 +213,7 @@ try {
   $md += "| Groovy on the desktop | window | memory |"
   $md += "|---|---|---|"
   $md += $desktopRows
-  if (Test-Path $log) { $md += @(Select-String -Path $log -Pattern "desktop Groovy:" | Select-Object -First 12 | ForEach-Object { "| log | $($_.Line) | |" }) }
+  if (Test-Path $log) { $md += @(Select-String -Path $log -Pattern "desktop Groovy:" | Select-Object -First 24 | ForEach-Object { "| log | $($_.Line) | |" }) }
   $md | Set-Content -Path (Join-Path $OutDir "stage6-tour.md") -Encoding utf8
   $md | ForEach-Object { Write-Host $_ }
   if (Test-Path $log) { Select-String -Path $log -Pattern "native tour|native settings: .* stored|native settings: typing in" | Select-Object -First 50 | ForEach-Object { "log: " + $_.Line } | Write-Host }

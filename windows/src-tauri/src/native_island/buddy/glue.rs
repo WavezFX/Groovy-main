@@ -88,6 +88,7 @@ fn on_input(app: &AppHandle, i: Input) {
     // Never back into his window from here: it may be mid-frame.
     match i {
         Input::Dizzy => {
+            crate::log::line("desktop Groovy: three pokes, dizzy".to_string());
             *DIZZY_UNTIL.lock().unwrap() = Some(Instant::now() + Duration::from_millis(3300));
             crate::native_island::sound::play(app, "dizzy");
             main(app, refresh);
