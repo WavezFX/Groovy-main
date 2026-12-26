@@ -265,10 +265,13 @@ mod target {
         pub fn open() -> Option<Edit> {
             unsafe {
                 let module = GetModuleHandleW(None).ok()?;
-                let style = WS_OVERLAPPEDWINDOW | WS_VISIBLE | WINDOW_STYLE((ES_MULTILINE | ES_AUTOVSCROLL) as u32);
+                // No system menu: Alt (or a stray key) can't start a menu's
+                // modal loop inside the pump (build 51862653533's bench hung).
+                let style = WS_POPUP | WS_BORDER | WS_VISIBLE | WINDOW_STYLE((ES_MULTILINE | ES_AUTOVSCROLL) as u32);
                 let hwnd = CreateWindowExW(WINDOW_EX_STYLE::default(), w!("EDIT"), w!(""), style, 50, 50, 700, 500, None, None, Some(module.into()), None).ok()?;
-                // A key press lets this process bring its window to the front.
-                let _ = crate::flow::os::send_keys(&[0x12]);
+                // Any input from this process lets it bring its window to the
+                // front: F24, which nothing reads.
+                let _ = crate::flow::os::send_keys(&[0x87]);
                 for _ in 0..20 {
                     let _ = SetForegroundWindow(hwnd);
                     pump();
@@ -348,8 +351,19 @@ fn speed_bench() {
         perf::record("mock brain", "done", done);
     }
     decide_all(&url);
+    // The tools run on a thread of their own (their window's thread too); the
+    // table is printed when they finish or the budget is spent, whichever is first.
     #[cfg(windows)]
-    tools_on_windows(started);
+    {
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            tools_on_windows(started);
+            let _ = tx.send(());
+        });
+        if rx.recv_timeout(BUDGET + Duration::from_secs(30)).is_err() {
+            println!("speed bench: the tools hadn't finished within the budget; the table has what was timed");
+        }
+    }
     #[cfg(not(windows))]
     let _ = started;
     // How long after the last word a command is handed on (the end-pointing wait).

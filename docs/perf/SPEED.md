@@ -9,11 +9,23 @@ The owner's brief (25 Dec 2026): how fast Groovy searches, types, acts on what i
 - **On CI:** the report-only step "Speed bench, median and p95 per stage" runs `speed_bench.rs` on Windows after the Rust tests (same build, nothing compiled again). It times ten fixed commands through the app's own code; where no real brain can be asked, a **mock brain** on the runner answers in Claude's streamed shape (first token after 250 ms, the rest 150 ms later), so the brain's own time is fixed and only Groovy's share changes. Tools are timed on the runner. Typing is timed until every character has arrived in a text box of the bench's own, and opening an app until its window is there. Each A/B row runs the old way and the new way one after the other in the same run.
 
 ## Before and after (Windows CI, median / p95 ms)
-Before: build 51802758475 (a8c2b73, only the measuring added). After: AFTER_BUILD.
+Before: build 51802758475 (a8c2b73, only the measuring added). After: the decide rows are from the same bench on Linux (the code is the same; the mock brain is the same); **the Windows tool rows after the changes are not measured yet**: build 51814154133 was cancelled at the job's 90-minute limit and build 51862653533's bench step hit its 8-minute limit, both while the bench's own text box was in a menu's modal loop (an Alt press it sent to bring itself to the front; fixed in the commit after, not yet built). The next `[build]` run's step prints the after column.
 
 | Stage | Before | After | What changed |
 |---|---|---|---|
-AFTER_ROWS
+| Typed request, intent, p95 over the ten commands | 401.7 (3 of 10 waited for a brain) | 0.0 (0 of 10) | 1 |
+| Typed "what time is it" / "what's the date" / "set a timer", to intent | ≈ 401 (a brain's turn; 250 + 150 ms mock) | ≈ 0.4 (fast path) | 1 |
+| Voice request, intent, the ten commands | 0.0 (0 of 10 to a brain) | 0.0 | already fast |
+| Fast path decision (voice / typed) | 0.1 / 0.4, p95 0.7 / 0.6 | 0.0 / 0.4, p95 0.5 / 0.5 | — |
+| Browser list before the first search or address | 2005 | not built yet (no PowerShell unless DuckDuckGo's package is there) | 2 |
+| Web search / open URL, the call | 1.9 / 1.3 | not built yet (now a thread, at once) | 3 |
+| Open app, the call | 9.1, p95 236.8 | not built yet; the A/B row times until Notepad's window, explorer.exe vs the Shell | 3 |
+| Type 17 / 1800 chars, the call only | 0.3 / 17.3 | not built yet; the A/B rows time until every character is in the box | 4 |
+| File search | 18.5, p95 81.2 | unchanged code | — |
+| Click (find by name) | 0.1 | unchanged code | — |
+| Voice turn with a brain, the pills asked first | up to 5,000 with the web island asleep (its 5 s wait) | 0 asked unless the web island is awake | 5 |
+| End of speech → handed on | 750 | 750 (kept: see below) | — |
+| Mock brain: first token / tool call complete | 251.3 / 401.3 | same (the brain's own time) | — |
 
 ## What changed
 1. **The typed chat's own fast path.** The voice path already did music, volume, the time, the date and timers with no brain (`okgroovy/basic.rs`); the typed chat did only `tools.rs` and music, so "what time is it", "what's the date" and "set a timer for 5 minutes" waited for a brain's whole turn. `chat::local_basic` now answers them on this PC (timers through `tools::handle`, so their permission still applies). Anything not recognised still goes to the brain.
@@ -31,4 +43,10 @@ AFTER_ROWS
 
 ## RAM
 Idle, peak and cloud-call numbers come from the same builds' own steps; nothing loaded at idle was added (the samples kept for the log are at most 512 small entries).
-AFTER_RAM
+| | Before (51802758475) | After (51862653533) | Gate |
+|---|---|---|---|
+| Idle total | 18.1 / 21.3 MB | 16.3 / 21.8 MB | 125 |
+| Cloud call | 71.4 MB | 47.4 MB | 135 |
+| Peak (Groovy's meter / Windows' counters) | 198.5 / 202.1 MB | 214.2 / 213.8 MB | 300 |
+
+The after build also holds the Rust UI branch's newer work (merged), so the differences are not all this branch's. Both builds' peak step failed the same check, "two looks at the screen in call N: I can't see your screen during Game Mode", in the baseline too, which changed nothing but logging: the runner reported a full-screen app at that moment; not caused by this work.
