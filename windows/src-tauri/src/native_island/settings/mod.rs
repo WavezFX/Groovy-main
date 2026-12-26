@@ -1949,6 +1949,19 @@ mod os {
         ev("voice-wake", serde_json::json!({ "text": null, "cancelled": true }), 600, "wake: cancelled");
         main(Box::new(|_| crate::native_island::chat::close()));
         wait(500);
+        // Stage 6, item 2: Groovy on the desktop, native: out with the shortcut, a poke,
+        // three pokes (dizzy), home with the shortcut. Each part waits 1.5 s for the shot.
+        ev("shortcut", serde_json::json!("desktopToggle"), 3000, "desktop: out");
+        wait(1500);
+        main(Box::new(|_| crate::native_island::buddy::win::ci_poke(1)));
+        wait(900);
+        say("desktop: poke");
+        wait(1500);
+        main(Box::new(|_| crate::native_island::buddy::win::ci_poke(3)));
+        wait(1200);
+        say("desktop: dizzy");
+        wait(4000);
+        ev("shortcut", serde_json::json!("desktopToggle"), 2500, "desktop: home");
         ev("open-wardrobe", serde_json::Value::Null, 2500, "open-wardrobe");
         // The home's System, Reminders and Clipboard tiles open their native pages.
         ev("island-open-view", serde_json::json!("clipboard"), 2500, "clipboard card");

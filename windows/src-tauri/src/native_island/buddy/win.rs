@@ -505,6 +505,14 @@ fn over_body(p: (f32, f32)) -> bool {
     ((p.0 - half).powi(2) + (p.1 - half).powi(2)).sqrt() <= PANEL_SIZE * 0.24
 }
 
+/// CI (the native tour): `n` pokes at once, as clicks on him would.
+#[cfg(feature = "ci")]
+pub fn ci_poke(n: usize) {
+    for _ in 0..n {
+        with(poke);
+    }
+}
+
 fn poke(s: &mut State) {
     let t = now(s);
     s.last_agent_active = t;
