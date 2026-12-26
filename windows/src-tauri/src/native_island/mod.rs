@@ -11,6 +11,7 @@
 // the pill comes back (`Handoff`). Events that ask for the user open it the
 // same way, and are delivered once its page has drawn.
 
+pub mod buddy;
 pub mod call;
 pub mod chat;
 pub mod draw;
@@ -287,6 +288,8 @@ pub fn start(app: &AppHandle) -> bool {
     let handle = app.clone();
     app.listen_any("hook", move |event| {
         let Ok(payload) = serde_json::from_str::<serde_json::Value>(event.payload()) else { return };
+        // Claude's plan numbers ride on the status line (« Hey Groovy »'s service info).
+        voiceask::note_hook(&payload);
         let h = handle.clone();
         let _ = handle.run_on_main_thread(move || {
             if win::hook(&payload) {
@@ -305,6 +308,8 @@ pub fn start(app: &AppHandle) -> bool {
     sheet::start(app);
     // Stage 6: reminders, « look at the screen? », mail, the shortcuts, the tray.
     events::start(app);
+    // Stage 6: Groovy on the desktop is native too (buddy/).
+    buddy::glue::start(app);
     crate::log::line(format!("native island: on, {} minis (no WebView2 until it is opened)", win::minis()));
     true
 }

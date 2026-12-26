@@ -129,13 +129,66 @@ pub fn pills(main: &str, active: &[String], input: &Value) -> (String, Option<(S
     (json!({ "done": done, "failed": failed, "now": describe(&main, &active) }).to_string(), changed)
 }
 
+/// core/plan.ts's parseClaudeWindow: `used_percentage` 0–200 (shown at most 100) and
+/// `resets_at` in epoch seconds (a date over 400 days away is not one).
+fn claude_window(w: &Value, now_ms: f64) -> Option<f64> {
+    let pct = w.get("used_percentage")?.as_f64()?;
+    let epoch = w.get("resets_at")?.as_f64()?;
+    if !(0.0..=200.0).contains(&pct) || epoch <= 0.0 || epoch * 1000.0 > now_ms + 400.0 * 86_400_000.0 {
+        return None;
+    }
+    Some(pct.min(100.0))
+}
+
+/// okgroovy.ts's plan(): Claude's numbers from a status line's `rate_limits`, or None.
+pub fn claude_plan(rate_limits: &Value, now_ms: f64) -> Option<Value> {
+    let five = claude_window(&rate_limits["five_hour"], now_ms);
+    let week = claude_window(&rate_limits["seven_day"], now_ms);
+    if five.is_none() && week.is_none() {
+        return None;
+    }
+    Some(json!({ "fiveHourPercent": five, "weekPercent": week }))
+}
+
+/// okgroovy.ts's plan() over core/plan.ts's parseCodexPlan: `account/rateLimits/read`'s
+/// windows sorted by length (a day or less is the 5-hour one, anything else the week).
+pub fn codex_plan(result: &Value) -> Option<Value> {
+    let limits = result.get("rateLimits")?.as_object()?;
+    let (mut five, mut week) = (None, None);
+    for key in ["primary", "secondary"] {
+        let w = &limits.get(key).cloned().unwrap_or_default();
+        let (Some(pct), Some(_)) = (w["usedPercent"].as_f64(), w["resetsAt"].as_f64()) else { continue };
+        let pct = pct.clamp(0.0, 100.0);
+        if w["windowDurationMins"].as_u64().is_some_and(|m| m <= 24 * 60) {
+            five = Some(pct);
+        } else {
+            week = Some(pct);
+        }
+    }
+    Some(json!({ "fiveHourPercent": five, "weekPercent": week }))
+}
+
+/// The last Claude numbers a status line brought (the relay's StatusLine hook).
+static CLAUDE_PLAN: std::sync::Mutex<Option<Value>> = std::sync::Mutex::new(None);
+
+/// A hook event: keeps Claude's plan numbers when it is a status line (hooks.ts).
+pub fn note_hook(payload: &Value) {
+    if payload["hook_event_name"].as_str() != Some("StatusLine") {
+        return;
+    }
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_millis() as f64);
+    if let Some(p) = claude_plan(&payload["rate_limits"], now) {
+        *CLAUDE_PLAN.lock().unwrap() = Some(p);
+    }
+}
+
 /// okgroovy.ts's info(): the sessions and each service's card (title, what it is, its items).
 /// `tasks`: [{name, state, line}]; `services`: [(name, the overview card's rows as (label, detail))].
-pub fn info(tasks: &[Value], spotify: Value, services: &[(String, Vec<(String, String)>)]) -> String {
+pub fn info(tasks: &[Value], claude: Value, codex: Value, spotify: Value, services: &[(String, Vec<(String, String)>)]) -> String {
     json!({
         "sessions": tasks.iter().map(|t| json!({ "pill": t["name"], "state": t["state"], "doing": if t["line"].as_str().unwrap_or("").is_empty() { Value::Null } else { t["line"].clone() } })).collect::<Vec<_>>(),
-        "claudePlan": null,
-        "codexPlan": null,
+        "claudePlan": claude,
+        "codexPlan": codex,
         "spotify": spotify,
         "services": services.iter().map(|(n, items)| json!({ "service": n, "items": items.iter().map(|(l, d)| json!({ "label": l, "detail": d })).collect::<Vec<_>>() })).collect::<Vec<_>>(),
     })
@@ -180,8 +233,30 @@ pub fn answer(app: &tauri::AppHandle, kind: &str, input: &Value) -> String {
         let items = cards.iter().flat_map(|c| &c.rows).filter(|r| matches!(r.ctl, crate::native_island::settings::model::Ctl::None)).map(|r| (r.name.clone(), r.detail.clone().unwrap_or_default())).collect();
         services.push((nm, items));
     }
-    crate::log::line("native voice: service info");
-    info(&tasks, spotify, &services)
+    let claude = CLAUDE_PLAN.lock().unwrap().clone().unwrap_or(Value::Null);
+    // Codex is asked now (blocking, this is a worker thread); None when it isn't installed or signed in.
+    let codex = crate::codex_plan::read().as_ref().and_then(codex_plan).unwrap_or(Value::Null);
+    crate::log::line(format!("native voice: service info (Claude plan: {}, Codex plan: {})", !claude.is_null(), !codex.is_null()));
+    info(&tasks, claude, codex, spotify, &services)
+}
+
+#[cfg(test)]
+mod plan_tests {
+    use super::*;
+
+    #[test]
+    fn claude_and_codex_plan_numbers_as_okgroovy_gives_them() {
+        let now = 1_800_000_000_000.0;
+        let p = claude_plan(&json!({ "five_hour": { "used_percentage": 42.5, "resets_at": 1_800_003_600 }, "seven_day": { "used_percentage": 150, "resets_at": 1_800_100_000 } }), now).unwrap();
+        assert_eq!(p, json!({ "fiveHourPercent": 42.5, "weekPercent": 100.0 }));
+        assert!(claude_plan(&json!({ "five_hour": { "used_percentage": 300, "resets_at": 1 } }), now).is_none());
+        // Milliseconds in disguise are no date.
+        assert!(claude_plan(&json!({ "five_hour": { "used_percentage": 3, "resets_at": 1_800_003_600_000.0 } }), now).is_none());
+        let c = codex_plan(&json!({ "rateLimits": { "primary": { "usedPercent": 12, "resetsAt": 5, "windowDurationMins": 300 }, "secondary": { "usedPercent": 70, "resetsAt": 9, "windowDurationMins": 10080 } } })).unwrap();
+        assert_eq!(c, json!({ "fiveHourPercent": 12.0, "weekPercent": 70.0 }));
+        assert!(codex_plan(&json!({})).is_none());
+        note_hook(&json!({ "hook_event_name": "StatusLine", "rate_limits": { "five_hour": { "used_percentage": 1, "resets_at": 1_900_000_000 } } }));
+    }
 }
 
 #[cfg(test)]
@@ -212,7 +287,7 @@ mod tests {
 
     #[test]
     fn info_is_what_the_ai_reads() {
-        let i: Value = serde_json::from_str(&info(&[json!({ "name": "Codex", "state": "running", "line": "" })], Value::Null, &[("GitHub".into(), vec![("Total stars".into(), "5".into())])])).unwrap();
+        let i: Value = serde_json::from_str(&info(&[json!({ "name": "Codex", "state": "running", "line": "" })], Value::Null, Value::Null, Value::Null, &[("GitHub".into(), vec![("Total stars".into(), "5".into())])])).unwrap();
         assert_eq!(i["sessions"][0]["doing"], Value::Null);
         assert_eq!(i["services"][0]["items"][0]["detail"], "5");
     }

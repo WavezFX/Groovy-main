@@ -12,11 +12,15 @@ pub mod cards;
 #[cfg_attr(not(windows), allow(dead_code))]
 pub mod model;
 #[cfg_attr(not(windows), allow(dead_code))]
+pub mod share;
+#[cfg(windows)]
+mod share_os;
+#[cfg_attr(not(windows), allow(dead_code))]
 pub mod view;
 #[cfg(windows)]
 pub mod win;
 #[cfg(windows)]
-mod cards_os;
+pub(crate) mod cards_os;
 #[cfg(windows)]
 pub use cards_os::set as card_on;
 
@@ -1949,6 +1953,19 @@ mod os {
         ev("voice-wake", serde_json::json!({ "text": null, "cancelled": true }), 600, "wake: cancelled");
         main(Box::new(|_| crate::native_island::chat::close()));
         wait(500);
+        // Stage 6, item 2: Groovy on the desktop, native: out with the shortcut, a poke,
+        // three pokes (dizzy), home with the shortcut. Each part waits 1.5 s for the shot.
+        ev("shortcut", serde_json::json!("desktopToggle"), 3000, "desktop: out");
+        wait(1500);
+        main(Box::new(|_| crate::native_island::buddy::win::ci_poke(1)));
+        wait(900);
+        say("desktop: poke");
+        wait(1500);
+        main(Box::new(|_| crate::native_island::buddy::win::ci_poke(3)));
+        wait(1200);
+        say("desktop: dizzy");
+        wait(4000);
+        ev("shortcut", serde_json::json!("desktopToggle"), 2500, "desktop: home");
         ev("open-wardrobe", serde_json::Value::Null, 2500, "open-wardrobe");
         // The home's System, Reminders and Clipboard tiles open their native pages.
         ev("island-open-view", serde_json::json!("clipboard"), 2500, "clipboard card");
@@ -1966,6 +1983,9 @@ mod os {
         wait(2000);
         say("service card");
         ev("tray", serde_json::json!("recap"), 2500, "recap");
+        // Stage 6, item 4: the share picture, drawn natively (last week's, or a made-up one).
+        let shared = super::share_os::save(app).or_else(|_| super::share_os::save_sample(app));
+        say(&format!("recap share: {}", shared.unwrap_or_else(|e| format!("not saved ({e})"))));
         main(Box::new(|a| {
             on_act(a, Act::Go("music"));
             on_act(a, Act::Press("card:mu:favonly".into()));

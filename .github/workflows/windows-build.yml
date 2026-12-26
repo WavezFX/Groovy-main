@@ -70,8 +70,11 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 90
     # Only to replace the assets of the "Groovy latest build" release at the end.
+    # actions: read, to fetch the CI exe that the rust-tests job builds beside
+    # this one, and to read that job's result before publishing.
     permissions:
       contents: write
+      actions: read
     # One full build per branch at a time; a newer one replaces a running one.
     concurrency:
       group: windows-build-${{ github.ref }}
@@ -90,8 +93,8 @@ jobs:
         with:
           node-version: 24
 
-      # Restored here and saved at the end even when a later step fails, so a
-      # red run doesn't throw away a 20-minute compile.
+      # Restored here; saved by the rust-tests job (once per key, even when a
+      # later step fails, so a red run doesn't throw away a 20-minute compile).
       - name: Restore the cargo cache
         id: cargo-cache
         uses: actions/cache/restore@v6
@@ -105,7 +108,10 @@ jobs:
             windows/target
           # Bump the version when a C/C++ build setting changes (v3: static CRT
           # for whisper.cpp): build scripts don't rerun for it, cached objects would.
-          key: windows-build-cargo-v3-${{ hashFiles('windows/Cargo.lock') }}-${{ github.sha }}
+          # One entry per Cargo.lock and set of Cargo.toml files (not per commit):
+          # the rust-tests job saves it once, every later run hits it and saves
+          # nothing (a 7 GB save took 6 to 10 minutes of every run before).
+          key: windows-build-cargo-v3-${{ hashFiles('windows/Cargo.lock', 'windows/Cargo.toml', 'windows/src-tauri/Cargo.toml', 'windows/hook/Cargo.toml', 'windows/vendor/sherpa-onnx-sys/Cargo.toml') }}
           restore-keys: |
             windows-build-cargo-v3-${{ hashFiles('windows/Cargo.lock') }}-
             windows-build-cargo-v3-
@@ -193,17 +199,34 @@ jobs:
       # cargo feature, `ci`, that is off in everything shipped. It is built into
       # a separate exe, here, for the corner, frame-time, realistic-idle and
       # peak steps; the shipped exe is checked not to contain any of it.
-      - name: Build the CI exe (ci feature) and check the shipped exe has none of it
+      # The CI exe is built by the rust-tests job, beside this one, while this
+      # job packs and smoke tests (one fat-LTO link each, 7 to 9 minutes, no
+      # longer one after the other). Here it is fetched once its artifact is up.
+      - name: Fetch the CI exe (ci feature) and check the shipped exe has none of it
         shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN: ${{ github.run_id }}
         run: |
           $has = { param($path, $text) [Text.Encoding]::Latin1.GetString([IO.File]::ReadAllBytes((Resolve-Path $path))).Contains($text) }
           $switches = "GROOVY_WORK_TEST", "GROOVY_PEAK_TEST", "GROOVY_SMOKE_VIEW", "GROOVY_SLEEP_TEST", "GROOVY_HUB_IDLE_SECS", "GROOVY_MARKS_TEST", "GROOVY_CHAT_DEMO"
           foreach ($v in $switches) { if (& $has release/groovy.exe $v) { throw "the shipped groovy.exe reads $v" } }
-          npx tauri build --no-bundle --features ci
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $t0 = Get-Date
+          $ready = $false
+          while (-not $ready -and ((Get-Date) - $t0).TotalMinutes -lt 45) {
+            $names = gh api "repos/$env:REPO/actions/runs/$env:RUN/artifacts" --jq ".artifacts[].name" 2>$null
+            if ($names -contains "ci-exe") { $ready = $true; break }
+            $job = gh api "repos/$env:REPO/actions/runs/$env:RUN/jobs" --jq '.jobs[] | select(.name == "rust-tests") | .status + " " + (.conclusion // "")' 2>$null
+            if ($job -like "completed*") { throw "the rust-tests job ended ($job) without the CI exe" }
+            Start-Sleep -Seconds 15
+          }
+          if (-not $ready) { throw "the CI exe wasn't up after 45 minutes" }
+          "CI exe up after $([math]::Round(((Get-Date) - $t0).TotalMinutes, 1)) min of waiting"
           New-Item -ItemType Directory -Force release/test | Out-Null
-          Copy-Item target/release/groovy.exe release/test/groovy.exe
-          Copy-Item target/release/groovy-hook.exe release/test/groovy-hook.exe -ErrorAction SilentlyContinue
+          gh run download $env:RUN -R $env:REPO -n ci-exe -D release/test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-ChildItem release/test | Format-Table Name, Length
           foreach ($v in $switches) { if (-not (& $has release/test/groovy.exe $v)) { throw "the CI exe was built without $v" } }
           "shipped exe: none of the switches; CI exe: all of them"
 
@@ -368,7 +391,8 @@ jobs:
       - name: Lighter WebView2 flags, each measured
         continue-on-error: true
         shell: pwsh
-        run: ./scripts/flag-matrix.ps1 -Exe release/test/groovy.exe
+        # One run per flag (two took 10 minutes); report only, as before.
+        run: ./scripts/flag-matrix.ps1 -Exe release/test/groovy.exe -Runs 1
 
       - name: Smooth island (frame times F, E, detail, quick settings, wardrobe)
         shell: pwsh
@@ -549,6 +573,154 @@ jobs:
           retention-days: 3
           if-no-files-found: ignore
 
+      # The one download place (round 3G item 9): a green full build replaces
+      # the assets of the pre-release "Groovy latest build" (tag latest-build).
+      # Needs contents: write, so it is the only job-level grant, and it runs
+      # only for this repo's own push, dispatch and nightly runs.
+      # A build of the planning branch is for its numbers only: it never
+      # replaces the owner's download.
+      # The Rust tests, the voices and the Skills CLI run in the rust-tests job:
+      # nothing is published unless it is green too.
+      - name: The rust-tests job is green
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN: ${{ github.run_id }}
+        run: |
+          $t0 = Get-Date
+          do {
+            $job = gh api "repos/$env:REPO/actions/runs/$env:RUN/jobs" --jq '.jobs[] | select(.name == "rust-tests") | .status + " " + (.conclusion // "")' 2>$null
+            if ($job -like "completed*") { break }
+            Start-Sleep -Seconds 15
+          } while (((Get-Date) - $t0).TotalMinutes -lt 30)
+          "rust-tests: $job"
+          if ($job -ne "completed success") { throw "the rust-tests job isn't green ($job)" }
+
+      - name: Publish to "Groovy latest build"
+        if: success() && github.ref_name != 'fable-plan'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ needs.gate.outputs.ref }}
+        run: |
+          $v = "${{ steps.pack.outputs.version }}"
+          $tag = "latest-build"
+          # GitHub's API sometimes answers 500 for a moment (build 197: replacing an asset):
+          # each call that must succeed is tried up to 4 times.
+          function Retry([scriptblock] $call) {
+            for ($i = 1; $i -le 4; $i++) {
+              & $call
+              if ($LASTEXITCODE -eq 0) { return }
+              if ($i -lt 4) { Write-Host "retrying in $(5 * $i) s"; Start-Sleep -Seconds (5 * $i) }
+            }
+            exit $LASTEXITCODE
+          }
+          $stage = "release/latest"
+          Remove-Item $stage -Recurse -Force -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory $stage | Out-Null
+          Copy-Item "release/Groovy-AI-$v-Windows-Setup.exe" $stage
+          Copy-Item "release/Groovy-AI-$v-Windows.msi" $stage
+          Compress-Archive -Path release/groovy.exe, release/groovy-hook.exe, release/LICENSE, release/NOTICE, release/THIRD_PARTY_NOTICES.md, release/MODELS.md -DestinationPath "$stage/Groovy-AI-$v-Windows-Portable.zip"
+          Get-ChildItem $stage -File | ForEach-Object {
+            "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower())  $($_.Name)"
+          } | Set-Content "$stage/SHA256SUMS.txt"
+          $short = $env:SHA.Substring(0, 7)
+          $notes = "The last green full build: version $v, commit $short, built $((Get-Date).ToUniversalTime().ToString('yyyy-MM-dd HH:mm')) UTC. Setup.exe is the installer, the Portable zip runs without installing, the MSI is the other installer. This page is replaced by every green full build."
+          gh release view $tag -R $env:REPO 2>$null | Out-Null
+          if ($LASTEXITCODE -ne 0) {
+            Retry { gh release create $tag -R $env:REPO --prerelease --title "Groovy latest build" --notes $notes --target $env:SHA }
+          } else {
+            Retry { gh release edit $tag -R $env:REPO --prerelease --title "Groovy latest build" --notes $notes }
+            # The tag moves to the commit that was built. GitHub sometimes refuses
+            # this to the workflow's token (build 198: HTTP 403); the notes name
+            # the commit anyway, so the files are still uploaded.
+            gh api -X PATCH "repos/$env:REPO/git/refs/tags/$tag" -f sha=$env:SHA -F force=true | Out-Null
+            if ($LASTEXITCODE -ne 0) { Write-Host "::warning::the latest-build tag couldn't move to $short; the release notes name the commit built" }
+          }
+          # Assets from an earlier version's names go; same names are replaced.
+          $keep = (Get-ChildItem $stage -File).Name
+          foreach ($a in (gh release view $tag -R $env:REPO --json assets --jq ".assets[].name")) {
+            if ($keep -notcontains $a) { gh release delete-asset $tag $a -R $env:REPO -y }
+          }
+          Retry { gh release upload $tag (Get-ChildItem $stage -File).FullName -R $env:REPO --clobber }
+
+  # Beside the build job, on its own runner (CI time, stage 6): the CI exe
+  # first (the build job waits for its artifact while it packs and smoke
+  # tests), then the Rust tests, the voices and the Skills CLI, then the one
+  # cargo cache save per Cargo.lock. The build job publishes only if this is green.
+  rust-tests:
+    name: rust-tests
+    needs: gate
+    if: needs.gate.outputs.build == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    concurrency:
+      group: windows-rust-tests-${{ github.ref }}
+      cancel-in-progress: true
+    defaults:
+      run:
+        working-directory: windows
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.gate.outputs.ref }}
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: Restore the cargo cache
+        id: cargo-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            windows/target
+          key: windows-build-cargo-v3-${{ hashFiles('windows/Cargo.lock', 'windows/Cargo.toml', 'windows/src-tauri/Cargo.toml', 'windows/hook/Cargo.toml', 'windows/vendor/sherpa-onnx-sys/Cargo.toml') }}
+          restore-keys: |
+            windows-build-cargo-v3-${{ hashFiles('windows/Cargo.lock') }}-
+            windows-build-cargo-v3-
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
+      # Rounds 3F item 2 and 3G item 6: everything CI steers by environment
+      # variable is the cargo feature `ci`, off in everything shipped; this exe
+      # has it, and the build job checks the shipped one hasn't.
+      - name: Build the CI exe (ci feature)
+        shell: pwsh
+        run: |
+          cargo build --release -p groovy-hook
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npx tauri build --no-bundle --features ci
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory -Force ci-exe | Out-Null
+          Copy-Item target/release/groovy.exe, target/release/groovy-hook.exe ci-exe/
+
+      - name: Upload the CI exe (for the build job)
+        uses: actions/upload-artifact@v7
+        with:
+          name: ci-exe
+          path: windows/ci-exe/
+          retention-days: 1
+          compression-level: 1
+
+      - name: Restore the downloaded models
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/AppData/Local/Groovy/Models
+            ~/AppData/Local/Groovy/runtime
+          key: windows-models-v3
+
       - name: Rust tests
         shell: pwsh
         run: |
@@ -615,65 +787,20 @@ jobs:
             windows/skills-cli-test.txt
           retention-days: 3
 
-      # The one download place (round 3G item 9): a green full build replaces
-      # the assets of the pre-release "Groovy latest build" (tag latest-build).
-      # Needs contents: write, so it is the only job-level grant, and it runs
-      # only for this repo's own push, dispatch and nightly runs.
-      # A build of the planning branch is for its numbers only: it never
-      # replaces the owner's download.
-      - name: Publish to "Groovy latest build"
-        if: success() && github.ref_name != 'fable-plan'
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          SHA: ${{ needs.gate.outputs.ref }}
-        run: |
-          $v = "${{ steps.pack.outputs.version }}"
-          $tag = "latest-build"
-          # GitHub's API sometimes answers 500 for a moment (build 197: replacing an asset):
-          # each call that must succeed is tried up to 4 times.
-          function Retry([scriptblock] $call) {
-            for ($i = 1; $i -le 4; $i++) {
-              & $call
-              if ($LASTEXITCODE -eq 0) { return }
-              if ($i -lt 4) { Write-Host "retrying in $(5 * $i) s"; Start-Sleep -Seconds (5 * $i) }
-            }
-            exit $LASTEXITCODE
-          }
-          $stage = "release/latest"
-          Remove-Item $stage -Recurse -Force -ErrorAction SilentlyContinue
-          New-Item -ItemType Directory $stage | Out-Null
-          Copy-Item "release/Groovy-AI-$v-Windows-Setup.exe" $stage
-          Copy-Item "release/Groovy-AI-$v-Windows.msi" $stage
-          Compress-Archive -Path release/groovy.exe, release/groovy-hook.exe, release/LICENSE, release/NOTICE, release/THIRD_PARTY_NOTICES.md, release/MODELS.md -DestinationPath "$stage/Groovy-AI-$v-Windows-Portable.zip"
-          Get-ChildItem $stage -File | ForEach-Object {
-            "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower())  $($_.Name)"
-          } | Set-Content "$stage/SHA256SUMS.txt"
-          $short = $env:SHA.Substring(0, 7)
-          $notes = "The last green full build: version $v, commit $short, built $((Get-Date).ToUniversalTime().ToString('yyyy-MM-dd HH:mm')) UTC. Setup.exe is the installer, the Portable zip runs without installing, the MSI is the other installer. This page is replaced by every green full build."
-          gh release view $tag -R $env:REPO 2>$null | Out-Null
-          if ($LASTEXITCODE -ne 0) {
-            Retry { gh release create $tag -R $env:REPO --prerelease --title "Groovy latest build" --notes $notes --target $env:SHA }
-          } else {
-            Retry { gh release edit $tag -R $env:REPO --prerelease --title "Groovy latest build" --notes $notes }
-            # The tag moves to the commit that was built. GitHub sometimes refuses
-            # this to the workflow's token (build 198: HTTP 403); the notes name
-            # the commit anyway, so the files are still uploaded.
-            gh api -X PATCH "repos/$env:REPO/git/refs/tags/$tag" -f sha=$env:SHA -F force=true | Out-Null
-            if ($LASTEXITCODE -ne 0) { Write-Host "::warning::the latest-build tag couldn't move to $short; the release notes name the commit built" }
-          }
-          # Assets from an earlier version's names go; same names are replaced.
-          $keep = (Get-ChildItem $stage -File).Name
-          foreach ($a in (gh release view $tag -R $env:REPO --json assets --jq ".assets[].name")) {
-            if ($keep -notcontains $a) { gh release delete-asset $tag $a -R $env:REPO -y }
-          }
-          Retry { gh release upload $tag (Get-ChildItem $stage -File).FullName -R $env:REPO --clobber }
-
-      # Last (build 51608262196: every test green, then the job's 90 minutes ran out
-      # while this step saved): the logs, the shots and the download go up first.
+      # Once per Cargo.lock and Cargo.toml set (the key), not per commit. The
+      # workspace's own outputs are dropped first: every commit rebuilds them.
       - name: Save the cargo cache
         # Not after a cancel: a cancelled run's files may be half written.
+        if: (success() || failure()) && steps.cargo-cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          foreach ($d in "target/release", "target/debug") {
+            Remove-Item "$d/incremental", "$d/bundle" -Recurse -Force -ErrorAction SilentlyContinue
+            Get-ChildItem "$d/deps", $d -Filter "groovy*" -File -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
+          }
+          "{0:N0} MB in target" -f ((Get-ChildItem target -Recurse -File | Measure-Object Length -Sum).Sum / 1MB)
+
+      - name: Upload the cargo cache
         if: (success() || failure()) && steps.cargo-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6
         with:
@@ -684,5 +811,4 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             windows/target
-          key: windows-build-cargo-v3-${{ hashFiles('windows/Cargo.lock') }}-${{ github.sha }}
-
+          key: ${{ steps.cargo-cache.outputs.cache-primary-key }}

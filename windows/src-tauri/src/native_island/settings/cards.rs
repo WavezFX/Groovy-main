@@ -200,7 +200,7 @@ pub fn inbox_rows(inboxes: &[Value]) -> Vec<(&Value, &Value)> {
     v
 }
 
-const DAYS: [&str; 7] = [n_("Sunday"), n_("Monday"), n_("Tuesday"), n_("Wednesday"), n_("Thursday"), n_("Friday"), n_("Saturday")];
+pub const DAYS: [&str; 7] = [n_("Sunday"), n_("Monday"), n_("Tuesday"), n_("Wednesday"), n_("Thursday"), n_("Friday"), n_("Saturday")];
 
 /// Local day number (days since 1970-01-01, local) and seconds into it.
 fn local_day(at: i64, offset: i64) -> (i64, i64) {
@@ -659,6 +659,13 @@ pub fn previous_week_start(now: i64, offset: i64) -> i64 {
     (day - since_monday - 7) * 86_400 - offset
 }
 
+/// "d/m – d/m" of the week starting at `from` (local Monday 00:00, Unix s).
+pub fn week_range(from: i64, off: i64) -> String {
+    let (_, m1, d1) = civil(local_day(from, off).0);
+    let (_, m2, d2) = civil(local_day(from + 7 * 86_400 - 1, off).0);
+    format!("{d1}/{m1} – {d2}/{m2}")
+}
+
 /// `x`: {"history": recap_history's view, "now", "offset"}.
 pub fn recap(x: &Value) -> Vec<Card> {
     let off = x["offset"].as_i64().unwrap_or(0);
@@ -666,11 +673,7 @@ pub fn recap(x: &Value) -> Vec<Card> {
     let Some(w) = summarize(&x["history"], from, off) else {
         return vec![Card { title: None, rows: vec![info(t("No activity last week"), Some(t("Groovy counts your agent sessions as they happen — check back next Monday."))), press("", None, "card:recap:ok", t("OK"), true)] }];
     };
-    let range = {
-        let (_, m1, d1) = civil(local_day(from, off).0);
-        let (_, m2, d2) = civil(local_day(from + 7 * 86_400 - 1, off).0);
-        format!("{d1}/{m1} – {d2}/{m2}")
-    };
+    let range = week_range(from, off);
     let plural = |n: i64, one: &str, many: &str| if n == 1 { t(one) } else { t(many) };
     let mut rows = vec![
         info(t("Weekly recap"), Some(range)),
@@ -698,6 +701,8 @@ pub fn recap(x: &Value) -> Vec<Card> {
         }
     }
     rows.push(Row { name: t("Hide project names"), detail: None, ctl: Ctl::Toggle { key: "card:recap:hide".into(), on: hide } });
+    // Stage 6: the share picture, drawn natively (share.rs) and saved to Pictures.
+    rows.push(press("", None, "card:recap:share", t("Save image"), false));
     rows.push(press("", None, "card:recap:ok", t("OK"), true));
     vec![Card { title: None, rows }]
 }

@@ -4,7 +4,8 @@
 # card, every native Settings page, a tile's menu, the phone's pairing code, the
 # quick settings; stage 6: the shortcuts, the tray, reminders, « look at the screen? »,
 # mail, a task card, the wake word's call, Shortcuts, Set up speech, local models,
-# memory editing), while a watcher looks for WebView2 four times a second; the report
+# memory editing; Groovy on the desktop out, poked, dizzy and home, each photographed
+# with groovy.exe's MB), while a watcher looks for WebView2 four times a second; the report
 # has a row per part saying whether a WebView2 process started during it.
 # It records whether any WebView2 process of Groovy's ever started, when, during
 # which part of the tour, and Groovy's own reason (its "webview: ... built" and
@@ -29,6 +30,7 @@ $ErrorActionPreference = "Stop"
 $Exe = (Resolve-Path $Exe).Path
 New-Item -ItemType Directory -Force $OutDir | Out-Null
 Add-Type -AssemblyName System.Windows.Forms
+Add-Type -AssemblyName System.Drawing
 Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes
 Add-Type @"
@@ -37,6 +39,8 @@ public static class TourWin {
   [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
   [DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint dx, uint dy, uint data, System.UIntPtr extra);
   [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "FindWindowW")] public static extern System.IntPtr FindClass(string cls, System.IntPtr title);
+  [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
+  [DllImport("user32.dll")] public static extern bool GetWindowRect(System.IntPtr h, out RECT r);
 }
 "@
 [TourWin]::SetProcessDPIAware() | Out-Null
@@ -57,6 +61,23 @@ function Wait-Log([string]$text, [int]$seconds) {
   return $false
 }
 function Stage([string]$name) { Set-Content -Path $stageFile -Value $name -Encoding utf8 }
+# Stage 6, item 2: Groovy on the desktop's native window (GroovyNativeDesktop), photographed
+# with what is behind him, a margin round it so the glow shows.
+function Shot-Desktop([string]$file) {
+  $h = [TourWin]::FindClass("GroovyNativeDesktop", [System.IntPtr]::Zero)
+  if ($h -eq [System.IntPtr]::Zero) { return "no window" }
+  $r = New-Object TourWin+RECT
+  [TourWin]::GetWindowRect($h, [ref]$r) | Out-Null
+  $m = 24
+  $w = $r.Right - $r.Left + 2 * $m; $hh = $r.Bottom - $r.Top + 2 * $m
+  if ($w -le 2 * $m -or $hh -le 2 * $m) { return "empty window" }
+  $bmp = New-Object System.Drawing.Bitmap $w, $hh
+  $g = [System.Drawing.Graphics]::FromImage($bmp)
+  $g.CopyFromScreen($r.Left - $m, $r.Top - $m, 0, 0, $bmp.Size)
+  $bmp.Save((Join-Path $OutDir $file), [System.Drawing.Imaging.ImageFormat]::Png)
+  $g.Dispose(); $bmp.Dispose()
+  return "$($r.Left),$($r.Top) $($r.Right - $r.Left) px"
+}
 
 $result = "not run"
 $exitCode = 0
@@ -98,14 +119,27 @@ try {
   $env:GROOVY_SETTINGS_DEMO = "tour"
   $proc = Start-Process -FilePath $Exe -PassThru
   Remove-Item Env:GROOVY_SLEEP_TEST; Remove-Item Env:GROOVY_SETTINGS_DEMO -ErrorAction SilentlyContinue
+  $desktopRows = @()
   $on = Wait-Log "native island: on" 40
   Write-Host "native island on: $on"
-  $parts = @("home", "chat", "approval", "shortcut: island", "shortcut: chat", "shortcut: alert", "shortcut: mute", "shortcut: unmute", "tray: open", "open view: chat", "reminder", "look at the screen", "mail", "task card", "wake call", "wake: listen", "wake: ask", "wake: cancelled", "open-wardrobe", "clipboard card", "spotify card", "mail card", "discord card", "creative card", "overview card", "service card", "recap", "music page", "island", "general", "sounds", "about", "speaking", "listening", "brains", "permissions", "skills", "memory", "system", "wardrobe", "accounts", "reminders", "browser", "dictation", "snippets", "styles", "notes", "insights", "shortcuts", "speechsetup", "fish audio", "local models", "memory edit", "agents by skills", "pairing", "quick", "quick-brains")
+  $parts = @("home", "chat", "approval", "shortcut: island", "shortcut: chat", "shortcut: alert", "shortcut: mute", "shortcut: unmute", "tray: open", "open view: chat", "reminder", "look at the screen", "mail", "task card", "wake call", "wake: listen", "wake: ask", "wake: cancelled", "desktop: out", "desktop: poke", "desktop: dizzy", "desktop: home", "open-wardrobe", "clipboard card", "spotify card", "mail card", "discord card", "creative card", "overview card", "service card", "recap", "recap share", "music page", "island", "general", "sounds", "about", "speaking", "listening", "brains", "permissions", "skills", "memory", "system", "wardrobe", "accounts", "reminders", "browser", "dictation", "snippets", "styles", "notes", "insights", "shortcuts", "speechsetup", "fish audio", "local models", "memory edit", "agents by skills", "pairing", "quick", "quick-brains")
   foreach ($part in $parts) {
     Stage "before $part"
     $seen = Wait-Log "native tour: $part" 40
     Stage "after $part"
     if (-not $seen) { Write-Host "tour: '$part' not seen in 40 s" }
+    if ($part -eq "recap share") {
+      # The native share picture, copied next to the other shots.
+      $pic = Get-ChildItem -Path ([Environment]::GetFolderPath("MyPictures")), (Join-Path $env:USERPROFILE "Downloads") -Filter "Groovy weekly recap*.png" -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+      if ($pic) { Copy-Item $pic.FullName (Join-Path $OutDir "recap-share.png"); $desktopRows += "| recap share picture | $($pic.Name) | $([math]::Round($pic.Length / 1KB)) KB |" }
+      else { $desktopRows += "| recap share picture | not found | |" }
+    }
+    if ($part -like "desktop: *") {
+      $name = "desktop-" + ($part -replace "desktop: ", "") + ".png"
+      $where = Shot-Desktop $name
+      $mb = [math]::Round((Get-Process -Id $proc.Id -ErrorAction SilentlyContinue).PrivateMemorySize64 / 1MB, 1)
+      $desktopRows += "| $part | $where | $mb MB (groovy.exe) |"
+    }
   }
 
   # The masked RichEdit: Dictation's Deepgram key, clicked where the screen reader says it is.
@@ -173,6 +207,12 @@ try {
     $md += "| $part | $(if (-not $reached) { 'not reached' } elseif ($n -eq 0) { 'no' } else { "yes ($n)" }) |"
   }
   foreach ($l in $why) { $md += "| Groovy's reason | $l |" }
+  # Groovy on the desktop (stage 6, item 2): where his native window was, and Groovy's private memory then.
+  $md += ""
+  $md += "| Groovy on the desktop | window | memory |"
+  $md += "|---|---|---|"
+  $md += $desktopRows
+  if (Test-Path $log) { $md += @(Select-String -Path $log -Pattern "desktop Groovy:" | Select-Object -First 12 | ForEach-Object { "| log | $($_.Line) | |" }) }
   $md | Set-Content -Path (Join-Path $OutDir "stage6-tour.md") -Encoding utf8
   $md | ForEach-Object { Write-Host $_ }
   if (Test-Path $log) { Select-String -Path $log -Pattern "native tour|native settings: .* stored|native settings: typing in" | Select-Object -First 50 | ForEach-Object { "log: " + $_.Line } | Write-Host }

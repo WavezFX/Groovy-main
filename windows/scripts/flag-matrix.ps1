@@ -20,6 +20,8 @@
 # tauri.conf.json.
 #
 #   pwsh scripts/flag-matrix.ps1 -Exe release\test\groovy.exe
+#
+# CI passes -Runs 1 (one run per flag; two took 10 of the build's 90 minutes).
 
 param(
   [Parameter(Mandatory = $true)][string]$Exe,

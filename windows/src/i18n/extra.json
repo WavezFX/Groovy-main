@@ -24140,6 +24140,39 @@
    "ru": "Переместить вверх по центру",
    "id": "Pindahkan ke tengah atas"
   },
+  "Groovy on the desktop": {
+   "zh-Hans": "桌面上的 Groovy",
+   "hi": "डेस्कटॉप पर Groovy",
+   "es": "Groovy en el escritorio",
+   "ar": "Groovy على سطح المكتب",
+   "fr": "Groovy sur le bureau",
+   "bn": "ডেস্কটপে Groovy",
+   "pt-BR": "Groovy na área de trabalho",
+   "ru": "Groovy на рабочем столе",
+   "id": "Groovy di desktop"
+  },
+  "Poke Groovy": {
+   "zh-Hans": "戳一下 Groovy",
+   "hi": "Groovy को छुएँ",
+   "es": "Darle un toque a Groovy",
+   "ar": "المس Groovy",
+   "fr": "Toucher Groovy",
+   "bn": "Groovy-কে খোঁচা দিন",
+   "pt-BR": "Cutucar o Groovy",
+   "ru": "Ткнуть Groovy",
+   "id": "Colek Groovy"
+  },
+  "Bring Groovy home": {
+   "zh-Hans": "让 Groovy 回来",
+   "hi": "Groovy को वापस लाएँ",
+   "es": "Traer a Groovy de vuelta",
+   "ar": "أعِد Groovy",
+   "fr": "Ramener Groovy",
+   "bn": "Groovy-কে ফিরিয়ে আনুন",
+   "pt-BR": "Trazer o Groovy de volta",
+   "ru": "Вернуть Groovy",
+   "id": "Bawa Groovy pulang"
+  },
   "Hide for 1 hour": {
    "zh-Hans": "隐藏 1 小时",
    "hi": "1 घंटे के लिए छिपाएँ",

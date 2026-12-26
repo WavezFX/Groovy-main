@@ -55,12 +55,13 @@ pub enum Goes {
     Settings(&'static str),
     Quick,
     Circle,
+    /// Groovy on the desktop: out, or home (stage 6: native, buddy/).
+    Desktop,
     /// Dropped: nothing to do natively (a pill to cycle exists only on the web island).
     Nothing,
 }
 
-/// island/shortcuts.ts's runGlobalShortcut, natively. None: still the web island's
-/// (Groovy on the desktop flies from it).
+/// island/shortcuts.ts's runGlobalShortcut, natively. None: still the web island's.
 pub fn shortcut(action: &str) -> Option<Goes> {
     Some(match action {
         "toggleIsland" => Goes::Home,
@@ -71,6 +72,7 @@ pub fn shortcut(action: &str) -> Option<Goes> {
         "pasteDictation" => Goes::PasteAgain,
         "openSettings" => Goes::Settings("island"),
         "circleAsk" => Goes::Circle,
+        "desktopToggle" => Goes::Desktop,
         // The native pill's minis are clicked, not cycled.
         "nextPill" | "prevPill" => Goes::Nothing,
         _ => return None,
@@ -105,8 +107,26 @@ pub fn open_view(what: &str) -> Option<Goes> {
         "system" => Goes::Settings("system"),
         "reminders" => Goes::Settings("reminders"),
         "clipboard" => Goes::Settings("clipboard"),
+        "desktop" => Goes::Desktop,
         _ => return None,
     })
+}
+
+/// recap/summary.ts's shouldAutoShow: Monday from 8 am (local), once a week. The week's
+/// key (its Monday, YYYY-MM-DD) when the recap should open by itself, or None.
+/// `now` is UTC seconds, `offset` local time minus UTC (s).
+pub fn recap_week(now: i64, offset: i64, last_shown: &str) -> Option<String> {
+    let local = now + offset;
+    let days = local.div_euclid(86_400);
+    // 1 January 1970 was a Thursday: 0 is Sunday, 1 Monday.
+    let monday = (days + 4).rem_euclid(7) == 1;
+    let hour = local.rem_euclid(86_400) / 3600;
+    if !monday || hour < 8 {
+        return None;
+    }
+    let (y, m, d) = crate::native_island::settings::cards::civil(days);
+    let week = format!("{y}-{m:02}-{d:02}");
+    (week != last_shown).then_some(week)
 }
 
 /// core/tiles.ts's isMailNotification: from one of the mail apps chosen, or a known one.
@@ -169,11 +189,48 @@ mod os {
         crate::island_sleep::wake_up(app, event);
     }
 
+    /// The Monday recap opens by itself (recap.ts's check): at start, when an agent
+    /// starts work (recap.rs's recap-check), never while paused or a card waits.
+    pub fn recap_check(app: &AppHandle) {
+        let prefs = crate::recap::recap_prefs(app.state());
+        let off = crate::native_island::settings::cards_os::local_offset();
+        let Some(week) = super::recap_week(crate::db::now(), off, &prefs.last_shown_week) else { return };
+        if !prefs.enabled || crate::integrations::PAUSED.load(Ordering::Relaxed) {
+            return;
+        }
+        let a = app.clone();
+        let _ = std::thread::Builder::new().name("groovy-recap-show".into()).spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(1500));
+            main(&a, move |a| {
+                let waiting = crate::native_island::win::all_tasks().iter().any(|t| t.state == "approval" || t.state == "question");
+                if waiting || crate::native_island::web_open() {
+                    return;
+                }
+                if crate::native_island::settings::open(a, Some("recap")) {
+                    crate::recap::recap_mark_shown(a.state(), week.clone());
+                    crate::log::line(format!("native events: the Monday recap opened by itself (week of {week})"));
+                }
+            });
+        });
+    }
+
     pub fn start(app: &AppHandle) {
         static ONCE: AtomicBool = AtomicBool::new(false);
         if ONCE.swap(true, Ordering::SeqCst) {
             return;
         }
+        // The Monday recap: an agent starting work, and the start (greeting over).
+        let a = app.clone();
+        app.listen_any("recap-check", move |_| {
+            if crate::native_island::active() && !crate::native_island::web_open() {
+                recap_check(&a);
+            }
+        });
+        let a = app.clone();
+        let _ = std::thread::Builder::new().name("groovy-recap-start".into()).spawn(move || {
+            std::thread::sleep(std::time::Duration::from_secs(6));
+            recap_check(&a);
+        });
         for ev in TAKEN {
             let a = app.clone();
             app.listen_any(*ev, move |event| {
@@ -276,6 +333,7 @@ mod os {
                     }
                 });
             }
+            Goes::Desktop => crate::native_island::buddy::glue::toggle(app),
             Goes::Nothing => {}
         }
     }
@@ -454,14 +512,26 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_recap_opens_on_monday_from_eight_once_a_week() {
+        // Monday 5 January 2026, 09:00 UTC; London (offset 0).
+        let mon9 = 1_767_603_600;
+        assert_eq!(recap_week(mon9, 0, ""), Some("2026-01-05".into()));
+        assert_eq!(recap_week(mon9, 0, "2026-01-05"), None, "shown this week already");
+        assert_eq!(recap_week(mon9 - 2 * 3600, 0, ""), None, "07:00 is too early");
+        assert_eq!(recap_week(mon9 + 86_400, 0, ""), None, "Tuesday");
+        // 09:00 UTC is still Sunday evening in Los Angeles (−8 h).
+        assert_eq!(recap_week(mon9, -8 * 3600, ""), None);
+    }
+
+    #[test]
     fn shortcuts_and_views_go_where_the_web_sent_them() {
         assert_eq!(shortcut("toggleIsland"), Some(Goes::Home));
         assert_eq!(shortcut("openChat"), Some(Goes::Chat));
         assert_eq!(shortcut("goToAlert"), Some(Goes::Alert));
         assert_eq!(shortcut("openSettings"), Some(Goes::Settings("island")));
-        assert_eq!(shortcut("desktopToggle"), None, "Groovy on the desktop flies from the web island");
-        // Every ported action but the desktop is native.
-        for a in crate::shortcuts::ACTIONS.iter().filter(|a| a.ported && a.id != "desktopToggle" && a.id != "wardrobeToggle") {
+        assert_eq!(shortcut("desktopToggle"), Some(Goes::Desktop), "Groovy on the desktop is native (stage 6)");
+        // Every ported action is native.
+        for a in crate::shortcuts::ACTIONS.iter().filter(|a| a.ported && a.id != "wardrobeToggle") {
             assert!(shortcut(a.id).is_some(), "{}", a.id);
         }
         assert_eq!(tray("open"), Some(Goes::Home));
@@ -476,7 +546,7 @@ mod tests {
         for c in cards.split(',').map(|c| c.trim().trim_matches('"')).filter(|c| !c.is_empty()) {
             assert!(matches!(open_view(c), Some(Goes::Settings(_))), "{c}");
         }
-        assert_eq!(open_view("desktop"), None);
+        assert_eq!(open_view("desktop"), Some(Goes::Desktop));
         assert!(TAKEN.iter().all(|e| crate::island_sleep::NATIVE_OPENERS.contains(e)));
         // « Hey Groovy »: voice.ts's woken.
         assert_eq!(wake_does(true, false, true, false), Wake::Cancelled);
