@@ -264,6 +264,8 @@ fn run(app: AppHandle, stop: Arc<AtomicBool>) {
     let mut hide_at: Option<Instant> = None;
     // The island's chat is waiting for the question that follows a bare wake.
     let mut chat_waits = false;
+    // The words of the stretch so far, transcribed ahead (SPEED.md).
+    let mut ahead: Option<std::thread::JoinHandle<Option<String>>> = None;
     while !stop.load(Ordering::Relaxed) {
         let chunk = match rx.recv_timeout(Duration::from_millis(300)) {
             Ok(c) => Some(c),
@@ -294,7 +296,28 @@ fn run(app: AppHandle, stop: Arc<AtomicBool>) {
             continue;
         }
         let Some(chunk) = chunk else { continue };
-        for segment in vad.feed(&chunk) {
+        let segments = vad.feed(&chunk);
+        // Speed (SPEED.md): after 450 ms of silence the words so far are
+        // transcribed ahead, on a thread, while the 750 ms rule still decides
+        // whether the turn is over; if more speech comes, that copy is dropped.
+        // Only what a command would transcribe anyway (after the wake phrase,
+        // or a command or follow-up awaited), and only on this PC: a cloud
+        // engine would be sent the audio twice.
+        if let Some(copy) = vad.take_early() {
+            let worth = !cloud_first(&app)
+                && match (&mode, &spotter) {
+                    (Mode::Wake, Some(k)) => k.heard(&copy).is_some(),
+                    _ => true,
+                };
+            if worth {
+                // The same call as hear() makes on this PC.
+                ahead = std::thread::Builder::new().name("voice-ahead".into()).spawn(move || speech::transcribe(&copy).map(|t| t.text.trim().to_string())).ok();
+            } else {
+                ahead = None;
+            }
+        }
+        let as_early = segments.len() == 1 && vad.ended_as_early();
+        for segment in segments {
             if segment.len() < speech::SAMPLE_RATE as usize * 35 / 100 {
                 continue;
             }
@@ -322,7 +345,10 @@ fn run(app: AppHandle, stop: Arc<AtomicBool>) {
                     speech::get_ready(&app);
                 }
             }
-            let Some(heard) = hear(&app, &segment) else { continue };
+            // The copy transcribed ahead is this stretch plus silence: its words are these.
+            let early = ahead.take().filter(|_| as_early).and_then(|h| h.join().ok().flatten());
+            let used_ahead = early.is_some();
+            let Some(heard) = early.or_else(|| hear(&app, &segment)) else { continue };
             let heard_at = Instant::now();
             if heard.is_empty() && spotted.is_none() {
                 continue;
@@ -387,6 +413,9 @@ fn run(app: AppHandle, stop: Arc<AtomicBool>) {
             crate::perf::begin("voice", spoke_at);
             crate::perf::mark_at("endpoint", segment_at);
             crate::perf::mark_at("transcript", heard_at);
+            if used_ahead {
+                crate::perf::mark_at("transcribed ahead", heard_at);
+            }
             show(&app, Some(VoiceView { phase: "thinking".into(), heard: question.clone(), answer: String::new() }));
             // "Hey Groovy, let's talk": a conversation in the island (round 4 item 3).
             if crate::calls::is_talk(&question) {

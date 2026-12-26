@@ -151,6 +151,23 @@ pub fn contain(child: &std::process::Child) {
     }
 }
 
+/// Why Windows says a full-screen app runs (Game Mode's log line): its
+/// notification state, whether the window in front is Groovy's own, the
+/// window's class and its program (no window title). For SPEED.md item 3.
+pub fn fullscreen_why() -> String {
+    use windows::Win32::UI::Shell::SHQueryUserNotificationState;
+    use windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
+    let state = unsafe { SHQueryUserNotificationState() }.map(|s| s.0).unwrap_or(-1);
+    let hwnd = unsafe { GetForegroundWindow() };
+    let mut pid = 0u32;
+    unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid as *mut u32)) };
+    let mut name = [0u16; 128];
+    let len = unsafe { GetClassNameW(hwnd, &mut name) }.max(0) as usize;
+    let class = String::from_utf16_lossy(&name[..len.min(name.len())]);
+    let program = crate::flow::os::foreground_app().map(|(id, _)| id).unwrap_or_else(|| if pid == std::process::id() { "groovy".into() } else { "none".into() });
+    format!("state {state}, in front: {program} (ours: {}), class {class}", pid == std::process::id())
+}
+
 /// Windows says a full-screen app, a game (Direct3D full screen) or a presentation is running.
 pub fn fullscreen_busy() -> bool {
     use windows::Win32::UI::Shell::{SHQueryUserNotificationState, QUNS_BUSY, QUNS_PRESENTATION_MODE, QUNS_RUNNING_D3D_FULL_SCREEN};

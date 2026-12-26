@@ -29,7 +29,11 @@ fn next(app: &AppHandle) -> Next {
 fn run(app: &AppHandle) {
     let busy = enabled(app) && crate::platform::fullscreen_busy();
     if ACTIVE.swap(busy, Ordering::Relaxed) != busy {
-        crate::log::line(format!("game mode: {}", if busy { "quiet" } else { "back" }));
+        #[cfg(windows)]
+        let why = crate::platform::fullscreen_why();
+        #[cfg(not(windows))]
+        let why = String::new();
+        crate::log::line(format!("game mode: {} ({why})", if busy { "quiet" } else { "back" }));
         crate::okgroovy::sync(app);
         // The jobs that rested catch up now.
         if !busy {
