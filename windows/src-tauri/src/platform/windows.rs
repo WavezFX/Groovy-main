@@ -165,13 +165,56 @@ pub fn fullscreen_why() -> String {
     let len = unsafe { GetClassNameW(hwnd, &mut name) }.max(0) as usize;
     let class = String::from_utf16_lossy(&name[..len.min(name.len())]);
     let program = crate::flow::os::foreground_app().map(|(id, _)| id).unwrap_or_else(|| if pid == std::process::id() { "groovy".into() } else { "none".into() });
-    format!("state {state}, in front: {program} (ours: {}), class {class}", pid == std::process::id())
+    let (fills, _) = foreground_fills_screen();
+    format!("state {state}, in front: {program} (ours: {}, fills its screen: {fills}), class {class}", pid == std::process::id())
 }
 
-/// Windows says a full-screen app, a game (Direct3D full screen) or a presentation is running.
+/// The window in front: (it fills its monitor, it is Groovy's own).
+fn foreground_fills_screen() -> (bool, bool) {
+    use windows::Win32::Foundation::RECT;
+    use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST};
+    use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowRect};
+    unsafe {
+        let hwnd = GetForegroundWindow();
+        if hwnd.is_invalid() {
+            return (false, false);
+        }
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(hwnd, Some(&mut pid as *mut u32));
+        let mut r = RECT::default();
+        let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+        let fills = GetWindowRect(hwnd, &mut r).is_ok()
+            && GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mut mi).as_bool()
+            && r.left <= mi.rcMonitor.left
+            && r.top <= mi.rcMonitor.top
+            && r.right >= mi.rcMonitor.right
+            && r.bottom >= mi.rcMonitor.bottom;
+        (fills, pid == std::process::id())
+    }
+}
+
+/// A full-screen app, a game (Direct3D full screen) or a presentation is
+/// running. Windows' "busy" also counts any window that covers a monitor,
+/// such as Groovy's own see-through layer for marks on the screen, which
+/// made Groovy put itself in Game Mode (SPEED.md item 3); so "busy" counts
+/// only when the window in front fills its screen and isn't Groovy's.
 pub fn fullscreen_busy() -> bool {
     use windows::Win32::UI::Shell::{SHQueryUserNotificationState, QUNS_BUSY, QUNS_PRESENTATION_MODE, QUNS_RUNNING_D3D_FULL_SCREEN};
-    unsafe { SHQueryUserNotificationState() }.is_ok_and(|s| s == QUNS_BUSY || s == QUNS_RUNNING_D3D_FULL_SCREEN || s == QUNS_PRESENTATION_MODE)
+    match unsafe { SHQueryUserNotificationState() } {
+        Ok(s) if s == QUNS_RUNNING_D3D_FULL_SCREEN || s == QUNS_PRESENTATION_MODE => true,
+        Ok(s) if s == QUNS_BUSY => {
+            let (fills, ours) = foreground_fills_screen();
+            fills && !ours
+        }
+        _ => false,
+    }
+}
+
+/// Windows says "busy" (Game Mode's log line only): the raw answer, before
+/// fullscreen_busy's check of the window in front.
+pub fn windows_says_busy() -> bool {
+    use windows::Win32::UI::Shell::{SHQueryUserNotificationState, QUNS_BUSY};
+    unsafe { SHQueryUserNotificationState() }.is_ok_and(|s| s == QUNS_BUSY)
 }
 
 pub fn open_url(url: &str) {

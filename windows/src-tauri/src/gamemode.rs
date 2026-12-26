@@ -12,6 +12,9 @@ use crate::scheduler::{self, Next};
 
 pub const JOB: &str = "game-mode";
 static ACTIVE: AtomicBool = AtomicBool::new(false);
+#[cfg(windows)]
+/// Windows' own "busy", whatever the window in front (logged when it changes).
+static RAW_BUSY: AtomicBool = AtomicBool::new(false);
 
 /// A full-screen game or presentation is running and Groovy is being quiet.
 pub fn active() -> bool {
@@ -28,6 +31,14 @@ fn next(app: &AppHandle) -> Next {
 
 fn run(app: &AppHandle) {
     let busy = enabled(app) && crate::platform::fullscreen_busy();
+    // Windows saying "busy" while Groovy doesn't count it is logged too, with why.
+    #[cfg(windows)]
+    {
+        let raw = enabled(app) && crate::platform::windows_says_busy();
+        if RAW_BUSY.swap(raw, Ordering::Relaxed) != raw && raw != busy {
+            crate::log::line(format!("game mode: Windows says busy, not counted ({})", crate::platform::fullscreen_why()));
+        }
+    }
     if ACTIVE.swap(busy, Ordering::Relaxed) != busy {
         #[cfg(windows)]
         let why = crate::platform::fullscreen_why();
