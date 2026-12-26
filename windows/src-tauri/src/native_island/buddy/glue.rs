@@ -28,6 +28,14 @@ fn main(app: &AppHandle, f: impl FnOnce(&AppHandle) + Send + 'static) {
     let _ = app.run_on_main_thread(move || f(&a));
 }
 
+/// The same, but always later: from his window's own input (mid-frame, on the main
+/// thread) run_on_main_thread would run `f` at once, while his state is borrowed
+/// (build 51877882072: three pokes said dizzy, and he never showed it).
+fn queued(app: &AppHandle, f: impl FnOnce(&AppHandle) + Send + 'static) {
+    let a = app.clone();
+    let _ = std::thread::Builder::new().name("groovy-desktop-queue".into()).spawn(move || main(&a, f));
+}
+
 /// His window, made on the main thread (desktop.rs asks from its own threads).
 pub fn create(app: &AppHandle) -> bool {
     let (tx, rx) = std::sync::mpsc::channel();
@@ -91,7 +99,7 @@ fn on_input(app: &AppHandle, i: Input) {
             crate::log::line("desktop Groovy: three pokes, dizzy".to_string());
             *DIZZY_UNTIL.lock().unwrap() = Some(Instant::now() + Duration::from_millis(3300));
             crate::native_island::sound::play(app, "dizzy");
-            main(app, refresh);
+            queued(app, refresh);
             let a = app.clone();
             let _ = std::thread::Builder::new().name("groovy-desktop-dizzy".into()).spawn(move || {
                 std::thread::sleep(Duration::from_millis(3350));
@@ -120,7 +128,7 @@ fn on_input(app: &AppHandle, i: Input) {
         }
         Input::Menu(id) => {
             let a = app.clone();
-            main(app, move |_| crate::on_context_menu(&a, &id));
+            queued(app, move |_| crate::on_context_menu(&a, &id));
         }
         Input::Sound(name) => crate::native_island::sound::play(app, name),
     }
