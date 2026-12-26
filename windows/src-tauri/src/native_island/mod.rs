@@ -288,6 +288,8 @@ pub fn start(app: &AppHandle) -> bool {
     let handle = app.clone();
     app.listen_any("hook", move |event| {
         let Ok(payload) = serde_json::from_str::<serde_json::Value>(event.payload()) else { return };
+        // Claude's plan numbers ride on the status line (« Hey Groovy »'s service info).
+        voiceask::note_hook(&payload);
         let h = handle.clone();
         let _ = handle.run_on_main_thread(move || {
             if win::hook(&payload) {
