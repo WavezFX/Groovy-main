@@ -317,6 +317,8 @@ pub async fn send(
     query: String,
     context: Option<ChatContext>,
 ) -> Result<ChatReply, String> {
+    // Speed (docs/perf/SPEED.md): stage names and times only, logged when this returns.
+    let timed = crate::perf::Timed::start("typed");
     let context = context.map(checked_context).transpose()?;
     let prefs = settings.assistant.clone().sanitised();
     let plain = plain_question(chat.inner.lock().unwrap().plain.is_empty(), context.as_ref(), &query);
@@ -351,6 +353,7 @@ pub async fn send(
 
     // "Message Sam on Instagram saying…" (round 7): opened and drafted here, no AI unless asked to write it.
     if let Some(cmd) = crate::instagram::command::parse(&query, crate::instagram::last_sender().as_deref()) {
+        timed.mark("intent");
         let reply = crate::instagram::run(app, &cmd);
         save_turn(chat, &prefs, &plain, &reply, "instagram");
         return Ok(ChatReply::text(reply));
@@ -358,6 +361,7 @@ pub async fn send(
     // "Pause the music", "play my favourite songs"… run here, on this computer,
     // and the answer says what really happened.
     if let Some(cmd) = crate::music::parse_command(&query).filter(crate::music::worth_handling) {
+        timed.mark("intent");
         let reply = match crate::music::execute(&cmd) {
             Ok(text) | Err(text) => text,
         };
@@ -367,7 +371,18 @@ pub async fn send(
     // "Remind me to…", "open Notepad", "how's my battery?"… (tools.rs), with
     // the permission the user gave each tool.
     if let Some(call) = crate::tools::parse(&query) {
+        timed.mark("intent");
         let (reply, action) = crate::tools::handle(call);
+        save_turn(chat, &prefs, &plain, &reply, "tools");
+        return Ok(ChatReply { text: reply, action });
+    }
+    // The time, the date, the volume, a timer: no AI needed (SPEED.md).
+    if let Some(basic) = local_basic(&query) {
+        timed.mark("intent");
+        let (reply, action) = match basic {
+            crate::okgroovy::basic::Basic::Tool(call) => crate::tools::handle(call),
+            other => (crate::okgroovy::basic::run(app, &other), None),
+        };
         save_turn(chat, &prefs, &plain, &reply, "tools");
         return Ok(ChatReply { text: reply, action });
     }
@@ -381,8 +396,10 @@ pub async fn send(
     // The chat's own cloud brain isn't set up (no key): a signed-in
     // subscription or another ready brain answers, in the switcher's order.
     // The text so far goes to the island (and a call's voice) as it is written.
+    timed.mark("to brain");
     let emit = |t: &str| {
         use tauri::Emitter;
+        timed.mark("first token");
         let _ = app.emit_to(crate::island::WINDOW_LABEL, "chat-delta", t);
     };
     if needs_switcher(settings, &route.primary) {
@@ -419,6 +436,15 @@ pub async fn send(
         reply.text = format!("_{note}_\n\n{}", reply.text);
     }
     Ok(reply)
+}
+
+/// A typed request the chat answers on this PC with no AI, beyond tools.rs
+/// and music (checked before it): the time, the date, the volume, a timer —
+/// what « Hey Groovy » already did without one (SPEED.md: a brain's turn
+/// saved). Music keys and Instagram are left to their own checks.
+pub(crate) fn local_basic(query: &str) -> Option<crate::okgroovy::basic::Basic> {
+    use crate::okgroovy::basic::Basic;
+    crate::okgroovy::basic::parse(query).filter(|b| matches!(b, Basic::Time | Basic::Date | Basic::Volume(_) | Basic::Tool(_)))
 }
 
 /// Who would answer now with these settings, and whether it is on this computer.
@@ -614,6 +640,19 @@ pub async fn models(settings: &Settings, provider: &str) -> Result<Vec<ModelInfo
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_time_a_timer_and_the_volume_are_answered_without_a_brain() {
+        use crate::okgroovy::basic::Basic;
+        assert_eq!(local_basic("What time is it?"), Some(Basic::Time));
+        assert_eq!(local_basic("what's the date"), Some(Basic::Date));
+        assert!(matches!(local_basic("volume up"), Some(Basic::Volume(_))));
+        assert!(matches!(local_basic("set a timer for 5 minutes"), Some(Basic::Tool(crate::tools::Call::Remind { .. }))));
+        // Music keys go to music.rs's own check; questions go to the brain.
+        assert_eq!(local_basic("pause the music"), None);
+        assert_eq!(local_basic("why is the sky blue"), None);
+        assert_eq!(local_basic("what's the time in Tokyo"), None);
+    }
 
     #[test]
     fn a_spoken_turn_asks_for_a_short_answer() {

@@ -566,7 +566,8 @@ pub fn decide(id: u64, decision: &str) -> Result<String, String> {
 // ── Running a tool ────────────────────────────────────────────────────────────
 
 fn run(call: &Call) -> String {
-    let result = match call {
+    // Timed for docs/perf/SPEED.md: the tool's name and milliseconds only.
+    let result = crate::perf::tool(call.tool(), || match call {
         Call::OpenUrl(url) => crate::browser::open(url).map(|browser| tf("Opened {url} in {browser}.", &[("url", url), ("browser", &browser)])),
         Call::WebSearch(q) => crate::browser::search(q),
         Call::Browser(action) => crate::browser::act(action),
@@ -593,7 +594,7 @@ fn run(call: &Call) -> String {
         Call::SystemStatus => Ok(status_text()),
         Call::Clipboard => read_clipboard(),
         Call::Mail => Ok(crate::mail::summary()),
-    };
+    });
     let outcome = if result.is_ok() { "done" } else { "failed" };
     if let Ok(conn) = db::conn() {
         audit(&conn, call.tool(), &call.args(), outcome);
@@ -660,7 +661,7 @@ pub fn find_files(roots: &[PathBuf], query: &str, limit: usize) -> Vec<PathBuf> 
     out
 }
 
-fn search_files(q: &str) -> String {
+pub(crate) fn search_files(q: &str) -> String {
     let roots: Vec<PathBuf> = [KnownFolder::Desktop, KnownFolder::Documents, KnownFolder::Downloads, KnownFolder::Pictures, KnownFolder::Music, KnownFolder::Videos]
         .iter()
         .filter_map(|f| folder_path(*f))
@@ -709,7 +710,21 @@ fn read_clipboard() -> Result<String, String> {
 // ── Apps ──────────────────────────────────────────────────────────────────────
 
 /// Start-menu shortcuts (Windows) or .desktop entries (Linux), by display name.
+/// The Start menu's apps. Speed (SPEED.md): read once a minute at most, so
+/// "open X" said twice doesn't walk every folder twice; a new app shows
+/// within a minute. The list kept is a few KB of names.
 pub fn app_shortcuts() -> Vec<(String, PathBuf)> {
+    static SEEN: Mutex<Option<(Instant, Vec<(String, PathBuf)>)>> = Mutex::new(None);
+    let mut seen = SEEN.lock().unwrap();
+    if let Some((_, apps)) = seen.as_ref().filter(|(at, _)| at.elapsed() < Duration::from_secs(60)) {
+        return apps.clone();
+    }
+    let apps = scan_app_shortcuts();
+    *seen = Some((Instant::now(), apps.clone()));
+    apps
+}
+
+fn scan_app_shortcuts() -> Vec<(String, PathBuf)> {
     let mut dirs: Vec<PathBuf> = Vec::new();
     #[cfg(windows)]
     {
@@ -763,7 +778,7 @@ pub fn best_app<'a>(apps: &'a [(String, PathBuf)], wanted: &str) -> Option<&'a (
         .copied()
 }
 
-fn open_app(name: &str) -> Result<String, String> {
+pub(crate) fn open_app(name: &str) -> Result<String, String> {
     let apps = app_shortcuts();
     let Some((found, path)) = best_app(&apps, name) else {
         return Err(tf("I couldn't find an app called “{app}” in the Start menu.", &[("app", name)]));
@@ -774,10 +789,15 @@ fn open_app(name: &str) -> Result<String, String> {
 
 #[cfg(windows)]
 pub(crate) fn launch(path: &Path) -> Result<(), String> {
-    // Explorer opens a shortcut exactly as a double-click would.
-    let mut cmd = std::process::Command::new("explorer.exe");
-    cmd.arg(path);
-    crate::platform::no_console(&mut cmd).spawn().map(|_| ()).map_err(|e| e.to_string())
+    // The Shell opens a shortcut exactly as a double-click would, at once;
+    // explorer.exe (as before) only if it refuses.
+    let shortcut = path.to_path_buf();
+    crate::platform::shell_open_or(path.to_string_lossy().into_owned(), move || {
+        let mut cmd = std::process::Command::new("explorer.exe");
+        cmd.arg(shortcut);
+        let _ = crate::platform::no_console(&mut cmd).spawn();
+    });
+    Ok(())
 }
 
 #[cfg(not(windows))]

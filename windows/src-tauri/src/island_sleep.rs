@@ -390,6 +390,12 @@ pub fn island_sleep(app: AppHandle) -> bool {
 
 /// The native island started instead of the web one: the island counts as
 /// asleep from the start, so its events open the web island (wake_up).
+/// The web island is up and drawing (not asleep or still waking): a
+/// question to its page is answered at once instead of waking a WebView2.
+pub fn awake() -> bool {
+    PHASE.load(Ordering::SeqCst) == AWAKE
+}
+
 pub fn start_asleep() {
     PHASE.store(ASLEEP, Ordering::SeqCst);
 }

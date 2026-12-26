@@ -151,15 +151,113 @@ pub fn contain(child: &std::process::Child) {
     }
 }
 
-/// Windows says a full-screen app, a game (Direct3D full screen) or a presentation is running.
+/// Why Windows says a full-screen app runs (Game Mode's log line): its
+/// notification state, whether the window in front is Groovy's own, the
+/// window's class and its program (no window title). For SPEED.md item 3.
+pub fn fullscreen_why() -> String {
+    use windows::Win32::UI::Shell::SHQueryUserNotificationState;
+    use windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
+    let state = unsafe { SHQueryUserNotificationState() }.map(|s| s.0).unwrap_or(-1);
+    let hwnd = unsafe { GetForegroundWindow() };
+    let mut pid = 0u32;
+    unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid as *mut u32)) };
+    let mut name = [0u16; 128];
+    let len = unsafe { GetClassNameW(hwnd, &mut name) }.max(0) as usize;
+    let class = String::from_utf16_lossy(&name[..len.min(name.len())]);
+    let program = crate::flow::os::foreground_app().map(|(id, _)| id).unwrap_or_else(|| if pid == std::process::id() { "groovy".into() } else { "none".into() });
+    let (fills, _) = foreground_fills_screen();
+    format!("state {state}, in front: {program} (ours: {}, fills its screen: {fills}), class {class}", pid == std::process::id())
+}
+
+/// The window in front: (it fills its monitor, it is Groovy's own).
+fn foreground_fills_screen() -> (bool, bool) {
+    use windows::Win32::Foundation::RECT;
+    use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST};
+    use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowRect};
+    unsafe {
+        let hwnd = GetForegroundWindow();
+        if hwnd.is_invalid() {
+            return (false, false);
+        }
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(hwnd, Some(&mut pid as *mut u32));
+        let mut r = RECT::default();
+        let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+        let fills = GetWindowRect(hwnd, &mut r).is_ok()
+            && GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mut mi).as_bool()
+            && r.left <= mi.rcMonitor.left
+            && r.top <= mi.rcMonitor.top
+            && r.right >= mi.rcMonitor.right
+            && r.bottom >= mi.rcMonitor.bottom;
+        (fills, pid == std::process::id())
+    }
+}
+
+/// A full-screen app, a game (Direct3D full screen) or a presentation is
+/// running. Windows' "busy" also counts any window that covers a monitor,
+/// such as Groovy's own see-through layer for marks on the screen, which
+/// made Groovy put itself in Game Mode (SPEED.md item 3); so "busy" counts
+/// only when the window in front fills its screen and isn't Groovy's.
 pub fn fullscreen_busy() -> bool {
     use windows::Win32::UI::Shell::{SHQueryUserNotificationState, QUNS_BUSY, QUNS_PRESENTATION_MODE, QUNS_RUNNING_D3D_FULL_SCREEN};
-    unsafe { SHQueryUserNotificationState() }.is_ok_and(|s| s == QUNS_BUSY || s == QUNS_RUNNING_D3D_FULL_SCREEN || s == QUNS_PRESENTATION_MODE)
+    match unsafe { SHQueryUserNotificationState() } {
+        Ok(s) if s == QUNS_RUNNING_D3D_FULL_SCREEN || s == QUNS_PRESENTATION_MODE => true,
+        Ok(s) if s == QUNS_BUSY => {
+            let (fills, ours) = foreground_fills_screen();
+            fills && !ours
+        }
+        _ => false,
+    }
+}
+
+/// Windows says "busy" (Game Mode's log line only): the raw answer, before
+/// fullscreen_busy's check of the window in front.
+pub fn windows_says_busy() -> bool {
+    use windows::Win32::UI::Shell::{SHQueryUserNotificationState, QUNS_BUSY};
+    unsafe { SHQueryUserNotificationState() }.is_ok_and(|s| s == QUNS_BUSY)
 }
 
 pub fn open_url(url: &str) {
-    let _ = no_console(Command::new("rundll32.exe").args(["url.dll,FileProtocolHandler", url]))
-        .spawn();
+    let url = url.to_string();
+    shell_open_or(url.clone(), move || {
+        let _ = no_console(Command::new("rundll32.exe").args(["url.dll,FileProtocolHandler", &url])).spawn();
+    });
+}
+
+/// Opens an address or a file as a double-click would, through the Shell in
+/// this process, on a thread of its own so the caller goes on at once
+/// (speed, SPEED.md: starting rundll32 or a second explorer.exe first cost a
+/// process start, and explorer's hand-over to the running one far more).
+/// `fallback` runs when the Shell refuses it.
+pub fn shell_open_or(target: String, fallback: impl FnOnce() + Send + 'static) {
+    let spawned = std::thread::Builder::new().name("shell-open".into()).spawn(move || {
+        if !shell_open(&target) {
+            fallback();
+        }
+    });
+    if let Err(e) = spawned {
+        crate::log::line(format!("shell open: no thread: {e}"));
+    }
+}
+
+fn shell_open(target: &str) -> bool {
+    let wide: Vec<u16> = target.encode_utf16().chain(std::iter::once(0)).collect();
+    unsafe {
+        let initialized = CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+        let mut info = SHELLEXECUTEINFOW {
+            cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+            fMask: SEE_MASK_FLAG_NO_UI | SEE_MASK_NOASYNC,
+            lpVerb: w!("open"),
+            lpFile: ::windows::core::PCWSTR(wide.as_ptr()),
+            nShow: SW_SHOWNORMAL.0,
+            ..Default::default()
+        };
+        let opened = ShellExecuteExW(&mut info).is_ok();
+        if initialized.is_ok() {
+            CoUninitialize();
+        }
+        opened
+    }
 }
 
 pub fn reveal_folder(path: &str) {

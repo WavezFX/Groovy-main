@@ -107,6 +107,14 @@ static CHOICE: std::sync::Mutex<Option<(String, String)>> = std::sync::Mutex::ne
 
 pub fn configure(browser: &str, engine: &str) {
     *CHOICE.lock().unwrap() = Some((browser.to_string(), engine.to_string()));
+    // Speed (SPEED.md): the browsers are found now, off the main thread, not
+    // when the first search waits for them (a few file checks, once a run).
+    static FOUND_EARLY: std::sync::Once = std::sync::Once::new();
+    FOUND_EARLY.call_once(|| {
+        let _ = std::thread::Builder::new().name("browsers".into()).spawn(|| {
+            let _ = installed();
+        });
+    });
 }
 
 fn settings() -> (String, String) {
@@ -296,6 +304,14 @@ mod os {
     /// DuckDuckGo's AppUserModelID, from the Start menu's apps (Get-StartApps).
     /// A fixed command with no user text in it.
     pub fn duckduckgo_aumid() -> Option<String> {
+        // Speed (SPEED.md): PowerShell takes a second or more to start, and the
+        // first search waited for it. It runs only when DuckDuckGo's Store
+        // package is there at all.
+        let packages = std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("Packages");
+        let has = std::fs::read_dir(packages).ok()?.flatten().any(|e| e.file_name().to_string_lossy().to_ascii_lowercase().starts_with("duckduckgo"));
+        if !has {
+            return None;
+        }
         let out = Command::new("powershell.exe")
             .args([
                 "-NoProfile",

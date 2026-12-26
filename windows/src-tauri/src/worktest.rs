@@ -368,7 +368,48 @@ fn command(app: &AppHandle, dir: &Path) -> Result<String, String> {
     let answer = crate::okgroovy::basic::run(app, &basic);
     let answer_ms = t.elapsed().as_millis();
     crate::resources::state::fire(app, crate::resources::state::Event::ReplyDone);
-    Ok(format!("“{heard}” → {answer} (wake heard in {wake_ms} ms, words on this PC in {words_ms} ms, answer in {answer_ms} ms)"))
+    let ahead = transcribed_ahead(&samples);
+    Ok(format!("“{heard}” → {answer} (wake heard in {wake_ms} ms, words on this PC in {words_ms} ms, answer in {answer_ms} ms; {ahead})"))
+}
+
+/// SPEED.md item 2: the same recording through « Hey Groovy »'s own VAD, 30 ms
+/// at a time, then silence. When the words are ready after the recording
+/// ends: transcribed once the stretch ends (before) or from the copy handed
+/// out after 450 ms of silence (now; the stretch still ends at the same time).
+/// The VAD's times are its frames; the transcriptions are timed for real.
+fn transcribed_ahead(samples: &[f32]) -> String {
+    use crate::okgroovy::wake::{Vad, FRAME};
+    let frame_ms = (FRAME * 1000 / speech::SAMPLE_RATE as usize) as f64;
+    let mut vad = Vad::default();
+    let mut audio: Vec<f32> = samples.to_vec();
+    audio.extend(std::iter::repeat_n(0.0, speech::SAMPLE_RATE as usize * 2));
+    let (mut copy, mut ended) = (None, None);
+    for (i, chunk) in audio.chunks(FRAME).enumerate() {
+        let done = vad.feed(chunk);
+        let at = (i + 1) as f64 * frame_ms - samples.len() as f64 * 1000.0 / speech::SAMPLE_RATE as f64;
+        if let Some(c) = vad.take_early() {
+            copy = Some((at, c));
+        }
+        if let Some(seg) = done.into_iter().next() {
+            ended = Some((at, seg, vad.ended_as_early()));
+            break;
+        }
+    }
+    let Some((end_at, segment, as_early)) = ended else { return "transcribed ahead: the VAD never ended the stretch".into() };
+    let t = Instant::now();
+    let whole = speech::transcribe(&segment).map(|x| x.text).unwrap_or_default();
+    let before = end_at + t.elapsed().as_secs_f64() * 1000.0;
+    match copy.filter(|_| as_early) {
+        Some((copy_at, c)) => {
+            let t = Instant::now();
+            let early = speech::transcribe(&c).map(|x| x.text).unwrap_or_default();
+            let after = end_at.max(copy_at + t.elapsed().as_secs_f64() * 1000.0);
+            let same = if early.trim() == whole.trim() { "same words" } else { "different words" };
+            crate::log::line(format!("perf: voice ahead before {before:.0} ms, after {after:.0} ms ({same})"));
+            format!("words ready {before:.0} ms after the recording before, {after:.0} ms transcribed ahead, {same}")
+        }
+        None => "transcribed ahead: no early copy counted".into(),
+    }
 }
 
 /// The conversation ends by itself after the follow-up window, and what it held goes.

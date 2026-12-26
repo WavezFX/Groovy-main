@@ -180,7 +180,14 @@ impl Brain {
         self.last = Instant::now();
         self.messages.push(json!({ "role": "user", "content": transcript }));
         self.trim();
-        let pills = super::ask_island(app, "pills", json!({ "action": "list" })).unwrap_or_default();
+        // Speed (SPEED.md): asking a sleeping web island for the pills woke a
+        // whole WebView2 and held every voice turn up to 5 s; the brain lists
+        // them itself with the pills tool when it needs them.
+        let pills = if crate::island_sleep::awake() {
+            super::ask_island(app, "pills", json!({ "action": "list" })).unwrap_or_default()
+        } else {
+            "not listed yet: call pills with action list when you need them".to_string()
+        };
         let system = system_prompt(&pills);
         let tools = tools();
         let chat_model = app
@@ -207,6 +214,7 @@ impl Brain {
                     return if acted { Ok(Reply { text: String::new(), acted }) } else { Err(err) };
                 }
             };
+            crate::perf::mark("intent");
             let content = turn["content"].as_array().cloned().unwrap_or_default();
             self.messages.push(json!({ "role": "assistant", "content": content.clone() }));
             let text: String = content.iter().filter(|b| b["type"] == "text").filter_map(|b| b["text"].as_str()).collect::<Vec<_>>().join(" ");

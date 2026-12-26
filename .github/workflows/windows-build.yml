@@ -729,6 +729,17 @@ jobs:
           cargo test --workspace 2>&1 | Tee-Object -FilePath rust-tests.txt
           exit $LASTEXITCODE
 
+      # docs/perf/SPEED.md: a fixed set of requests timed through the app's own
+      # code (a mock brain where no real one can be asked), median and p95 per
+      # stage. Same flags as the step above, so nothing is built again.
+      - name: Speed bench, median and p95 per stage (report only)
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 8
+        shell: pwsh
+        run: |
+          cargo test --workspace speed_bench -- --ignored --nocapture 2>&1 | Select-String -Pattern '^\||speed bench' | ForEach-Object { $_.Line }
+
       # Groovy's offline voice (round 3B item 8c): Kokoro downloaded as
       # Settings would, then a sentence spoken through the same path.
       - name: Kokoro and the light voice speak

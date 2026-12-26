@@ -135,7 +135,19 @@ pub struct Vad {
     pub short_extra: usize,
     /// Frames since the stretch began.
     stretch_frames: usize,
+    /// Silence, in frames, after which the stretch so far is handed out early
+    /// to be transcribed ahead (`take_early`); 0: never. The stretch still
+    /// ends only after `hangover` (SPEED.md: nobody is cut off sooner).
+    pub early: usize,
+    early_out: Option<Vec<f32>>,
+    /// An early copy was handed out in this stretch and no speech came after it.
+    early_live: bool,
+    /// The last stretch handed out ended as its early copy did (only silence after).
+    ended_as_early: bool,
 }
+
+/// 450 ms of silence: the stretch so far is transcribed ahead.
+pub const EARLY: usize = 15;
 
 /// A stretch younger than this (1.8 s) waits `short_extra` frames longer.
 pub const SHORT_STRETCH: usize = 60;
@@ -159,6 +171,10 @@ impl Default for Vad {
             hangover: 25,
             short_extra: SHORT_EXTRA,
             stretch_frames: 0,
+            early: EARLY,
+            early_out: None,
+            early_live: false,
+            ended_as_early: false,
         }
     }
 }
@@ -167,6 +183,18 @@ impl Vad {
     #[cfg(test)]
     pub fn in_speech(&self) -> bool {
         self.in_speech
+    }
+
+    /// The stretch so far, once, after `early` frames of silence: transcribing
+    /// it now saves that time if the stretch then ends with no more speech.
+    pub fn take_early(&mut self) -> Option<Vec<f32>> {
+        self.early_out.take()
+    }
+
+    /// The stretch just handed out is the last early copy plus silence only,
+    /// so that copy's transcript is this stretch's.
+    pub fn ended_as_early(&self) -> bool {
+        self.ended_as_early
     }
 
     /// Feeds 16 kHz samples; the stretches of speech that ended.
@@ -186,12 +214,20 @@ impl Vad {
                 self.current.extend_from_slice(&self.frame);
                 if speech {
                     self.silent_frames = 0;
+                    // Speech went on: the early copy is out of date.
+                    self.early_live = false;
                 } else {
                     self.silent_frames += 1;
                 }
                 self.stretch_frames += 1;
                 let extra = if self.stretch_frames < SHORT_STRETCH { self.short_extra } else { 0 };
+                if self.early > 0 && self.silent_frames == self.early && self.early < self.hangover + extra {
+                    self.early_out = Some(self.current.clone());
+                    self.early_live = true;
+                }
                 if self.silent_frames >= self.hangover + extra || self.current.len() >= MAX_SEGMENT {
+                    self.ended_as_early = std::mem::take(&mut self.early_live) && self.silent_frames >= self.hangover + extra;
+                    self.early_out = None;
                     done.push(std::mem::take(&mut self.current));
                     self.in_speech = false;
                     self.speech_frames = 0;
@@ -229,6 +265,9 @@ impl Vad {
         self.current.clear();
         self.preroll.clear();
         self.frame.clear();
+        self.early_out = None;
+        self.early_live = false;
+        self.ended_as_early = false;
     }
 }
 
@@ -349,5 +388,50 @@ mod tests {
     fn french_answers_are_spoken_in_french() {
         assert_eq!(speech_lang("C'est fait, j'ai ajouté Stripe pour toi."), Some("fr-FR"));
         assert_eq!(speech_lang("Done, Stripe is in the island."), None);
+    }
+
+    #[test]
+    fn the_early_copy_comes_at_450_ms_and_counts_only_if_no_speech_follows() {
+        let tone = |ms: usize| -> Vec<f32> { (0..16 * ms).map(|i| (i as f32 * 0.2).sin() * 0.3).collect() };
+        let quiet = |ms: usize| vec![0.0f32; 16 * ms];
+        // Said, then silence: the early copy after 450 ms, the stretch at 750 ms (+360 for a short one), the copy valid.
+        let mut vad = Vad::default();
+        assert!(vad.feed(&tone(2000)).is_empty());
+        assert!(vad.feed(&quiet(420)).is_empty());
+        assert!(vad.take_early().is_none());
+        assert!(vad.feed(&quiet(60)).is_empty());
+        let early = vad.take_early().expect("an early copy at 450 ms");
+        assert!(vad.take_early().is_none(), "handed out once");
+        let done = vad.feed(&quiet(400));
+        assert_eq!(done.len(), 1);
+        assert!(vad.ended_as_early());
+        assert!(done[0].len() > early.len() && done[0][..early.len()] == early[..]);
+        // A pause of 500 ms and more words: the early copy is out of date.
+        let mut vad = Vad::default();
+        vad.feed(&tone(2000));
+        vad.feed(&quiet(500));
+        let first = vad.take_early().expect("the first pause's copy");
+        vad.feed(&tone(800));
+        assert!(!vad.early_live, "speech went on");
+        // The next pause hands out a newer copy: that one is the stretch's.
+        vad.feed(&quiet(470));
+        let second = vad.take_early().expect("the second pause's copy");
+        assert!(second.len() > first.len() + 16 * 800);
+        let done = vad.feed(&quiet(400));
+        assert_eq!(done.len(), 1);
+        assert!(vad.ended_as_early() && done[0][..second.len()] == second[..]);
+        // Speech right up to a stretch that is too long: no early copy counts.
+        let mut vad = Vad::default();
+        vad.feed(&tone(1000));
+        vad.feed(&quiet(500));
+        let _ = vad.take_early();
+        let done = vad.feed(&tone(12_000));
+        assert_eq!(done.len(), 1);
+        assert!(!vad.ended_as_early());
+        // Off: never.
+        let mut vad = Vad { early: 0, ..Vad::default() };
+        vad.feed(&tone(2000));
+        vad.feed(&quiet(900));
+        assert!(vad.take_early().is_none() && !vad.ended_as_early());
     }
 }

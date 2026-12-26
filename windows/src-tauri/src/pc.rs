@@ -454,7 +454,7 @@ pub fn run(action: &Action) -> Result<String, String> {
             cb.set_text(text.clone()).map_err(|e| e.to_string())?;
             Ok(t("It's on your clipboard."))
         }
-        Action::Type(text) => crate::flow::os::send_text(text).map(|_| t("Typed.")),
+        Action::Type(text) => type_text(text).map(|_| t("Typed.")),
         Action::MemoryUse => {
             let hogs = crate::models::memory_hogs();
             if hogs.is_empty() {
@@ -464,6 +464,22 @@ pub fn run(action: &Action) -> Result<String, String> {
             Ok(format!("{}\n{}", t("Using the most memory:"), lines.join("\n")))
         }
     }
+}
+
+/// Past this many characters a text is pasted, not typed (SPEED.md: an app
+/// takes each typed character as its own message, so 1,800 of them took it
+/// seconds; a paste is one).
+const PASTE_FROM: usize = 200;
+
+/// Types `text` where the cursor is: all of it in one SendInput batch as
+/// Unicode characters (no keyboard layout or IME in the way), or a long text
+/// pasted through the clipboard, which gets back what it held right after
+/// (flow/paste.rs). If the paste can't be sent, it is typed as before.
+pub fn type_text(text: &str) -> Result<(), String> {
+    if text.encode_utf16().count() >= PASTE_FROM && crate::flow::paste::paste(text, false) == crate::flow::paste::Outcome::Pasted {
+        return Ok(());
+    }
+    crate::flow::os::send_text(text)
 }
 
 /// What the This PC panel's controls ask for (round 3C item 4): the answer,
@@ -558,7 +574,7 @@ pub fn discord_message(to: Option<String>, text: String) -> Result<String, Strin
     }
     let may_type = crate::db::conn().is_ok_and(|c| crate::tools::permission(&c, "type_text") == crate::tools::Perm::Allow);
     if may_type {
-        crate::flow::os::send_text(&text)?;
+        type_text(&text)?;
         return Ok(tf("Your message to {name} is typed in Discord: press Enter to send it.", &[("name", &to)]));
     }
     let mut cb = arboard::Clipboard::new().map_err(|e| e.to_string())?;

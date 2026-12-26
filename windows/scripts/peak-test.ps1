@@ -123,7 +123,7 @@ foreach ($k in $results.Keys) {
   if (-not $ok) { $failed++ }
   Write-Host ("  [{0}] {1}" -f $(if ($ok) { "PASS" } else { "FAIL" }), $k)
 }
-if (Test-Path $log) { Get-Content $log | Select-String "memory:|peak test|peak page|peak roles|Kokoro|light voice|Whisper" | ForEach-Object {
+if (Test-Path $log) { Get-Content $log | Select-String "memory:|peak test|peak page|peak roles|Kokoro|light voice|Whisper|game mode:|perf: voice" | ForEach-Object {
   $line = [regex]::Replace("$_", 'wv(\d+)', { param($m) $r = $script:roles[[int]$m.Groups[1].Value]; if ($r) { $r } else { $m.Value } })
   Write-Host "  log: $line"
 } }
