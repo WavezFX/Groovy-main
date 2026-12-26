@@ -87,6 +87,8 @@ pub const HIDDEN: &[NavPage] = &[
     p("creative", n_("Creative apps"), ""),
     p("overview", n_("Overview"), ""),
     p("recap", n_("Weekly recap"), ""),
+    // Stage 6, item 3: the Coding Studio (src/studio/main.ts), its first native half.
+    p("studio", n_("Coding Studio"), ""),
     p("speechsetup", n_("Set up speech"), n_("Three steps, about two minutes: the microphone, the speech model, and a test.")),
     // Dictation's tabs (hub/nav.ts's TABS; notes and insights are its HIDDEN too).
     p("snippets", n_("Snippets"), n_("Say the trigger while dictating: Groovy pastes the whole text in its place.")),
@@ -96,7 +98,7 @@ pub const HIDDEN: &[NavPage] = &[
 ];
 
 /// The pages drawn natively so far; the others open the web Settings on that page.
-pub const NATIVE: &[&str] = &["island", "general", "sounds", "about", "quick", "shortcuts", "speechsetup", "clipboard", "spotify", "music", "mailcard", "discord", "creative", "overview", "recap", "speaking", "listening", "brains", "permissions", "skills", "memory", "system", "reminders", "browser", "accounts", "wardrobe", "dictation", "snippets", "styles", "notes", "insights"];
+pub const NATIVE: &[&str] = &["island", "general", "sounds", "about", "quick", "shortcuts", "speechsetup", "clipboard", "spotify", "music", "mailcard", "discord", "creative", "overview", "recap", "speaking", "listening", "brains", "permissions", "skills", "memory", "system", "reminders", "browser", "accounts", "wardrobe", "dictation", "snippets", "styles", "notes", "insights", "studio"];
 
 pub fn is_native(page: &str) -> bool {
     NATIVE.contains(&page)
@@ -116,7 +118,7 @@ pub fn sidebar_of(id: &str) -> &'static str {
     match id {
         "sounds" => "speaking",
         "about" | "shortcuts" | "clipboard" => "general",
-        "spotify" | "music" | "mailcard" | "discord" | "creative" | "overview" | "recap" => "island",
+        "spotify" | "music" | "mailcard" | "discord" | "creative" | "overview" | "recap" | "studio" => "island",
         "speechsetup" => "dictation",
         "snippets" | "styles" | "notes" | "insights" => "dictation",
         _ => nav_pages().find(|p| p.id == id).map(|p| p.id).unwrap_or("island"),
@@ -276,6 +278,7 @@ pub fn page(id: &str, s: &Value, f: &Facts) -> Option<Page> {
         "insights" => insights(f),
         "shortcuts" => shortcuts(s, f),
         "clipboard" => clipboard(s, f),
+        "studio" => coding_studio(f),
         "spotify" => super::cards::spotify(&f.extra),
         "music" => super::cards::music(&f.extra),
         "mailcard" => super::cards::mail(&f.extra),
@@ -890,6 +893,101 @@ fn clipboard(s: &Value, f: &Facts) -> Vec<Card> {
         rows.push(row("Clear", None, button("clip-clear", "Clear", false)));
     }
     vec![Card { title: None, rows }]
+}
+
+// ── The Coding Studio (src/studio/main.ts) ───────────────────────────────────
+
+/// Lines of text shown as rows, at most `max`, each cut to 90 characters (tabs as two spaces).
+fn text_rows(text: &str, max: usize) -> Vec<Row> {
+    text.lines()
+        .take(max)
+        .map(|l| {
+            let l = l.replace('\t', "  ");
+            let shown = if l.chars().count() > 90 { format!("{}…", l.chars().take(89).collect::<String>()) } else { l };
+            Row { name: if shown.trim().is_empty() { " ".into() } else { shown }, detail: None, ctl: Ctl::None }
+        })
+        .collect()
+}
+
+/// The Studio's first native half: the projects, the folder's files, the open file (read),
+/// search in the project and git's views. `f.extra`: {"workspaces": [Workspace], "ws": id,
+/// "dir": "", "entries": [Entry] | {"error"}, "file": {"path", "text" | "error"}, "query",
+/// "hits": [Hit], "git": {"what", "text"}, "message"}.
+fn coding_studio(f: &Facts) -> Vec<Card> {
+    let x = &f.extra;
+    let mut cards = vec![];
+    let list = x["workspaces"].as_array().cloned().unwrap_or_default();
+    let ws = x["ws"].as_i64();
+    let mut rows = vec![];
+    if list.is_empty() {
+        rows.push(row("No project yet", Some("Open a project folder to start."), Ctl::None));
+    }
+    for w in &list {
+        let id = w["id"].as_i64().unwrap_or(0);
+        let name = w["name"].as_str().unwrap_or("");
+        let shown = if w["exists"] == true { name.to_string() } else { format!("{name} ({})", t("missing")) };
+        let ctl = if Some(id) == ws { Ctl::None } else { button(&format!("studio:ws:{id}"), "Open", false) };
+        rows.push(Row { name: shown, detail: w["path"].as_str().map(String::from), ctl });
+    }
+    rows.push(row("Open folder…", None, button("studio:add", "Open folder…", false)));
+    if let Some(m) = x["message"].as_str().filter(|m| !m.is_empty()) {
+        rows.push(Row { name: m.to_string(), detail: None, ctl: Ctl::None });
+    }
+    cards.push(Card { title: Some(t("Project")), rows });
+    let Some(ws) = ws else { return cards };
+    let current = list.iter().find(|w| w["id"].as_i64() == Some(ws));
+    if current.is_some_and(|w| w["exists"] != true) {
+        cards.push(Card { title: Some(t("Files")), rows: vec![row("This folder is gone.", None, Ctl::None)] });
+        return cards;
+    }
+    // The folder shown, its parent first.
+    let dir = x["dir"].as_str().unwrap_or("");
+    let mut rows = vec![];
+    if !dir.is_empty() {
+        let up = dir.rsplit_once('/').map_or("", |(p, _)| p);
+        rows.push(Row { name: format!("{dir}/"), detail: None, ctl: button(&format!("studio:dir:{up}"), "Back", false) });
+    }
+    if let Some(e) = x["entries"]["error"].as_str() {
+        rows.push(Row { name: e.to_string(), detail: None, ctl: Ctl::None });
+    }
+    for e in x["entries"].as_array().into_iter().flatten().take(200) {
+        let (name, path) = (e["name"].as_str().unwrap_or(""), e["path"].as_str().unwrap_or(""));
+        let dir = e["dir"] == true;
+        let id = if dir { format!("studio:dir:{path}") } else { format!("studio:file:{path}") };
+        rows.push(Row { name: if dir { format!("{name}/") } else { name.to_string() }, detail: None, ctl: Ctl::Button { id, label: t("Open"), primary: false } });
+    }
+    cards.push(Card { title: Some(t("Files")), rows });
+    // The open file, read.
+    let file = &x["file"];
+    let rows = match (file["path"].as_str(), file["text"].as_str(), file["error"].as_str()) {
+        (Some(p), _, Some(e)) => vec![Row { name: format!("{p} — {e}"), detail: None, ctl: Ctl::None }],
+        (Some(_), Some(text), _) => text_rows(text, 400),
+        _ => vec![row("No file open", None, Ctl::None)],
+    };
+    cards.push(Card { title: Some(file["path"].as_str().map_or_else(|| t("Editor"), String::from)), rows });
+    // Search in the project.
+    let mut rows = vec![Row { name: t("Search in the project"), detail: None, ctl: field("studio:search", x["query"].as_str().unwrap_or(""), "Search in the project") }];
+    if let Some(hits) = x["hits"].as_array() {
+        if hits.is_empty() {
+            rows.push(row("Nothing found.", None, Ctl::None));
+        }
+        for h in hits.iter().take(50) {
+            let (p, line) = (h["path"].as_str().unwrap_or(""), h["line"].as_u64().unwrap_or(0));
+            let text = h["text"].as_str().unwrap_or("").trim().chars().take(80).collect::<String>();
+            rows.push(Row { name: format!("{p}:{line}"), detail: Some(text), ctl: button(&format!("studio:file:{p}"), "Open", false) });
+        }
+    }
+    cards.push(Card { title: Some(t("Search")), rows });
+    // git's views.
+    let mut rows = vec![Row { name: t("Git"), detail: None, ctl: Ctl::None }];
+    for (id, label) in [("status", "Status"), ("diff", "Diff"), ("log", "Log")] {
+        rows.push(row(label, None, button(&format!("studio:git:{id}"), label, x["git"]["what"] == id)));
+    }
+    if let Some(text) = x["git"]["text"].as_str() {
+        rows.extend(text_rows(text, 200));
+    }
+    cards.push(Card { title: Some(t("Git")), rows });
+    cards
 }
 
 // ── Set up speech (hub/pages/speechsetup.ts) ─────────────────────────────────
@@ -2925,7 +3023,7 @@ mod tests {
         let ids: Vec<_> = nav_pages().map(|p| p.id).collect();
         assert_eq!(ids, ["wardrobe", "brains", "memory", "skills", "speaking", "listening", "dictation", "island", "accounts", "reminders", "browser", "permissions", "general", "system"]);
         let web = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../src/hub/nav.ts")).unwrap();
-        for p in nav_pages().chain(HIDDEN.iter().filter(|p| !["quick", "shortcuts", "clipboard", "spotify", "mailcard", "discord", "creative", "overview", "recap"].contains(&p.id))) {
+        for p in nav_pages().chain(HIDDEN.iter().filter(|p| !["quick", "shortcuts", "clipboard", "spotify", "mailcard", "discord", "creative", "overview", "recap", "studio"].contains(&p.id))) {
             assert!(web.contains(&format!("p(\"{}\"", p.id)) || web.contains(&format!("{{ id: \"{}\"", p.id)), "{} is a web page", p.id);
             assert!(web.contains(&format!("N_(\"{}\")", p.title)), "{}'s title is the web's", p.id);
         }
@@ -3609,5 +3707,28 @@ mod tests {
         crate::i18n::set_for_test("ar");
         assert_ne!(page("island", &s, &f).unwrap().title, "Layout & tiles");
         crate::i18n::set_for_test("en");
+    }
+
+    #[test]
+    fn the_studio_page_shows_projects_files_the_open_file_search_and_git() {
+        let f = |extra: Value| Facts { extra, ..Facts::default() };
+        let p = page("studio", &defaults(), &f(json!({}))).unwrap();
+        assert_eq!(p.cards.len(), 1, "no project open: only the projects");
+        let x = json!({
+            "workspaces": [{ "id": 3, "name": "app", "path": "C:/app", "exists": true, "git": true }, { "id": 4, "name": "old", "path": "C:/old", "exists": false, "git": false }],
+            "ws": 3, "dir": "src", "entries": [{ "name": "lib", "path": "src/lib", "dir": true, "size": 0 }, { "name": "main.rs", "path": "src/main.rs", "dir": false, "size": 9 }],
+            "file": { "path": "src/main.rs", "text": "fn main() {\n\tprintln!(\"hi\");\n}" },
+            "hits": [{ "path": "src/main.rs", "line": 2, "text": "println" }], "git": { "what": "status", "text": "## main\n M src/main.rs" }
+        });
+        let p = page("studio", &defaults(), &f(x)).unwrap();
+        let all = format!("{:?}", p);
+        for id in ["studio:ws:4", "studio:add", "studio:dir:src/lib", "studio:file:src/main.rs", "studio:dir:", "studio:search", "studio:git:diff"] {
+            assert!(all.contains(id), "{id}");
+        }
+        assert!(!all.contains("studio:ws:3"), "the open project has no Open");
+        assert_eq!(p.cards.len(), 5);
+        assert_eq!(p.cards[2].rows.len(), 3, "three lines of the file");
+        assert!(p.cards[2].rows[1].name.starts_with("  println"), "tabs as two spaces");
+        assert!(p.cards[4].rows.iter().any(|r| r.name == " M src/main.rs"));
     }
 }

@@ -121,7 +121,7 @@ pub fn resolve_in(root: &Path, rel: &str) -> Result<PathBuf, String> {
     Ok(full)
 }
 
-fn root_of(conn: &Connection, ws: i64) -> Result<PathBuf, String> {
+pub(crate) fn root_of(conn: &Connection, ws: i64) -> Result<PathBuf, String> {
     let w = workspace(conn, ws)?;
     if !w.exists {
         return Err("The workspace folder is gone.".into());
@@ -480,7 +480,7 @@ pub fn stop(run: u64) -> bool {
 
 // ── Git ───────────────────────────────────────────────────────────────────────
 
-fn git(root: &Path, args: &[&str]) -> Result<String, String> {
+pub(crate) fn git(root: &Path, args: &[&str]) -> Result<String, String> {
     let mut cmd = Command::new("git");
     cmd.args(args).current_dir(root).stdin(Stdio::null());
     #[cfg(windows)]
@@ -633,7 +633,7 @@ pub fn studio_workspaces() -> Result<Vec<Workspace>, String> {
     workspaces(&*db::conn()?)
 }
 
-async fn pick_folder(app: &AppHandle, title: String) -> Result<Option<PathBuf>, String> {
+pub(crate) async fn pick_folder(app: &AppHandle, title: String) -> Result<Option<PathBuf>, String> {
     use tauri_plugin_dialog::DialogExt;
     let (tx, rx) = tokio::sync::oneshot::channel();
     app.dialog().file().set_title(title).pick_folder(move |p| {
@@ -882,6 +882,12 @@ pub fn open_studio_window(app: AppHandle) {
 pub const LABEL: &str = "studio";
 
 pub fn show(app: &AppHandle) {
+    // With the native island, the Studio's native page (Rust UI stage 6, item 3).
+    #[cfg(windows)]
+    if crate::native_island::active() && crate::native_island::settings::open(app, Some("studio")) {
+        log::line("native settings: the Coding Studio, native");
+        return;
+    }
     crate::resources::ceiling::one_panel(app, LABEL);
     if let Some(win) = app.get_webview_window(LABEL) {
         let _ = win.unminimize();

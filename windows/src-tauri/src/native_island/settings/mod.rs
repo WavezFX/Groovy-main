@@ -127,6 +127,23 @@ mod os {
                 c["whisper"] = serde_json::json!(crate::flow::uses_whisper(app));
             }
             "clipboard" => x["items"] = serde_json::to_value(crate::clipboard::clipboard_history()).unwrap_or_default(),
+            // The Coding Studio: its projects and the shown folder, read as the page is drawn.
+            "studio" => {
+                if let Ok(conn) = crate::db::conn() {
+                    let list = crate::studio::workspaces(&conn).unwrap_or_default();
+                    if x["ws"].as_i64().is_none_or(|id| !list.iter().any(|w| w.id == id)) {
+                        x["ws"] = list.iter().find(|w| w.exists).map_or(serde_json::Value::Null, |w| serde_json::json!(w.id));
+                    }
+                    if let Some(ws) = x["ws"].as_i64() {
+                        let dir = x["dir"].as_str().unwrap_or("").to_string();
+                        x["entries"] = match crate::studio::root_of(&conn, ws).and_then(|root| crate::studio::list_dir(&root, &dir)) {
+                            Ok(e) => serde_json::to_value(e).unwrap_or_default(),
+                            Err(e) => serde_json::json!({ "error": e }),
+                        };
+                    }
+                    x["workspaces"] = serde_json::to_value(list).unwrap_or_default();
+                }
+            }
             "shortcuts" => x["report"] = serde_json::to_value(crate::shortcuts::status(app)).unwrap_or_default(),
             "speechsetup" => {
                 // The microphone opens with the page (its level meter) and closes when it's left.
@@ -333,6 +350,25 @@ mod os {
                     Ok(()) => win::close(),
                     Err(e) => crate::log::line(format!("native settings: clipboard copy: {e}")),
                 }
+            }
+            // ── The Coding Studio (stage 6, item 3) ──
+            Act::Press(id) if id.starts_with("studio:") => studio_press(app, &id["studio:".len()..]),
+            Act::Set(key, value) if key == "studio:search" => {
+                let q = value.as_str().unwrap_or("").trim().to_string();
+                extra_put("studio", |v| {
+                    v["query"] = serde_json::json!(q);
+                    v["hits"] = serde_json::Value::Null;
+                });
+                let ws = extra_of("studio")["ws"].as_i64();
+                if let (Some(ws), false) = (ws, q.is_empty()) {
+                    let a = app.clone();
+                    let _ = std::thread::Builder::new().name("groovy-studio-search".into()).spawn(move || {
+                        let hits = crate::db::conn().and_then(|c| crate::studio::root_of(&c, ws)).map(|root| crate::studio::search(&root, &q, 200)).unwrap_or_default();
+                        extra_put("studio", |v| v["hits"] = serde_json::to_value(hits).unwrap_or_default());
+                        redraw_if(&a, "studio");
+                    });
+                }
+                redraw(app);
             }
             Act::Press(id) if id == "clip-clear" => {
                 crate::clipboard::clipboard_clear();
@@ -1099,6 +1135,50 @@ mod os {
                 }
             });
         });
+    }
+
+    /// The Studio page's buttons: a project, a folder, a file, Open folder…, git's views.
+    fn studio_press(app: &AppHandle, what: &str) {
+        let ws = extra_of("studio")["ws"].as_i64();
+        let root = move || crate::db::conn().and_then(|c| crate::studio::root_of(&c, ws.unwrap_or(-1)));
+        if let Some(id) = what.strip_prefix("ws:").and_then(|n| n.parse::<i64>().ok()) {
+            extra_put("studio", |v| *v = serde_json::json!({ "ws": id, "dir": "" }));
+        } else if let Some(dir) = what.strip_prefix("dir:") {
+            extra_put("studio", |v| v["dir"] = serde_json::json!(dir));
+        } else if let Some(path) = what.strip_prefix("file:") {
+            let file = match root().and_then(|r| crate::studio::read_text(&r, path)) {
+                Ok(f) if f.binary => serde_json::json!({ "path": path, "error": t("not a text file, or too large to edit here") }),
+                Ok(f) => serde_json::json!({ "path": path, "text": f.text }),
+                Err(e) => serde_json::json!({ "path": path, "error": e }),
+            };
+            extra_put("studio", |v| v["file"] = file);
+        } else if what == "add" {
+            let a = app.clone();
+            tauri::async_runtime::spawn(async move {
+                match crate::studio::studio_add_workspace(a.clone()).await {
+                    Ok(Some(w)) => extra_put("studio", |v| *v = serde_json::json!({ "ws": w.id, "dir": "" })),
+                    Ok(None) => {}
+                    Err(e) => extra_put("studio", |v| v["message"] = serde_json::json!(e)),
+                }
+                redraw_if(&a, "studio");
+            });
+            return;
+        } else if let Some(view) = what.strip_prefix("git:") {
+            let view = view.to_string();
+            let a = app.clone();
+            let _ = std::thread::Builder::new().name("groovy-studio-git".into()).spawn(move || {
+                let args: &[&str] = match view.as_str() {
+                    "diff" => &["diff", "--no-color"],
+                    "log" => &["log", "--oneline", "--decorate", "-n", "30", "--no-color"],
+                    _ => &["status", "--short", "--branch"],
+                };
+                let text = root().and_then(|r| crate::studio::git(&r, args)).unwrap_or_else(|e| e);
+                extra_put("studio", |v| v["git"] = serde_json::json!({ "what": view, "text": text }));
+                redraw_if(&a, "studio");
+            });
+            return;
+        }
+        redraw(app);
     }
 
     /// A wardrobe edit (model::wardrobe_edit) saved as the web's commit() saves it.
@@ -1996,6 +2076,29 @@ mod os {
         say(&format!("buddy sheet: {sheet}"));
         ev("shortcut", serde_json::json!("desktopToggle"), 2500, "desktop: home");
         ev("open-wardrobe", serde_json::Value::Null, 2500, "open-wardrobe");
+        // Stage 6, item 3: the Coding Studio's native page, opened as the menu opens it, with a
+        // made-up project: its files, a file read, git's status (no repository: git says so).
+        let dir = std::env::temp_dir().join("groovy-ci-studio");
+        let _ = std::fs::create_dir_all(dir.join("src"));
+        let _ = std::fs::write(dir.join("src").join("main.rs"), "fn main() {\n    println!(\"hello from the CI tour\");\n}\n");
+        let ws = crate::db::conn().and_then(|c| crate::studio::add_workspace(&c, &dir)).map(|w| w.id).ok();
+        main(Box::new(|a| crate::studio::show(a)));
+        wait(2000);
+        say("studio");
+        if let Some(ws) = ws {
+            main(Box::new(move |a| {
+                on_act(a, Act::Press(format!("studio:ws:{ws}")));
+                on_act(a, Act::Press("studio:file:src/main.rs".into()));
+                on_act(a, Act::Press("studio:git:status".into()));
+            }));
+            wait(2000);
+            say("studio: file");
+            if let Ok(c) = crate::db::conn() {
+                let _ = c.execute("DELETE FROM workspaces WHERE id = ?1", [ws]);
+            }
+        } else {
+            say("studio: file (no project)");
+        }
         // The home's System, Reminders and Clipboard tiles open their native pages.
         ev("island-open-view", serde_json::json!("clipboard"), 2500, "clipboard card");
         // Stage 6: the home's other full cards and the recap, native pages (cards.rs).
@@ -2184,7 +2287,7 @@ mod os {
             std::thread::sleep(std::time::Duration::from_secs(3));
             say("island");
             // Stage 6: the home's full cards and the recap after the pages (cards.rs).
-            for page in ["general", "sounds", "about", "speaking", "listening", "brains", "permissions", "skills", "memory", "system", "wardrobe", "accounts", "reminders", "browser", "dictation", "snippets", "styles", "notes", "insights", "spotify", "music", "mailcard", "discord", "creative", "overview", "recap"] {
+            for page in ["general", "sounds", "about", "speaking", "listening", "brains", "permissions", "skills", "memory", "system", "wardrobe", "accounts", "reminders", "browser", "dictation", "snippets", "styles", "notes", "insights", "spotify", "music", "mailcard", "discord", "creative", "overview", "recap", "studio"] {
                 std::thread::sleep(std::time::Duration::from_secs(4));
                 main(&app, Box::new(move |a| on_act(a, Act::Go(page))));
                 std::thread::sleep(std::time::Duration::from_millis(800));

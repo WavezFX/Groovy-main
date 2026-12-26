@@ -24370,6 +24370,28 @@
    "pt-BR": "Não foi possível mostrar o código de pareamento.",
    "ru": "Не удалось показать код сопряжения.",
    "id": "Kode pemasangan tidak dapat ditampilkan."
+  },
+  "Files": {
+   "zh-Hans": "文件",
+   "hi": "फ़ाइलें",
+   "es": "Archivos",
+   "ar": "الملفات",
+   "fr": "Fichiers",
+   "bn": "ফাইল",
+   "pt-BR": "Arquivos",
+   "ru": "Файлы",
+   "id": "Berkas"
+  },
+  "Git": {
+   "zh-Hans": "Git",
+   "hi": "Git",
+   "es": "Git",
+   "ar": "Git",
+   "fr": "Git",
+   "bn": "Git",
+   "pt-BR": "Git",
+   "ru": "Git",
+   "id": "Git"
   }
  }
 }
