@@ -4,7 +4,8 @@
 # card, every native Settings page, a tile's menu, the phone's pairing code, the
 # quick settings; stage 6: the shortcuts, the tray, reminders, « look at the screen? »,
 # mail, a task card, the wake word's call, Shortcuts, Set up speech, local models,
-# memory editing; Groovy on the desktop out, poked, dizzy and home, each photographed
+# memory editing; Groovy on the desktop out, poked, dizzy and home, each photographed,
+# and the recap's share picture kept beside the shots
 # with groovy.exe's MB), while a watcher looks for WebView2 four times a second; the report
 # has a row per part saying whether a WebView2 process started during it.
 # It records whether any WebView2 process of Groovy's ever started, when, during
