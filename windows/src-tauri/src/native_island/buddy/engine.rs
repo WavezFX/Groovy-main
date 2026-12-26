@@ -6,13 +6,15 @@
 // pokes, three pokes → dizzy, emotes, the greeting). Every spring snaps to its
 // target, so at rest `moving()` is false and nothing asks for a frame.
 //
-// Not here (the island's own, or not yet native): the corner minis and their
-// life scheduler, the drop slot's morph, the wardrobe's outfits and layers,
-// the growth art drawn on him (drawSkinBehind/Body/Front) and the user's own
-// colours (appearance.ts).
+// Also his wardrobe (outfits.rs: what he wears, one item per slot, arriving
+// and leaving as the web's do), what grows on him (growth.rs) and the user's
+// own colours (appearance.ts styleWith). Not here (the island's own): the
+// corner minis and their life scheduler, the drop slot's morph.
 
 use std::f32::consts::PI;
 
+use super::growth::{self, SkinState};
+use super::outfits::{self, Head, OutfitState};
 use super::paint::{Ctx, Paint, Path, Rgba};
 use crate::native_island::life::Rng;
 
@@ -191,6 +193,67 @@ pub fn style_at(look: &str, stage: u32) -> Style {
     }
 }
 
+/// The user's colours (appearance.ts Appearance); None keeps the look's.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Appearance {
+    pub body: Option<Rgba>,
+    pub body2: Option<Rgba>,
+    pub glow: Option<Rgba>,
+    pub eyes: Option<Rgba>,
+}
+
+impl Appearance {
+    /// From the wardrobe's stored appearance ({ body, body2, glow, eyes } as "#rrggbb").
+    pub fn from_json(v: &serde_json::Value) -> Appearance {
+        let hex = |k: &str| {
+            let s = v[k].as_str().unwrap_or("");
+            if s.len() == 7 && s.starts_with('#') && s[1..].chars().all(|c| c.is_ascii_hexdigit()) {
+                super::art::color(s)
+            } else {
+                None
+            }
+        };
+        Appearance { body: hex("body"), body2: hex("body2"), glow: hex("glow"), eyes: hex("eyes") }
+    }
+}
+
+/// appearance.ts lighten, on 0…255 channels rounded as the web rounds them.
+fn lighten(c: Rgba, t: f32) -> Rgba {
+    let ch = |v: f32| {
+        let b = (v * 255.0).round();
+        (b + (255.0 - b) * t).round() / 255.0
+    };
+    Rgba(ch(c.0), ch(c.1), ch(c.2), 1.0)
+}
+
+/// styleAt with the board's eye colours for the stage (gems at 6), then styleWith's colours.
+pub fn style_full(look: &str, stage: u32, a: &Appearance) -> Style {
+    let mut s = style_at(look, stage);
+    let (iris, core) = growth::eye_colours(growth::look_of(s.nature), stage.min(6));
+    if let Some(i) = iris {
+        s.iris = i;
+    }
+    if let Some(c) = core {
+        s.iris_core = c;
+    }
+    if let Some(b) = a.body {
+        s.body_top = b;
+        s.body_bottom = a.body2.unwrap_or(Rgba(b.0 * 0.86, b.1 * 0.86, b.2 * 0.86, 1.0));
+    } else if let Some(b2) = a.body2 {
+        s.body_bottom = b2;
+    }
+    if let Some(g) = a.glow {
+        s.rim_glow = g.alpha(0.9);
+    }
+    if let Some(e) = a.eyes {
+        s.iris = e.alpha(1.0);
+        s.eye_ink = lighten(e, 0.45);
+        s.eye_glow = e.alpha(0.95);
+        s.iris_core = lighten(e, 0.8);
+    }
+    s
+}
+
 /// skins.ts's SHAPE and FACE: one pillow for every look.
 const SHAPE_W: f32 = 1.0;
 const SHAPE_H: f32 = 1.1;
@@ -320,6 +383,7 @@ struct Act {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum GlideKey {
     Roll,
+    OutfitPresence,
     Hands,
     Blush,
     BadgeS,
@@ -392,10 +456,22 @@ pub struct Engine {
     pub look: String,
     pub stage: u32,
     style: Style,
+    /// The user's colours (appearance.ts), over the look's.
+    appearance: Appearance,
+    /// What he wears: the first item, and the others (appearance.ts combine()), as the web's snapshot.
+    pub outfit: String,
+    outfit_target: String,
+    pub outfit_presence: f32,
+    pub layers: Vec<String>,
     /// Fewer particles and calmer motion, no breath: Windows' animation effects off.
     pub lite: bool,
     phys_dx: f32,
     soft_x: Spring,
+    phys_dy: f32,
+    soft_y: Spring,
+    swing: f32,
+    swing_s: Spring,
+    prev_oy: f32,
     prev_yaw: f32,
     prev_roll: f32,
     tg_yaw: f32,
@@ -478,10 +554,20 @@ impl Engine {
             badge_s: 0.0,
             look: "night".into(),
             stage: 0,
-            style: style_at("night", 0),
+            style: style_full("night", 0, &Appearance::default()),
             lite: false,
             phys_dx: 0.0,
             soft_x: Spring::default(),
+            phys_dy: 0.0,
+            soft_y: Spring::default(),
+            swing: 0.0,
+            swing_s: Spring::default(),
+            prev_oy: 0.0,
+            appearance: Appearance::default(),
+            outfit: String::new(),
+            outfit_target: String::new(),
+            outfit_presence: 0.0,
+            layers: Vec::new(),
             prev_yaw: 0.0,
             prev_roll: 0.0,
             tg_yaw: 0.0,
@@ -565,6 +651,7 @@ impl Engine {
     fn get(&self, k: GlideKey) -> f32 {
         match k {
             GlideKey::Roll => self.roll,
+            GlideKey::OutfitPresence => self.outfit_presence,
             GlideKey::Hands => self.hands,
             GlideKey::Blush => self.blush,
             GlideKey::BadgeS => self.badge_s,
@@ -575,6 +662,7 @@ impl Engine {
     fn set(&mut self, k: GlideKey, v: f32) {
         match k {
             GlideKey::Roll => self.roll = v,
+            GlideKey::OutfitPresence => self.outfit_presence = v,
             GlideKey::Hands => self.hands = v,
             GlideKey::Blush => self.blush = v,
             GlideKey::BadgeS => self.badge_s = v,
@@ -623,10 +711,57 @@ impl Engine {
         }
         self.look = look.to_string();
         self.stage = stage;
-        self.style = style_at(look, stage);
+        self.style = style_full(look, stage, &self.appearance);
         if animated {
             self.squash();
         }
+    }
+
+    /// Turned and nodded at once, with nothing to spring back (the compare sheets' pose).
+    pub fn pose(&mut self, yaw: f32, pitch: f32) {
+        self.yaw = yaw;
+        self.tg_yaw = yaw;
+        self.pitch = pitch;
+        self.tg_pitch = pitch;
+    }
+
+    /// The user's own colours (the wardrobe's), over the look's.
+    pub fn set_appearance(&mut self, a: Appearance) {
+        if a != self.appearance {
+            self.appearance = a;
+            self.style = style_full(&self.look.clone(), self.stage, &self.appearance);
+        }
+    }
+
+    /// Dresses him (BotEngine.setOutfit): the old item lifts off, the new one settles on with a squash.
+    pub fn set_outfit(&mut self, next: &str, animated: bool) {
+        let next = if next == "none" { "" } else { next };
+        if next == self.outfit_target {
+            return;
+        }
+        self.outfit_target = next.to_string();
+        self.glides.retain(|g| g.key != GlideKey::OutfitPresence);
+        let n = next.to_string();
+        let enter = move |e: &mut Engine| {
+            e.outfit = n;
+            e.glide(GlideKey::OutfitPresence, 1.0, 340.0, Some(Box::new(|e: &mut Engine| e.squash())));
+        };
+        if !animated {
+            self.outfit = next.to_string();
+            self.outfit_presence = if next.is_empty() { 0.0 } else { 1.0 };
+        } else if next.is_empty() {
+            self.glide(GlideKey::OutfitPresence, 0.0, 170.0, Some(Box::new(|e: &mut Engine| e.outfit.clear())));
+        } else if self.outfit.is_empty() {
+            self.outfit_presence = 0.0;
+            enter(self);
+        } else {
+            self.glide(GlideKey::OutfitPresence, 0.0, 170.0, Some(Box::new(enter)));
+        }
+    }
+
+    /// Wearing something visible: the body then turns as one piece when it rolls.
+    fn rigid_roll(&self) -> bool {
+        !self.outfit.is_empty() && self.outfit_presence > 0.05
     }
 
     pub fn set_state(&mut self, next: &str, force: bool) {
@@ -1035,6 +1170,8 @@ impl Engine {
             || self.eye_y.vel != 0.0
             || self.badge_swing.v != 0.0
             || self.col != self.col_t
+            || (!self.outfit.is_empty()
+                && (self.soft_x.vel != 0.0 || self.soft_y.vel != 0.0 || self.phys_dx != 0.0 || self.phys_dy != 0.0 || self.swing != 0.0 || self.swing_s.vel != 0.0))
     }
 
     pub fn busy(&self) -> bool {
@@ -1207,11 +1344,29 @@ impl Engine {
         step_spring(&mut self.badge_swing, swing_to, 1.1, 0.25, dt, 0.0008);
         if dt > 0.0 {
             let yaw_vel = (self.yaw - self.prev_yaw) / dt;
-            let tdx = (-yaw_vel * 0.32 - self.tilt * 1.8).clamp(-1.0, 1.0);
+            let oy_vel = (self.oy - self.prev_oy) / dt;
+            let d_roll = self.roll - self.prev_roll;
+            let roll_vel = if d_roll.abs() > PI { 0.0 } else { d_roll / dt };
+            let spin = if self.rigid_roll() { roll_vel * 0.16 } else { 0.0 };
+            let tdx = (-yaw_vel * 0.32 - self.tilt * 1.8 + spin).clamp(-1.0, 1.0);
+            let tdy = (oy_vel * 0.45).clamp(-1.0, 1.0);
             self.soft_x.v = self.phys_dx;
+            self.soft_y.v = self.phys_dy;
             step_spring(&mut self.soft_x, tdx, 1.3, 0.55, dt, 0.0004);
+            step_spring(&mut self.soft_y, tdy, 1.3, 0.55, dt, 0.0004);
             self.phys_dx = self.soft_x.v;
+            self.phys_dy = self.soft_y.v;
+            if self.outfit.is_empty() || self.lite {
+                self.swing = 0.0;
+                self.swing_s.v = 0.0;
+                self.swing_s.vel = 0.0;
+            } else {
+                self.swing_s.v = self.swing;
+                step_spring(&mut self.swing_s, (-self.phys_dx * 0.9).clamp(-0.6, 0.6), 0.95, 0.27, dt, 0.0015);
+                self.swing = self.swing_s.v;
+            }
         }
+        self.prev_oy = self.oy;
         self.prev_yaw = self.yaw;
         self.prev_roll = self.roll;
     }
@@ -1337,17 +1492,51 @@ impl Engine {
             breath(t, if self.state == "sleeping" { 6.5 } else { 4.2 })
         };
         x.save();
+        if self.rigid_roll() && self.roll.abs() > 0.001 {
+            x.translate(cx, cy);
+            x.rotate(self.roll);
+            x.translate(-cx, -cy);
+        }
         self.draw_halo(x, r, rx, ry, cx, cy, b, t);
         self.draw_wisps(x, r, rx, ry, cx, cy, t);
         x.save();
         x.translate(cx, cy);
         x.rotate(self.tilt);
         x.scale(self.sx * (1.0 + 0.008 * b), self.sy * (1.0 + 0.012 * b));
+        let dressed = !self.outfit.is_empty();
+        let mut head = Head::new(r, self.yaw, self.pitch, self.phys_dx, self.phys_dy);
+        head.rx = rx;
+        head.ry = ry;
+        let skin_head = head;
+        head.eyes = Some(self.eye_centres(rx, ry));
+        head.swing = self.swing;
+        let worn: Vec<String> = if dressed { std::iter::once(self.outfit.clone()).chain(self.layers.iter().filter(|l| **l != self.outfit).cloned()).collect() } else { vec![] };
+        let ost = OutfitState { presence: self.outfit_presence, morph: 0.0 };
+        let lift = if dressed { outfits::growth_lift(&worn, &head) * self.outfit_presence.min(1.0) } else { 0.0 };
+        let skin = SkinState { hatless: 1.0, shown: 1.0, time: self.now as f32, lite: self.lite };
+        let (nature, stage) = (self.style.nature, self.stage);
+        for item in &worn {
+            outfits::draw_behind(x, item, &head, &ost);
+        }
         let body = self.body_path(rx, ry);
+        growth::draw_behind(x, nature, stage, &skin_head, &skin);
         self.draw_body(x, &body, r, rx, ry);
+        growth::draw_body(x, nature, stage, &body, &skin_head, &skin);
         self.draw_cheeks(x, &body, r, rx, ry);
         self.draw_eyes(x, &body, r, rx, ry);
         self.draw_mouth(x, r, rx, ry);
+        if lift < 0.5 {
+            growth::draw_front(x, nature, stage, &skin_head, &skin);
+        }
+        for item in &worn {
+            outfits::draw_front(x, item, &head, &ost);
+        }
+        if lift >= 0.5 {
+            x.save();
+            x.translate(0.0, -lift);
+            growth::draw_front(x, nature, stage, &skin_head, &skin);
+            x.restore();
+        }
         x.restore();
         x.restore();
         if let Some(badge) = self.badge {
@@ -1397,7 +1586,8 @@ impl Engine {
     }
 
     fn eye_pitch(&self) -> f32 {
-        let p = EYE_P - FACE_EYE_Y + self.pitch + self.roll;
+        // Rolling with an outfit on, the whole body turns: the eyes must not roll again.
+        let p = EYE_P - FACE_EYE_Y + self.pitch + if self.rigid_roll() { 0.0 } else { self.roll };
         ((p + PI) % (PI * 2.0) + PI * 2.0) % (PI * 2.0) - PI
     }
 
@@ -1490,6 +1680,10 @@ impl Engine {
             stops: vec![(0.0, s.iris_core), (0.22, s.iris), (0.6, s.iris.alpha(0.35)), (1.0, Rgba(0.0, 0.0, 0.0, 0.0))],
         };
         x.fill(&Path::rect(-w, -h * 2.0, w * 2.0, h * 4.0), &g);
+        // Stage 6: the eye is a cut gem.
+        if self.stage >= 6 && self.open > 0.3 {
+            growth::draw_gem_facets(x, growth::look_of(s.nature), w, hh, self.now as f32);
+        }
         x.restore();
         if self.open > 0.3 {
             x.save();
@@ -1671,7 +1865,7 @@ impl Engine {
         let n = self.now;
         let waving = self.wave_start > 0.0 && n >= self.wave_start && n < self.wave_until;
         let prog = if self.roll_total > 0.0 { (self.roll / self.roll_total).clamp(0.0, 1.0) } else { 0.0 };
-        let trail = self.roll - if self.roll != 0.0 { PI / 2.0 * (PI * prog).sin() } else { 0.0 };
+        let trail = (if self.rigid_roll() { 0.0 } else { self.roll }) - if self.roll != 0.0 { PI / 2.0 * (PI * prog).sin() } else { 0.0 };
         let beat = if self.dancing_level > 0.0 { ((n as f32 * DANCE_BPM / 60.0) * PI).sin().abs() * self.dancing_level } else { 0.0 };
         for (i, w) in self.wisp.iter().enumerate() {
             let sd = if i == 1 { 1.0 } else { -1.0 };
@@ -1902,10 +2096,12 @@ mod tests {
 
     #[test]
     fn he_draws_inside_his_window_for_every_state_and_look() {
-        for look in ["night", "ember", "frost"] {
+        // At stage 3 what grows is drawn too: the sea and the heat are wide shapes clipped to
+        // his body, so only stage 0's points are held to the window.
+        for (look, stage) in ["night", "ember", "frost"].into_iter().flat_map(|l| [(l, 0), (l, 3)]) {
             for st in STATES {
                 let mut e = Engine::new(0.0, 5);
-                e.set_look(look, 3, false);
+                e.set_look(look, stage, false);
                 e.set_state(st, true);
                 e.trigger_emote("love", 1.0);
                 let t = run(&mut e, 0.0, 0.8);
@@ -1919,7 +2115,7 @@ mod tests {
                 assert!(r.fills > 10, "{look} {st}: {} fills", r.fills);
                 for (x, y) in &r.points {
                     assert!(x.is_finite() && y.is_finite(), "{look} {st}");
-                    assert!(*x > -40.0 && *x < 160.0 && *y > -60.0 && *y < 160.0, "{look} {st}: ({x}, {y})");
+                    assert!(stage > 0 || (*x > -40.0 && *x < 160.0 && *y > -60.0 && *y < 160.0), "{look} {st}: ({x}, {y})");
                 }
                 if st == "approval" {
                     assert!(r.texts.contains(&"!".to_string()));
@@ -1946,5 +2142,37 @@ mod tests {
         let t = run(&mut e, 0.0, 60.0);
         assert!(!e.moving(), "no blinks or idle gestures with animation effects off");
         assert!(e.next_due() > 0.0 && t > 59.0);
+    }
+
+    #[test]
+    fn dressing_him_arrives_then_rests_and_his_colours_are_the_users() {
+        let mut e = Engine::new(0.0, 9);
+        e.set_state("idle", true);
+        let t = run(&mut e, 0.0, 3.0);
+        e.set_outfit("bucketHat", true);
+        e.layers = vec!["shades".into()];
+        assert!(e.moving(), "the hat is on its way");
+        let t = run(&mut e, t, 3.0);
+        assert_eq!((e.outfit.as_str(), e.outfit_presence), ("bucketHat", 1.0));
+        assert!(!e.moving(), "dressed and still: no frames");
+        let mut r = Recorder::default();
+        {
+            let mut c = Ctx::new(&mut r, Mat::ID);
+            e.paint(&mut c, 120.0, 120.0);
+        }
+        assert_eq!(r.clips, 0);
+        e.set_outfit("none", true);
+        run(&mut e, t, 1.0);
+        assert!(e.outfit.is_empty() && e.outfit_presence == 0.0, "taken off");
+        let a = Appearance::from_json(&serde_json::json!({ "body": "#ff0000", "glow": "#00ff00", "eyes": "#0000ff", "body2": "nope" }));
+        e.set_appearance(a);
+        assert_eq!(e.style.body_top, Rgba::rgb8(255, 0, 0, 1.0));
+        assert!((e.style.body_bottom.0 - 0.86).abs() < 1e-4, "body2 from body × 0.86");
+        assert_eq!(e.style.rim_glow, Rgba::rgb8(0, 255, 0, 0.9));
+        assert_eq!(e.style.iris, Rgba::rgb8(0, 0, 255, 1.0));
+        assert_eq!(e.style.iris_core, Rgba::rgb8(204, 204, 255, 1.0));
+        e.set_appearance(Appearance::default());
+        e.set_look("night", 6, false);
+        assert_eq!(e.style.iris, Rgba::rgb8(15, 169, 88, 1.0), "gem eyes at 6");
     }
 }

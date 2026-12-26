@@ -4,7 +4,8 @@
 # card, every native Settings page, a tile's menu, the phone's pairing code, the
 # quick settings; stage 6: the shortcuts, the tray, reminders, « look at the screen? »,
 # mail, a task card, the wake word's call, Shortcuts, Set up speech, local models,
-# memory editing; Groovy on the desktop out, poked, dizzy and home, each photographed,
+# memory editing; Groovy on the desktop out, poked, dizzy, dressed, grown and home, each
+# photographed, the native half of desktop Groovy's side-by-side sheet (buddy-native.png),
 # and the recap's share picture kept beside the shots
 # with groovy.exe's MB), while a watcher looks for WebView2 four times a second; the report
 # has a row per part saying whether a WebView2 process started during it.
@@ -118,17 +119,23 @@ try {
 
   $env:GROOVY_SLEEP_TEST = "1"
   $env:GROOVY_SETTINGS_DEMO = "tour"
+  # The native half of the side-by-side sheet of desktop Groovy (buddy-native.png).
+  $env:GROOVY_BUDDY_SHEET = (Resolve-Path $OutDir).Path
   $proc = Start-Process -FilePath $Exe -PassThru
-  Remove-Item Env:GROOVY_SLEEP_TEST; Remove-Item Env:GROOVY_SETTINGS_DEMO -ErrorAction SilentlyContinue
+  Remove-Item Env:GROOVY_SLEEP_TEST; Remove-Item Env:GROOVY_SETTINGS_DEMO -ErrorAction SilentlyContinue; Remove-Item Env:GROOVY_BUDDY_SHEET -ErrorAction SilentlyContinue
   $desktopRows = @()
   $on = Wait-Log "native island: on" 40
   Write-Host "native island on: $on"
-  $parts = @("home", "chat", "approval", "shortcut: island", "shortcut: chat", "shortcut: alert", "shortcut: mute", "shortcut: unmute", "tray: open", "open view: chat", "reminder", "look at the screen", "mail", "task card", "wake call", "wake: listen", "wake: ask", "wake: cancelled", "desktop: out", "desktop: poke", "desktop: dizzy", "desktop: home", "open-wardrobe", "clipboard card", "spotify card", "mail card", "discord card", "creative card", "overview card", "service card", "recap", "recap share", "music page", "island", "general", "sounds", "about", "speaking", "listening", "brains", "permissions", "skills", "memory", "system", "wardrobe", "accounts", "reminders", "browser", "dictation", "snippets", "styles", "notes", "insights", "shortcuts", "speechsetup", "fish audio", "local models", "memory edit", "agents by skills", "pairing", "quick", "quick-brains")
+  $parts = @("home", "chat", "approval", "shortcut: island", "shortcut: chat", "shortcut: alert", "shortcut: mute", "shortcut: unmute", "tray: open", "open view: chat", "reminder", "look at the screen", "mail", "task card", "wake call", "wake: listen", "wake: ask", "wake: cancelled", "desktop: out", "desktop: poke", "desktop: dizzy", "desktop: dressed", "desktop: grown", "buddy sheet", "desktop: home", "open-wardrobe", "clipboard card", "spotify card", "mail card", "discord card", "creative card", "overview card", "service card", "recap", "recap share", "music page", "island", "general", "sounds", "about", "speaking", "listening", "brains", "permissions", "skills", "memory", "system", "wardrobe", "accounts", "reminders", "browser", "dictation", "snippets", "styles", "notes", "insights", "shortcuts", "speechsetup", "fish audio", "local models", "memory edit", "agents by skills", "pairing", "quick", "quick-brains")
   foreach ($part in $parts) {
     Stage "before $part"
     $seen = Wait-Log "native tour: $part" 40
     Stage "after $part"
     if (-not $seen) { Write-Host "tour: '$part' not seen in 40 s" }
+    if ($part -eq "buddy sheet") {
+      $sheet = Join-Path $OutDir "buddy-native.png"
+      $desktopRows += "| buddy sheet (native half) | $(if (Test-Path $sheet) { 'buddy-native.png' } else { 'not written' }) | |"
+    }
     if ($part -eq "recap share") {
       # The native share picture, copied next to the other shots.
       $pic = Get-ChildItem -Path ([Environment]::GetFolderPath("MyPictures")), (Join-Path $env:USERPROFILE "Downloads") -Filter "Groovy weekly recap*.png" -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1

@@ -1,0 +1,14 @@
+[
+  { "name": "night 0", "look": "night", "stage": 0, "appearance": {} },
+  { "name": "night 2: bucket hat, specs, leaf scarf", "look": "night", "stage": 2, "appearance": { "layers": ["bucketHat", "roundSpecs", "leafScarf"] } },
+  { "name": "night 0: the user's colours", "look": "night", "stage": 0, "appearance": { "body": "#ffb3d9", "body2": "#c77dff", "glow": "#ff00aa", "eyes": "#ffd60a" } },
+  { "name": "ember 4: backwards cap, shades, gold chain", "look": "ember", "stage": 4, "appearance": { "layers": ["backwardsCap", "shades", "goldChain"] } },
+  { "name": "frost 3: flower crown, bow tie", "look": "frost", "stage": 3, "appearance": { "layers": ["flowerCrown", "bowTie"] } },
+  { "name": "frost 6", "look": "frost", "stage": 6, "appearance": {} },
+  { "name": "night 6: beanie, stickers, lei", "look": "night", "stage": 6, "appearance": { "layers": ["bobbleBeanie", "starStickers", "flowerLei"] } },
+  { "name": "ember 6 turned: headphones, patch", "look": "ember", "stage": 6, "yaw": 0.5, "appearance": { "layers": ["headphones", "piratePatch"] } },
+  { "name": "night 5 turned: mushroom, monocle, neck phones", "look": "night", "stage": 5, "yaw": -0.5, "pitch": 0.2, "appearance": { "layers": ["mushroomCap", "monocle", "neckPhones"] } },
+  { "name": "frost 1: pumpkin cap, candy-corn scarf", "look": "frost", "stage": 1, "appearance": { "layers": ["pumpkinCap", "candyCornScarf"] } },
+  { "name": "ember 2: sun hat, heart glasses, shells, glow", "look": "ember", "stage": 2, "appearance": { "glow": "#3fc1c9", "layers": ["strawSunHat", "heartGlasses", "shellNecklace"] } },
+  { "name": "frost 6: diamond crown, visor, bell collar", "look": "frost", "stage": 6, "appearance": { "layers": ["diamondCrown", "glowVisor", "jingleBellCollar"] } }
+]

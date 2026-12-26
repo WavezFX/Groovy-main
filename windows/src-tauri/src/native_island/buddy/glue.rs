@@ -194,8 +194,18 @@ fn refresh(app: &AppHandle) {
     let dizzy = DIZZY_UNTIL.lock().unwrap().is_some_and(|t| Instant::now() < t);
     let state = if dizzy { "dizzy" } else { tasks.first().map_or("idle", |t| t.state) };
     let s = app.state::<crate::Shared>().settings.lock().unwrap().clone();
-    let look = s.groovy_look.clone();
-    let stage = s.growths.get(&look).and_then(|g| g.get("reached")).and_then(|v| v.as_u64()).unwrap_or(0) as u32;
+    let mut look = s.groovy_look.clone();
+    let mut stage = s.growths.get(&look).and_then(|g| g.get("reached")).and_then(|v| v.as_u64()).unwrap_or(0) as u32;
+    // What he wears and his colours: the wardrobe's (island/desktop.ts dressed()).
+    let mut appearance = s.wardrobe["appearance"].clone();
+    if let Some((l, st, a)) = CI_DRESS.lock().unwrap().clone() {
+        look = l;
+        stage = st;
+        appearance = a;
+    }
+    let layers: Vec<String> = appearance["layers"].as_array().map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect()).unwrap_or_default();
+    let worn = super::outfits::combine(&layers);
+    let appearance = super::engine::Appearance::from_json(&appearance);
     let paused = crate::integrations::PAUSED.load(Ordering::Relaxed);
     let music = crate::spotify::playing().unwrap_or(false) || crate::music::playing();
     let dancing = music && matches!(state, "idle" | "finished");
@@ -206,7 +216,16 @@ fn refresh(app: &AppHandle) {
         v
     };
     run(app, cmds);
-    win::snapshot(Snapshot { state: state.to_string(), look, stage, paused, dancing });
+    win::snapshot(Snapshot { state: state.to_string(), look, stage, paused, dancing, worn, appearance });
+}
+
+/// The CI tour's dressing (look, stage, the wardrobe's appearance with its layers), over the
+/// saved one without saving anything; None goes back to the saved one.
+static CI_DRESS: Mutex<Option<(String, u32, serde_json::Value)>> = Mutex::new(None);
+
+pub fn ci_dress(app: &AppHandle, dress: Option<(String, u32, serde_json::Value)>) {
+    *CI_DRESS.lock().unwrap() = dress;
+    main(app, refresh);
 }
 
 /// From the native island's start: his state follows the agents and the settings,

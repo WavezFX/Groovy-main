@@ -116,7 +116,7 @@ fn paint(d: &mut D2d, ops: &[Op], look: &str) {
 }
 
 /// Premultiplied BGRA → straight RGBA PNG.
-fn encode(px: &[u8], w: u32, h: u32) -> Result<Vec<u8>, String> {
+pub(crate) fn encode(px: &[u8], w: u32, h: u32) -> Result<Vec<u8>, String> {
     let mut rgba = Vec::with_capacity(px.len());
     for p in px.chunks_exact(4) {
         let a = p[3] as u32;

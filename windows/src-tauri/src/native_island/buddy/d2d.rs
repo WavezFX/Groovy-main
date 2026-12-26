@@ -8,11 +8,11 @@ use std::mem::ManuallyDrop;
 use windows::core::w;
 use windows::Win32::Graphics::Direct2D::Common::{
     D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_BEZIER_SEGMENT, D2D1_COLOR_F, D2D1_FIGURE_BEGIN_FILLED, D2D1_FIGURE_END_CLOSED, D2D1_FIGURE_END_OPEN,
-    D2D1_FILL_MODE_WINDING, D2D1_GRADIENT_STOP, D2D1_PIXEL_FORMAT, D2D_RECT_F,
+    D2D1_FILL_MODE_ALTERNATE, D2D1_FILL_MODE_WINDING, D2D1_GRADIENT_STOP, D2D1_PIXEL_FORMAT, D2D_RECT_F,
 };
 use windows::Win32::Graphics::Direct2D::{
     D2D1CreateFactory, ID2D1Brush, ID2D1DCRenderTarget, ID2D1Factory, ID2D1Geometry, ID2D1PathGeometry, ID2D1StrokeStyle, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
-    D2D1_CAP_STYLE_ROUND, D2D1_DASH_STYLE_SOLID, D2D1_DRAW_TEXT_OPTIONS_NONE, D2D1_EXTEND_MODE_CLAMP, D2D1_FACTORY_TYPE_SINGLE_THREADED,
+    D2D1_CAP_STYLE_FLAT, D2D1_CAP_STYLE_ROUND, D2D1_DASH_STYLE_CUSTOM, D2D1_DASH_STYLE_SOLID, D2D1_DRAW_TEXT_OPTIONS_NONE, D2D1_EXTEND_MODE_CLAMP, D2D1_FACTORY_TYPE_SINGLE_THREADED,
     D2D1_FEATURE_LEVEL_DEFAULT, D2D1_GAMMA_2_2, D2D1_LAYER_OPTIONS_NONE, D2D1_LAYER_PARAMETERS, D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES,
     D2D1_LINE_JOIN_ROUND, D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES, D2D1_RENDER_TARGET_PROPERTIES, D2D1_RENDER_TARGET_TYPE_SOFTWARE,
     D2D1_RENDER_TARGET_USAGE_NONE, D2D1_STROKE_STYLE_PROPERTIES,
@@ -26,13 +26,15 @@ use windows::Win32::Graphics::Gdi::HDC;
 use windows::Win32::Foundation::RECT;
 use windows_numerics::{Matrix3x2, Vector2};
 
-use super::paint::{Mat, Paint, Painter, Path, Rgba, Seg};
+use super::paint::{Line, Mat, Paint, Painter, Path, Rgba, Seg};
 
 pub struct D2d {
     factory: ID2D1Factory,
     rt: ID2D1DCRenderTarget,
     dw: IDWriteFactory,
     round: Option<ID2D1StrokeStyle>,
+    /// The other stroke styles asked for (butt ends, dashes), made once each.
+    styles: Vec<((Line, i32), Option<ID2D1StrokeStyle>)>,
 }
 
 fn v(x: f32, y: f32) -> Vector2 {
@@ -76,7 +78,7 @@ impl D2d {
                     None,
                 )
                 .ok();
-            Some(D2d { factory, rt, dw, round })
+            Some(D2d { factory, rt, dw, round, styles: Vec::new() })
         }
     }
 
@@ -100,7 +102,7 @@ impl D2d {
         unsafe {
             let g = self.factory.CreatePathGeometry().ok()?;
             let sink = g.Open().ok()?;
-            sink.SetFillMode(D2D1_FILL_MODE_WINDING);
+            sink.SetFillMode(if p.evenodd { D2D1_FILL_MODE_ALTERNATE } else { D2D1_FILL_MODE_WINDING });
             let mut open = false;
             for s in &p.segs {
                 match *s {
@@ -147,6 +149,16 @@ impl D2d {
                     let props = D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES {
                         center: v(centre.0, centre.1),
                         gradientOriginOffset: v(0.0, 0.0),
+                        radiusX: r1.max(0.01),
+                        radiusY: r1.max(0.01),
+                    };
+                    self.rt.CreateRadialGradientBrush(&props, None, &list).ok()?.into()
+                }
+                Paint::Focal { focus, centre, r0, r1, stops: s } => {
+                    let list = stops(&Paint::radial_stops(*r0, *r1, s))?;
+                    let props = D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES {
+                        center: v(centre.0, centre.1),
+                        gradientOriginOffset: v(focus.0 - centre.0, focus.1 - centre.1),
                         radiusX: r1.max(0.01),
                         radiusY: r1.max(0.01),
                     };
@@ -226,6 +238,55 @@ impl Painter for D2d {
             let mut p = params(Some(g.into()));
             self.rt.PushLayer(&p, &layer);
             ManuallyDrop::drop(&mut p.geometricMask);
+        }
+    }
+
+    fn stroke_line(&mut self, path: &Path, paint: &Paint, width: f32, m: &Mat, alpha: f32, line: Line) {
+        // Dashes scale with the width in Direct2D, so a dashed style is kept per width.
+        let key = (line, if line.dash[0] > 0.0 { (width * 64.0) as i32 } else { 0 });
+        if !self.styles.iter().any(|(l, _)| *l == key) {
+            let cap = if line.round { D2D1_CAP_STYLE_ROUND } else { D2D1_CAP_STYLE_FLAT };
+            let dashed = line.dash[0] > 0.0;
+            // Direct2D's dashes are in stroke widths; canvas's in pixels.
+            let w = width.max(0.01);
+            let dashes = [line.dash[0] / w, line.dash[1] / w];
+            let style = unsafe {
+                self.factory
+                    .CreateStrokeStyle(
+                        &D2D1_STROKE_STYLE_PROPERTIES {
+                            startCap: cap,
+                            endCap: cap,
+                            dashCap: cap,
+                            lineJoin: D2D1_LINE_JOIN_ROUND,
+                            miterLimit: 10.0,
+                            dashStyle: if dashed { D2D1_DASH_STYLE_CUSTOM } else { D2D1_DASH_STYLE_SOLID },
+                            dashOffset: 0.0,
+                        },
+                        if dashed { Some(&dashes[..]) } else { None },
+                    )
+                    .ok()
+            };
+            if self.styles.len() > 32 {
+                self.styles.clear();
+            }
+            self.styles.push((key, style));
+        }
+        let (Some(g), Some(b)) = (self.geometry(path), self.brush(paint, alpha)) else { return };
+        let style = self.styles.iter().find(|(l, _)| *l == key).and_then(|(_, s)| s.clone());
+        unsafe {
+            self.rt.SetTransform(&matrix(m));
+            self.rt.DrawGeometry(&g, &b, width, style.as_ref());
+        }
+    }
+
+    fn push_group(&mut self, alpha: f32, _m: &Mat) {
+        unsafe {
+            if let Ok(layer) = self.rt.CreateLayer(None) {
+                let mut p = params(None);
+                p.opacity = alpha;
+                self.rt.PushLayer(&p, &layer);
+                ManuallyDrop::drop(&mut p.geometricMask);
+            }
         }
     }
 

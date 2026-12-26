@@ -14,7 +14,7 @@ pub mod model;
 #[cfg_attr(not(windows), allow(dead_code))]
 pub mod share;
 #[cfg(windows)]
-mod share_os;
+pub(crate) mod share_os;
 #[cfg_attr(not(windows), allow(dead_code))]
 pub mod view;
 #[cfg(windows)]
@@ -1965,6 +1965,35 @@ mod os {
         wait(1000);
         say(&format!("desktop: dizzy (frames so far {})", crate::native_island::buddy::win::frames()));
         wait(4000);
+        // Stage 6, item 2's second half: dressed natively (the wardrobe's items, one per slot,
+        // the user's own colours, what grows on him), shown without saving anything.
+        main(Box::new(|a| {
+            let look = serde_json::json!({ "body": "#ffb3d9", "glow": "#ff00aa", "layers": ["bucketHat", "roundSpecs", "leafScarf"] });
+            crate::native_island::buddy::glue::ci_dress(a, Some(("night".into(), 2, look)));
+        }));
+        wait(2500);
+        say("desktop: dressed");
+        wait(1500);
+        main(Box::new(|a| {
+            let look = serde_json::json!({ "layers": ["backwardsCap", "shades", "goldChain"] });
+            crate::native_island::buddy::glue::ci_dress(a, Some(("ember".into(), 6, look)));
+        }));
+        wait(2500);
+        say("desktop: grown");
+        wait(1500);
+        main(Box::new(|a| crate::native_island::buddy::glue::ci_dress(a, None)));
+        // The native half of the side-by-side sheet (scripts/buddy-compare.mjs draws the web's).
+        let sheet = match std::env::var("GROOVY_BUDDY_SHEET") {
+            Ok(dir) => {
+                let path = std::path::Path::new(&dir).join("buddy-native.png");
+                match crate::native_island::buddy::sheet::save(&path) {
+                    Ok(n) => format!("{n} cells saved"),
+                    Err(e) => format!("not saved ({e})"),
+                }
+            }
+            Err(_) => "no folder given".to_string(),
+        };
+        say(&format!("buddy sheet: {sheet}"));
         ev("shortcut", serde_json::json!("desktopToggle"), 2500, "desktop: home");
         ev("open-wardrobe", serde_json::Value::Null, 2500, "open-wardrobe");
         // The home's System, Reminders and Clipboard tiles open their native pages.

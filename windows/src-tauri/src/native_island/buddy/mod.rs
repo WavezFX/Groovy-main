@@ -6,10 +6,14 @@
 
 #[cfg(windows)]
 pub mod d2d;
+pub mod art;
 pub mod engine;
+pub mod growth;
+pub mod outfits;
 #[cfg(windows)]
 pub mod glue;
 pub mod logic;
 pub mod paint;
+pub mod sheet;
 #[cfg(windows)]
 pub mod win;

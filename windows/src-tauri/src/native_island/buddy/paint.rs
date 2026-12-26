@@ -42,6 +42,8 @@ pub struct Path {
     pub segs: Vec<Seg>,
     at: Option<(f32, f32)>,
     start: (f32, f32),
+    /// Filled and clipped by the even-odd rule (canvas's "evenodd"), not the winding one.
+    pub evenodd: bool,
 }
 
 impl Path {
@@ -124,6 +126,14 @@ impl Path {
         self
     }
 
+    /// Path2D addPath: `o`'s figures appended.
+    pub fn add(&mut self, o: &Path) -> &mut Path {
+        self.segs.extend(o.segs.iter().copied());
+        self.at = o.at.or(self.at);
+        self.start = o.start;
+        self
+    }
+
     pub fn close(&mut self) -> &mut Path {
         if self.at.is_some() {
             self.segs.push(Seg::Close);
@@ -196,6 +206,20 @@ pub enum Paint {
     Linear { from: (f32, f32), to: (f32, f32), stops: Vec<(f32, Rgba)> },
     /// canvas createRadialGradient with one centre: 0 at `r0`, 1 at `r1`.
     Radial { centre: (f32, f32), r0: f32, r1: f32, stops: Vec<(f32, Rgba)> },
+    /// createRadialGradient with two centres: the inner circle at `focus`, the outer at `centre`.
+    Focal { focus: (f32, f32), centre: (f32, f32), r0: f32, r1: f32, stops: Vec<(f32, Rgba)> },
+}
+
+/// How a stroke ends and whether it is dashed (canvas lineCap and setLineDash; joins are round).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Line {
+    pub round: bool,
+    /// On and off lengths; [0, 0] is a solid line.
+    pub dash: [f32; 2],
+}
+
+impl Line {
+    pub const ROUND: Line = Line { round: true, dash: [0.0, 0.0] };
 }
 
 impl Paint {
@@ -220,6 +244,16 @@ pub trait Painter {
     fn pop_clip(&mut self);
     /// `text` centred on (0, 0), `px` tall, in `color`.
     fn text(&mut self, text: &str, px: f32, weight: u32, color: Rgba, m: &Mat, alpha: f32);
+    /// A stroke with its own ends and dashes; by default the round, solid stroke.
+    fn stroke_line(&mut self, path: &Path, paint: &Paint, width: f32, m: &Mat, alpha: f32, _line: Line) {
+        self.stroke(path, paint, width, m, alpha);
+    }
+    /// What follows until the matching pop_clip is drawn as one layer at `alpha`
+    /// (an item fading as a whole). By default a clip of everything, so pops pair.
+    fn push_group(&mut self, alpha: f32, m: &Mat) {
+        let _ = alpha;
+        self.push_clip(&Path::rect(-1.0e6, -1.0e6, 2.0e6, 2.0e6), m);
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -228,6 +262,7 @@ struct Frame {
     alpha: f32,
     clips: usize,
     add: bool,
+    line: Line,
 }
 
 /// canvas's save/restore state machine over a Painter.
@@ -239,7 +274,7 @@ pub struct Ctx<'a> {
 
 impl<'a> Ctx<'a> {
     pub fn new(p: &'a mut dyn Painter, m: Mat) -> Ctx<'a> {
-        Ctx { p, now: Frame { m, alpha: 1.0, clips: 0, add: false }, stack: Vec::new() }
+        Ctx { p, now: Frame { m, alpha: 1.0, clips: 0, add: false, line: Line::ROUND }, stack: Vec::new() }
     }
 
     pub fn save(&mut self) {
@@ -272,6 +307,23 @@ impl<'a> Ctx<'a> {
     }
 
     /// canvas globalAlpha (set, not multiplied: as the engine uses it).
+    /// canvas transform(a, b, c, d, e, f).
+    pub fn transform(&mut self, m: Mat) {
+        self.now.m = self.now.m.then(&m);
+    }
+
+    /// canvas lineCap ("round" or "butt") and setLineDash for the strokes that follow.
+    pub fn set_line(&mut self, line: Line) {
+        self.now.line = line;
+    }
+
+    /// Everything drawn until restore() as one layer at `alpha` (outfits.ts withLayer).
+    pub fn group(&mut self, alpha: f32) {
+        self.p.push_group(alpha.clamp(0.0, 1.0) * self.now.alpha, &self.now.m);
+        self.now.clips += 1;
+        self.now.alpha = 1.0;
+    }
+
     pub fn set_alpha(&mut self, a: f32) {
         self.now.alpha = a.clamp(0.0, 1.0);
     }
@@ -296,7 +348,11 @@ impl<'a> Ctx<'a> {
     }
 
     pub fn stroke(&mut self, path: &Path, paint: &Paint, width: f32) {
-        self.p.stroke(path, paint, width, &self.now.m, self.now.alpha);
+        if self.now.line == Line::ROUND {
+            self.p.stroke(path, paint, width, &self.now.m, self.now.alpha);
+        } else {
+            self.p.stroke_line(path, paint, width, &self.now.m, self.now.alpha, self.now.line);
+        }
     }
 
     pub fn clip(&mut self, path: &Path) {

@@ -2462,7 +2462,7 @@ const STAGE_LOCK: [(&str, u64); 6] = [("seedPendant", 1), ("flowerCrown", 2), ("
 /// wardrobe.ts's COLOR_FIELDS: the key, its name.
 pub const COLOR_FIELDS: [(&str, &str); 4] = [("body", n_("Body")), ("body2", n_("Body, bottom")), ("glow", n_("Glow")), ("eyes", n_("Eyes"))];
 
-fn item_slot(id: &str) -> Option<&'static str> {
+pub fn item_slot(id: &str) -> Option<&'static str> {
     ITEMS.iter().find(|i| i.0 == id).map(|i| i.2)
 }
 

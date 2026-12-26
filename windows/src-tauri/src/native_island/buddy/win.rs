@@ -44,12 +44,24 @@ pub struct Snapshot {
     pub stage: u32,
     pub paused: bool,
     pub dancing: bool,
+    /// What he wears, one per slot (outfits.rs combine): the first, then the rest.
+    pub worn: Vec<String>,
+    /// The user's own colours.
+    pub appearance: super::engine::Appearance,
 }
 
 impl Default for Snapshot {
     fn default() -> Self {
-        Snapshot { state: "idle".into(), look: "night".into(), stage: 0, paused: false, dancing: false }
+        Snapshot { state: "idle".into(), look: "night".into(), stage: 0, paused: false, dancing: false, worn: vec![], appearance: Default::default() }
     }
+}
+
+/// Dresses the engine as the snapshot says (desktop/main.ts: setOutfit, setSkin, setStage, layers, appearance).
+fn dress(e: &mut super::engine::Engine, snap: &Snapshot, animated: bool) {
+    e.set_appearance(snap.appearance);
+    e.set_outfit(snap.worn.first().map_or("none", String::as_str), animated);
+    e.set_look(&snap.look, snap.stage, animated);
+    e.layers = snap.worn.iter().skip(1).cloned().collect();
 }
 
 pub enum Input {
@@ -304,7 +316,7 @@ pub fn set_visible(on: bool) {
             s.last_agent_active = t;
             s.asleep = false;
             let snap = s.snap.clone();
-            s.engine.set_look(&snap.look, snap.stage, false);
+            dress(&mut s.engine, &snap, false);
             s.engine.set_state(&snap.state, true);
             schedule(s, 0);
         } else {
@@ -323,13 +335,19 @@ pub fn snapshot(snap: Snapshot) {
         if s.snap.state != snap.state {
             crate::log::line(format!("desktop Groovy: shows {} (was {}, frames {})", snap.state, s.snap.state, s.frames));
         }
+        if s.snap.worn != snap.worn || s.snap.appearance != snap.appearance || s.snap.look != snap.look || s.snap.stage != snap.stage {
+            let a = &snap.appearance;
+            let set = [a.body, a.body2, a.glow, a.eyes].iter().filter(|c| c.is_some()).count();
+            crate::log::line(format!("desktop Groovy: wears [{}], look {} at stage {}, {set} colour(s) of the user's", snap.worn.join(", "), snap.look, snap.stage));
+        }
         s.snap = snap.clone();
         let t = now(s);
         if logic::agent_active(&snap.state) {
             s.last_agent_active = t;
         }
         s.engine.update(t, 0.0);
-        s.engine.set_look(&snap.look, snap.stage, s.visible);
+        let visible = s.visible;
+        dress(&mut s.engine, &snap, visible);
         if !s.asleep {
             s.engine.set_state(&snap.state, false);
         }
