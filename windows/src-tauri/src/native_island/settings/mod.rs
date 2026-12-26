@@ -1958,12 +1958,12 @@ mod os {
         ev("shortcut", serde_json::json!("desktopToggle"), 3000, "desktop: out");
         wait(1500);
         main(Box::new(|_| crate::native_island::buddy::win::ci_poke(1)));
-        wait(900);
-        say("desktop: poke");
-        wait(1500);
+        wait(250);
+        say(&format!("desktop: poke (frames so far {})", crate::native_island::buddy::win::frames()));
+        wait(2000);
         main(Box::new(|_| crate::native_island::buddy::win::ci_poke(3)));
-        wait(1200);
-        say("desktop: dizzy");
+        wait(1000);
+        say(&format!("desktop: dizzy (frames so far {})", crate::native_island::buddy::win::frames()));
         wait(4000);
         ev("shortcut", serde_json::json!("desktopToggle"), 2500, "desktop: home");
         ev("open-wardrobe", serde_json::Value::Null, 2500, "open-wardrobe");

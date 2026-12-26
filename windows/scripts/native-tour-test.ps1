@@ -212,7 +212,7 @@ try {
   $md += "| Groovy on the desktop | window | memory |"
   $md += "|---|---|---|"
   $md += $desktopRows
-  if (Test-Path $log) { $md += @(Select-String -Path $log -Pattern "desktop Groovy:" | Select-Object -First 12 | ForEach-Object { "| log | $($_.Line) | |" }) }
+  if (Test-Path $log) { $md += @(Select-String -Path $log -Pattern "desktop Groovy:" | Select-Object -First 24 | ForEach-Object { "| log | $($_.Line) | |" }) }
   $md | Set-Content -Path (Join-Path $OutDir "stage6-tour.md") -Encoding utf8
   $md | ForEach-Object { Write-Host $_ }
   if (Test-Path $log) { Select-String -Path $log -Pattern "native tour|native settings: .* stored|native settings: typing in" | Select-Object -First 50 | ForEach-Object { "log: " + $_.Line } | Write-Host }
