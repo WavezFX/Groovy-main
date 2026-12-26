@@ -561,6 +561,8 @@ jobs:
           # Round 3K item 4: the pillow body and wisps, every look, stage and expression, open and collapsed.
           node --import ./tests/setup.mjs scripts/body-sheet.mjs http://127.0.0.1:1420 settings-screens/body
           if ($LASTEXITCODE -ne 0) { $code = $LASTEXITCODE }
+          # Rust UI stage 6, item 2: desktop Groovy dressed and grown, the tour's native sheet beside the web's (report only).
+          node --import ./tests/setup.mjs scripts/buddy-compare.mjs http://127.0.0.1:1420 native-island-shots settings-screens/buddy
           taskkill /PID $vite.Id /T /F | Out-Null
           exit $code
 
