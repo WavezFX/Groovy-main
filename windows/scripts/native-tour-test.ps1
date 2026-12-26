@@ -6,6 +6,7 @@
 # mail, a task card, the wake word's call, Shortcuts, Set up speech, local models,
 # memory editing; Groovy on the desktop out, poked, dizzy, dressed, grown and home, each
 # photographed, the native half of desktop Groovy's side-by-side sheet (buddy-native.png),
+# the Coding Studio's native page with a made-up project,
 # and the recap's share picture kept beside the shots
 # with groovy.exe's MB), while a watcher looks for WebView2 four times a second; the report
 # has a row per part saying whether a WebView2 process started during it.
