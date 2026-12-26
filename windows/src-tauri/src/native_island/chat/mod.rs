@@ -20,6 +20,39 @@ pub mod paint;
 #[cfg(windows)]
 pub mod win;
 
+/// The chat's input opening warms the AI's connection (resources::state's Wake runs
+/// net::warm) before Enter is pressed; at most once per WARM_GAP, so opening and closing
+/// the chat again and again sends nothing more.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub const WARM_GAP: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// True when a warm-up is due now (and then remembers `now`).
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn warm_due(last: &std::sync::Mutex<Option<std::time::Instant>>, now: std::time::Instant) -> bool {
+    let mut l = last.lock().unwrap();
+    if l.is_some_and(|t| now.saturating_duration_since(t) < WARM_GAP) {
+        return false;
+    }
+    *l = Some(now);
+    true
+}
+
+#[cfg(test)]
+mod warm_tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn opening_the_chat_warms_once_per_gap() {
+        let last = std::sync::Mutex::new(None);
+        let t0 = Instant::now();
+        assert!(warm_due(&last, t0), "the first open warms");
+        assert!(!warm_due(&last, t0 + Duration::from_secs(1)), "reopened at once: no second warm-up");
+        assert!(!warm_due(&last, t0 + WARM_GAP - Duration::from_millis(1)));
+        assert!(warm_due(&last, t0 + WARM_GAP), "after the gap it warms again");
+    }
+}
+
 #[cfg(windows)]
 pub use os::{basic_turn, close, dictated, is_open, open, open_with_file, set_call, spoken_turn, start_call};
 
@@ -175,6 +208,11 @@ mod os {
                 }
             }),
             _ => {}
+        }
+        // Warm the AI's connection as the input opens, before Enter (debounced).
+        static WARMED: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+        if super::warm_due(&WARMED, std::time::Instant::now()) {
+            crate::resources::state::fire(app, crate::resources::state::Event::Wake);
         }
         static LISTENING: std::sync::Once = std::sync::Once::new();
         LISTENING.call_once(|| {
