@@ -314,6 +314,17 @@ pub fn act(app: &AppHandle, act: &Act) -> bool {
         },
         // ── The weekly recap ──
         "recap" => match what {
+            // Stage 6: the share picture, drawn natively and saved (a notice says where).
+            "share" => {
+                let a = app.clone();
+                let _ = std::thread::Builder::new().name("groovy-recap-share".into()).spawn(move || {
+                    let said = match super::share_os::save(&a) {
+                        Ok(name) => crate::i18n::tf("Saved as {name}", &[("name", &name)]),
+                        Err(e) => e,
+                    };
+                    let _ = a.run_on_main_thread(move || crate::native_island::win::notice(&said, "", 6));
+                });
+            }
             "hide" => {
                 crate::recap::recap_set_hide_projects(app.state(), value == true);
                 redraw_if(app, "recap");

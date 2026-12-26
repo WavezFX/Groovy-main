@@ -5,7 +5,7 @@
 #![cfg_attr(not(windows), allow(dead_code))]
 
 #[cfg(windows)]
-mod d2d;
+pub mod d2d;
 pub mod engine;
 #[cfg(windows)]
 pub mod glue;

@@ -122,12 +122,18 @@ try {
   $desktopRows = @()
   $on = Wait-Log "native island: on" 40
   Write-Host "native island on: $on"
-  $parts = @("home", "chat", "approval", "shortcut: island", "shortcut: chat", "shortcut: alert", "shortcut: mute", "shortcut: unmute", "tray: open", "open view: chat", "reminder", "look at the screen", "mail", "task card", "wake call", "wake: listen", "wake: ask", "wake: cancelled", "desktop: out", "desktop: poke", "desktop: dizzy", "desktop: home", "open-wardrobe", "clipboard card", "spotify card", "mail card", "discord card", "creative card", "overview card", "service card", "recap", "music page", "island", "general", "sounds", "about", "speaking", "listening", "brains", "permissions", "skills", "memory", "system", "wardrobe", "accounts", "reminders", "browser", "dictation", "snippets", "styles", "notes", "insights", "shortcuts", "speechsetup", "fish audio", "local models", "memory edit", "agents by skills", "pairing", "quick", "quick-brains")
+  $parts = @("home", "chat", "approval", "shortcut: island", "shortcut: chat", "shortcut: alert", "shortcut: mute", "shortcut: unmute", "tray: open", "open view: chat", "reminder", "look at the screen", "mail", "task card", "wake call", "wake: listen", "wake: ask", "wake: cancelled", "desktop: out", "desktop: poke", "desktop: dizzy", "desktop: home", "open-wardrobe", "clipboard card", "spotify card", "mail card", "discord card", "creative card", "overview card", "service card", "recap", "recap share", "music page", "island", "general", "sounds", "about", "speaking", "listening", "brains", "permissions", "skills", "memory", "system", "wardrobe", "accounts", "reminders", "browser", "dictation", "snippets", "styles", "notes", "insights", "shortcuts", "speechsetup", "fish audio", "local models", "memory edit", "agents by skills", "pairing", "quick", "quick-brains")
   foreach ($part in $parts) {
     Stage "before $part"
     $seen = Wait-Log "native tour: $part" 40
     Stage "after $part"
     if (-not $seen) { Write-Host "tour: '$part' not seen in 40 s" }
+    if ($part -eq "recap share") {
+      # The native share picture, copied next to the other shots.
+      $pic = Get-ChildItem -Path ([Environment]::GetFolderPath("MyPictures")), (Join-Path $env:USERPROFILE "Downloads") -Filter "Groovy weekly recap*.png" -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+      if ($pic) { Copy-Item $pic.FullName (Join-Path $OutDir "recap-share.png"); $desktopRows += "| recap share picture | $($pic.Name) | $([math]::Round($pic.Length / 1KB)) KB |" }
+      else { $desktopRows += "| recap share picture | not found | |" }
+    }
     if ($part -like "desktop: *") {
       $name = "desktop-" + ($part -replace "desktop: ", "") + ".png"
       $where = Shot-Desktop $name

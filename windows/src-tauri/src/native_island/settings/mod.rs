@@ -12,6 +12,10 @@ pub mod cards;
 #[cfg_attr(not(windows), allow(dead_code))]
 pub mod model;
 #[cfg_attr(not(windows), allow(dead_code))]
+pub mod share;
+#[cfg(windows)]
+mod share_os;
+#[cfg_attr(not(windows), allow(dead_code))]
 pub mod view;
 #[cfg(windows)]
 pub mod win;
@@ -1979,6 +1983,9 @@ mod os {
         wait(2000);
         say("service card");
         ev("tray", serde_json::json!("recap"), 2500, "recap");
+        // Stage 6, item 4: the share picture, drawn natively (last week's, or a made-up one).
+        let shared = super::share_os::save(app).or_else(|_| super::share_os::save_sample(app));
+        say(&format!("recap share: {}", shared.unwrap_or_else(|e| format!("not saved ({e})"))));
         main(Box::new(|a| {
             on_act(a, Act::Go("music"));
             on_act(a, Act::Press("card:mu:favonly".into()));

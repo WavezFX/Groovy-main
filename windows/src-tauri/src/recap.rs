@@ -654,6 +654,14 @@ fn save_png(dirs: &[PathBuf], data: &str, week: &str) -> Result<PathBuf, String>
         return Err(crate::i18n::t("The image is too large."));
     }
     let bytes = decode_base64(data).ok_or_else(|| crate::i18n::t("The image could not be read."))?;
+    save_bytes(dirs, &bytes, week)
+}
+
+/// The PNG's bytes into the first Pictures or Downloads folder there is.
+fn save_bytes(dirs: &[PathBuf], bytes: &[u8], week: &str) -> Result<PathBuf, String> {
+    if bytes.len() > MAX_PNG_BYTES {
+        return Err(crate::i18n::t("The image is too large."));
+    }
     if !bytes.starts_with(PNG_SIGNATURE) {
         return Err(crate::i18n::t("The image could not be read."));
     }
@@ -666,7 +674,7 @@ fn save_png(dirs: &[PathBuf], data: &str, week: &str) -> Result<PathBuf, String>
     } else {
         "Groovy weekly recap".to_string()
     };
-    write_unique(dir, &stem, &bytes)
+    write_unique(dir, &stem, bytes)
         .map_err(|err| crate::i18n::tf("Could not save the image: {error}", &[("error", &err.to_string())]))
 }
 
@@ -756,6 +764,15 @@ pub fn recap_save_png(store: State<Store>, data: String, week: String) -> Result
     let shown = path.to_string_lossy().to_string();
     store.lock().last_saved = Some(path);
     Ok(shown)
+}
+
+/// The native share picture (native_island/settings/share_os.rs): saved as recap_save_png
+/// saves the page's. Returns where it was written.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn save_png_bytes(store: &Store, bytes: &[u8], week: &str) -> Result<PathBuf, String> {
+    let path = save_bytes(&platform::picture_dirs(), bytes, week)?;
+    store.lock().last_saved = Some(path.clone());
+    Ok(path)
 }
 
 /// Opens the folder of the image saved last — never a path from the page.

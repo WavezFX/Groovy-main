@@ -81,7 +81,7 @@ impl D2d {
     }
 
     /// Clears `dc`'s `w`×`h` pixels and draws `f` into them (premultiplied BGRA).
-    pub fn frame(&mut self, dc: HDC, w: u32, h: u32, f: impl FnOnce(&mut dyn Painter)) -> bool {
+    pub fn frame(&mut self, dc: HDC, w: u32, h: u32, f: impl FnOnce(&mut D2d)) -> bool {
         unsafe {
             let full = RECT { left: 0, top: 0, right: w as i32, bottom: h as i32 };
             if self.rt.BindDC(dc, &full).is_err() {
@@ -155,6 +155,39 @@ impl D2d {
             };
             b.SetOpacity(alpha);
             Some(b)
+        }
+    }
+}
+
+impl D2d {
+    unsafe fn format(&self, px: f32, weight: u32, mono: bool) -> Option<windows::Win32::Graphics::DirectWrite::IDWriteTextFormat> {
+        let face = if mono { w!("Cascadia Mono") } else { w!("Segoe UI Variable Display") };
+        self.dw.CreateTextFormat(face, None, DWRITE_FONT_WEIGHT(weight as i32), DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, px.max(1.0), w!("")).ok()
+    }
+
+    /// The width and height of `text` in that font (DirectWrite falls back per script).
+    pub fn measure(&self, text: &str, px: f32, weight: u32, mono: bool) -> (f32, f32) {
+        unsafe {
+            let Some(f) = self.format(px, weight, mono) else { return (0.0, px) };
+            let wide: Vec<u16> = text.encode_utf16().collect();
+            let Ok(l) = self.dw.CreateTextLayout(&wide, &f, 1.0e5, 1.0e5) else { return (0.0, px) };
+            let mut m = Default::default();
+            if l.GetMetrics(&mut m).is_err() {
+                return (0.0, px);
+            }
+            (m.widthIncludingTrailingWhitespace, m.height)
+        }
+    }
+
+    /// `text` with its top-left at (x, y), unrotated.
+    pub fn text_at(&mut self, text: &str, x: f32, y: f32, px: f32, weight: u32, mono: bool, c: Rgba) {
+        unsafe {
+            let Some(f) = self.format(px, weight, mono) else { return };
+            let Some(b) = self.brush(&Paint::Solid(c), 1.0) else { return };
+            let wide: Vec<u16> = text.encode_utf16().collect();
+            self.rt.SetTransform(&matrix(&Mat::ID));
+            let r = D2D_RECT_F { left: x, top: y, right: x + 1.0e5, bottom: y + px * 4.0 };
+            self.rt.DrawText(&wide, &f, &r, &b, D2D1_DRAW_TEXT_OPTIONS_NONE, DWRITE_MEASURING_MODE_NATURAL);
         }
     }
 }
