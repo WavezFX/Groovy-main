@@ -306,6 +306,8 @@ pub fn start(app: &AppHandle) -> bool {
     sheet::start(app);
     // Stage 6: reminders, « look at the screen? », mail, the shortcuts, the tray.
     events::start(app);
+    // Stage 6: Groovy on the desktop is native too (buddy/).
+    buddy::glue::start(app);
     crate::log::line(format!("native island: on, {} minis (no WebView2 until it is opened)", win::minis()));
     true
 }

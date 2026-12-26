@@ -4,6 +4,12 @@
 // Direct2D (d2d.rs, win.rs) and the glue to desktop.rs (glue.rs).
 #![cfg_attr(not(windows), allow(dead_code))]
 
+#[cfg(windows)]
+mod d2d;
 pub mod engine;
+#[cfg(windows)]
+pub mod glue;
 pub mod logic;
 pub mod paint;
+#[cfg(windows)]
+pub mod win;

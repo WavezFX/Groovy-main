@@ -20,16 +20,12 @@ impl Mat {
         Mat([a * a2 + c * b2, b * a2 + d * b2, a * c2 + c * d2, b * c2 + d * d2, a * e2 + c * f2 + e, b * e2 + d * f2 + f])
     }
 
+    #[cfg(test)]
     pub fn apply(&self, x: f32, y: f32) -> (f32, f32) {
         let [a, b, c, d, e, f] = self.0;
         (a * x + c * y + e, b * x + d * y + f)
     }
 
-    /// How much it scales lengths (for line widths and blur).
-    pub fn scale(&self) -> f32 {
-        let [a, b, ..] = self.0;
-        (a * a + b * b).sqrt()
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -182,6 +178,7 @@ impl Path {
     }
 
     /// Every point the path passes through or pulls toward (its control box).
+    #[cfg(test)]
     pub fn points(&self) -> impl Iterator<Item = (f32, f32)> + '_ {
         self.segs.iter().flat_map(|s| match *s {
             Seg::Move(x, y) | Seg::Line(x, y) => vec![(x, y)],
@@ -279,6 +276,7 @@ impl<'a> Ctx<'a> {
         self.now.alpha = a.clamp(0.0, 1.0);
     }
 
+    #[allow(dead_code)]
     pub fn alpha(&self) -> f32 {
         self.now.alpha
     }
@@ -288,6 +286,7 @@ impl<'a> Ctx<'a> {
         self.now.add = true;
     }
 
+    #[allow(dead_code)]
     pub fn matrix(&self) -> Mat {
         self.now.m
     }
@@ -335,6 +334,7 @@ impl Drop for Ctx<'_> {
 }
 
 /// The tests' painter: counts and keeps what was drawn, in window space.
+#[cfg(test)]
 #[derive(Default)]
 pub struct Recorder {
     pub fills: usize,
@@ -348,6 +348,7 @@ pub struct Recorder {
     pub solids: Vec<Rgba>,
 }
 
+#[cfg(test)]
 impl Painter for Recorder {
     fn fill(&mut self, path: &Path, paint: &Paint, m: &Mat, _alpha: f32, _add: bool) {
         self.fills += 1;

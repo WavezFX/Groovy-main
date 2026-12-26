@@ -87,7 +87,6 @@ fn lerp(a: f32, b: f32, t: f32) -> f32 {
 }
 
 const PILLOW_BOW: f32 = 0.1;
-const EYE_SP: f32 = 0.37;
 const EYE_P: f32 = -0.12;
 pub const WISP_SCALE: f32 = 0.85;
 pub const DANCE_BPM: f32 = 104.0;
@@ -204,6 +203,8 @@ const FACE_EYE_TILT: f32 = -0.22;
 
 // ── States ───────────────────────────────────────────────────────────────────
 
+/// Every mood eye of the engine (dot, star and cup are the island's: drop slot, minis).
+#[allow(dead_code)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Eye {
     Pill,
@@ -783,6 +784,7 @@ impl Engine {
     }
 
     /// Hello: a puff, then a two-beat wisp wave.
+    #[allow(dead_code)]
     pub fn greet(&mut self) {
         let t = self.now;
         self.wave_start = t + 0.3;
@@ -1039,6 +1041,7 @@ impl Engine {
         self.ambient() || self.moving()
     }
 
+    #[allow(dead_code)]
     /// When the next timed thing (a blink, the idle gesture, an ambient particle) is due.
     pub fn next_due(&self) -> f64 {
         let mut due = self.next_blink.min(self.next_gesture);

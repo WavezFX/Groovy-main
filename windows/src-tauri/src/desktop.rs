@@ -305,6 +305,94 @@ pub fn window(app: &AppHandle) -> Option<WebviewWindow> {
     app.get_webview_window(LABEL)
 }
 
+/// Whether he is drawn natively (Rust UI stage 6): with the native island on,
+/// his window is native_island/buddy's, drawn with Direct2D, no WebView2.
+pub fn native() -> bool {
+    #[cfg(windows)]
+    {
+        crate::native_island::active()
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
+/// His window, whichever draws him.
+#[derive(Clone)]
+enum Surface {
+    Web(WebviewWindow),
+    #[cfg(windows)]
+    Native,
+}
+
+fn surface(app: &AppHandle) -> Option<Surface> {
+    #[cfg(windows)]
+    if native() {
+        return crate::native_island::buddy::win::exists().then_some(Surface::Native);
+    }
+    window(app).map(Surface::Web)
+}
+
+impl Surface {
+    fn set_position(&self, x: i32, y: i32) {
+        match self {
+            Surface::Web(w) => {
+                let _ = w.set_position(PhysicalPosition::new(x, y));
+            }
+            #[cfg(windows)]
+            Surface::Native => crate::native_island::buddy::win::set_position(x, y),
+        }
+    }
+
+    fn outer_position(&self) -> Option<(i32, i32)> {
+        match self {
+            Surface::Web(w) => w.outer_position().ok().map(|p| (p.x, p.y)),
+            #[cfg(windows)]
+            Surface::Native => crate::native_island::buddy::win::position(),
+        }
+    }
+
+    fn scale(&self) -> f64 {
+        match self {
+            Surface::Web(w) => w.scale_factor().unwrap_or(1.0),
+            #[cfg(windows)]
+            Surface::Native => crate::native_island::buddy::win::scale(),
+        }
+    }
+
+    fn ignore_cursor(&self, flag: bool) {
+        match self {
+            Surface::Web(w) => {
+                let _ = w.set_ignore_cursor_events(flag);
+            }
+            #[cfg(windows)]
+            Surface::Native => crate::native_island::buddy::win::set_click_through(flag),
+        }
+    }
+
+    fn destroy(&self, app: &AppHandle) {
+        match self {
+            Surface::Web(w) => {
+                let _ = w.destroy();
+            }
+            #[cfg(windows)]
+            Surface::Native => crate::native_island::buddy::glue::destroy(app),
+        }
+        let _ = app;
+    }
+}
+
+/// An event for his page, or for the native window (on the main thread).
+fn to_page<S: Serialize + Clone>(app: &AppHandle, event: &'static str, payload: S) {
+    #[cfg(windows)]
+    if native() {
+        crate::native_island::buddy::glue::event(app, event, serde_json::to_value(payload).unwrap_or_default());
+        return;
+    }
+    let _ = app.emit_to(LABEL, event, payload);
+}
+
 fn body_disc() -> MouseShape {
     MouseShape::Disc { cx: SIZE / 2.0, cy: SIZE / 2.0, r: SIZE * logic::BODY_RADIUS_FRACTION }
 }
@@ -338,6 +426,17 @@ fn page_url(app: &AppHandle) -> WebviewUrl {
 /// His window, made now if he has none (from a command's thread, never the
 /// event loop's: see lib.rs create_hub_window). False when it can't be made.
 fn ensure_window(app: &AppHandle, d: &Desktop) -> bool {
+    #[cfg(windows)]
+    if native() {
+        if crate::native_island::buddy::win::exists() {
+            return true;
+        }
+        if crate::native_island::buddy::glue::create(app) {
+            *d.inner.lock().unwrap() = Inner::default();
+            return true;
+        }
+        return false;
+    }
     if window(app).is_some() {
         return true;
     }
@@ -430,6 +529,12 @@ fn island_anchor(app: &AppHandle, d: &Desktop) -> Option<(f64, f64, f64)> {
         let (w, _) = d.inner.lock().unwrap().display?;
         return Some((w / 2.0, 0.0, 1.0));
     }
+    #[cfg(windows)]
+    if native() && island::window(app).is_none() {
+        // The native pill: the top of its centre.
+        let (c, _, scale) = island::native_spot(app)?;
+        return Some((c.0, c.1 - crate::native_island::draw::PILL_H as f64 / 2.0 * scale, scale));
+    }
     let win = island::window(app)?;
     let pos = win.outer_position().ok()?;
     let size = win.outer_size().ok()?;
@@ -442,7 +547,7 @@ fn side(app: &AppHandle, d: &Desktop) -> f64 {
     if d.mode == DesktopMode::Layer {
         return SIZE;
     }
-    SIZE * window(app).and_then(|w| w.scale_factor().ok()).unwrap_or(1.0)
+    SIZE * surface(app).map(|w| w.scale()).unwrap_or(1.0)
 }
 
 /// Asks the GTK main thread for the island's display (layer mode), and waits.
@@ -486,12 +591,11 @@ fn from_island_client(app: &AppHandle, d: &Desktop, x: f64, y: f64) -> Option<(f
 
 fn place(app: &AppHandle, d: &Desktop, pos: (f64, f64)) {
     d.inner.lock().unwrap().pos = pos;
-    let Some(win) = window(app) else { return };
+    let Some(surf) = surface(app) else { return };
     match d.mode {
-        DesktopMode::Poll | DesktopMode::Window => {
-            let _ = win.set_position(PhysicalPosition::new(pos.0.round() as i32, pos.1.round() as i32));
-        }
+        DesktopMode::Poll | DesktopMode::Window => surf.set_position(pos.0.round() as i32, pos.1.round() as i32),
         DesktopMode::Layer => {
+            let Some(win) = window(app) else { return };
             let _ = app.run_on_main_thread(move || platform::set_layer_margins(&win, pos.0, pos.1));
         }
         DesktopMode::Off => {}
@@ -501,7 +605,11 @@ fn place(app: &AppHandle, d: &Desktop, pos: (f64, f64)) {
 fn show(app: &AppHandle, d: &Desktop, at: (f64, f64)) {
     place(app, d, at);
     d.inner.lock().unwrap().shown = true;
-    if let Some(win) = window(app) {
+    #[cfg(windows)]
+    if native() {
+        crate::native_island::buddy::win::show_window(true);
+    }
+    if let Some(win) = window(app).filter(|_| !native()) {
         // In a call he keeps the Low memory target while out (resources/webview.rs).
         crate::resources::webview::set_low(&win, crate::resources::webview::in_call());
         if !PARK {
@@ -511,7 +619,7 @@ fn show(app: &AppHandle, d: &Desktop, at: (f64, f64)) {
     }
     refresh(app, d);
     // The page draws only while he is on screen.
-    let _ = app.emit_to(LABEL, "desktop-visible", true);
+    to_page(app, "desktop-visible", true);
 }
 
 /// Back into the island with his window gone (round 3D item 7: one panel
@@ -519,12 +627,12 @@ fn show(app: &AppHandle, d: &Desktop, at: (f64, f64)) {
 /// comes out again next time he is sent out.
 pub fn put_away(app: &AppHandle) {
     let Some(d) = app.try_state::<Arc<Desktop>>().map(|d| d.inner().clone()) else { return };
-    if window(app).is_none() {
+    if surface(app).is_none() {
         return;
     }
     hide(app, &d);
-    if let Some(win) = window(app) {
-        let _ = win.destroy();
+    if let Some(win) = surface(app) {
+        win.destroy(app);
         crate::resources::ceiling::after_window_closed("desktop Groovy");
     }
 }
@@ -538,18 +646,22 @@ fn hide(app: &AppHandle, d: &Desktop) {
         i.asleep = false;
     }
     refresh(app, d);
-    if PARK {
+    #[cfg(windows)]
+    if native() {
+        crate::native_island::buddy::win::show_window(false);
+    }
+    if PARK && !native() {
         place(app, d, PARKED);
-    } else if let Some(win) = window(app) {
+    } else if let Some(win) = window(app).filter(|_| !native()) {
         let _ = win.hide();
     }
     // Back in the island: his window keeps as little memory as it can, and if
     // he stays home it goes altogether (round 3D item 10: only the island's
     // WebView in Standby); it is made again the next time he goes out.
-    if let Some(win) = window(app) {
+    if let Some(win) = window(app).filter(|_| !native()) {
         crate::resources::webview::set_low(&win, true);
     }
-    let _ = app.emit_to(LABEL, "desktop-visible", false);
+    to_page(app, "desktop-visible", false);
     let app = app.clone();
     let _ = std::thread::Builder::new().name("groovy-desktop-close".into()).spawn(move || {
         std::thread::sleep(CLOSE_HIDDEN_AFTER);
@@ -557,8 +669,8 @@ fn hide(app: &AppHandle, d: &Desktop) {
         if d.inner.lock().unwrap().shown {
             return;
         }
-        if let Some(win) = window(&app) {
-            let _ = win.destroy();
+        if let Some(win) = surface(&app) {
+            win.destroy(&app);
             crate::log::line("desktop Groovy: window closed (he stayed in the island)");
             crate::resources::ceiling::after_window_closed("desktop Groovy");
         }
@@ -601,16 +713,17 @@ fn refresh(app: &AppHandle, d: &Desktop) {
         };
         (active, ignore, shape)
     };
-    let Some(win) = window(app) else { return };
+    let Some(surf) = surface(app) else { return };
     match d.mode {
         DesktopMode::Poll => {
             if let Some(flag) = ignore {
                 d.inner.lock().unwrap().ignoring = Some(flag);
-                let _ = win.set_ignore_cursor_events(flag);
+                surf.ignore_cursor(flag);
             }
             d.gate.set_active(active);
         }
         DesktopMode::Window | DesktopMode::Layer => {
+            let Some(win) = window(app) else { return };
             let _ = app.run_on_main_thread(move || platform::set_desktop_shape(&win, shape));
         }
         DesktopMode::Off => {}
@@ -726,7 +839,7 @@ fn spawn_poll(app: AppHandle, d: Arc<Desktop>) {
         let mut last = (f64::MIN, f64::MIN);
         while d.gate.is_active() {
             std::thread::sleep(Duration::from_millis(TICK_MS));
-            let Some(win) = window(&app) else { continue };
+            let Some(win) = surface(&app) else { continue };
             let Some((cx, cy)) = platform::cursor_physical() else { continue };
             let carry = d.inner.lock().unwrap().carry;
 
@@ -751,20 +864,20 @@ fn spawn_poll(app: AppHandle, d: Arc<Desktop>) {
                 continue;
             }
 
-            let Ok(origin) = win.outer_position() else { continue };
-            let scale = win.scale_factor().unwrap_or(1.0);
-            let local = ((cx - origin.x as f64) / scale, (cy - origin.y as f64) / scale);
+            let Some(origin) = win.outer_position() else { continue };
+            let scale = win.scale();
+            let local = ((cx - origin.0 as f64) / scale, (cy - origin.1 as f64) / scale);
             let accept = logic::is_over_body(local, SIZE);
             {
                 let mut i = d.inner.lock().unwrap();
                 if i.ignoring != Some(!accept) {
                     i.ignoring = Some(!accept);
-                    let _ = win.set_ignore_cursor_events(!accept);
+                    win.ignore_cursor(!accept);
                 }
             }
             if (local.0 - last.0).abs() >= 1.0 || (local.1 - last.1).abs() >= 1.0 {
                 last = local;
-                let _ = win.emit("desktop-cursor", Cursor { x: local.0, y: local.1 });
+                to_page(&app, "desktop-cursor", Cursor { x: local.0, y: local.1 });
             }
         }
     });
@@ -851,10 +964,10 @@ pub async fn desktop_mochi_drag_begin(app: AppHandle) -> Option<(f64, f64)> {
     d.flight.fetch_add(1, Ordering::SeqCst);
     match d.mode {
         DesktopMode::Poll => {
-            let win = window(&app)?;
+            let win = surface(&app)?;
             let (cx, cy) = platform::cursor_physical()?;
-            let origin = win.outer_position().ok()?;
-            let grab = (cx - origin.x as f64, cy - origin.y as f64);
+            let origin = win.outer_position()?;
+            let grab = (cx - origin.0 as f64, cy - origin.1 as f64);
             d.inner.lock().unwrap().carry = Some(Carry { grab, from: Source::Desktop });
             refresh(&app, &d);
         }
@@ -929,7 +1042,7 @@ pub async fn desktop_mochi_fly_out(app: AppHandle, anywhere: Option<bool>) -> bo
         i.asleep = false;
     }
     show(&app, &d, start);
-    let _ = app.emit_to(LABEL, "desktop-flight", "out");
+    to_page(&app, "desktop-flight", "out");
     if !fly(&app, &d, target, FLIGHT_MS, logic::ease_in_out).await {
         return false;
     }
@@ -958,7 +1071,7 @@ pub async fn desktop_mochi_fly_home(app: AppHandle, forget: bool) -> bool {
         i.asleep = false;
     }
     refresh(&app, &d);
-    let _ = app.emit_to(LABEL, "desktop-flight", "home");
+    to_page(&app, "desktop-flight", "home");
     let done = match island_anchor(&app, &d) {
         Some((cx, top, scale)) => {
             let to = logic::island_spot(cx, top, SIZE, scale);
@@ -973,8 +1086,8 @@ pub async fn desktop_mochi_fly_home(app: AppHandle, forget: bool) -> bool {
         remember(&app, |p| p.on_desktop = false);
         // Home for good: his window goes, it is made again next time he goes out.
         if done {
-            if let Some(win) = window(&app) {
-                let _ = win.destroy();
+            if let Some(win) = surface(&app) {
+                win.destroy(&app);
             }
         }
     }
@@ -1013,12 +1126,12 @@ pub async fn point_at(app: &AppHandle, target: (f64, f64)) -> bool {
     }
     d.inner.lock().unwrap().landed = false;
     refresh(app, &d);
-    let _ = app.emit_to(LABEL, "desktop-flight", "out");
+    to_page(&app, "desktop-flight", "out");
     if !fly(app, &d, spot, FLIGHT_MS, logic::ease_in_out).await {
         return false;
     }
     *POINT_DIR.lock().unwrap() = Some(dir);
-    let _ = app.emit_to(LABEL, "desktop-point", Some(serde_json::json!({ "x": dir.0, "y": dir.1 })));
+    to_page(app, "desktop-point", Some(serde_json::json!({ "x": dir.0, "y": dir.1 })));
     true
 }
 
@@ -1027,7 +1140,7 @@ pub async fn point_done(app: &AppHandle) {
     let Some(was_out) = POINTING.lock().unwrap().take() else { return };
     let Some(d) = app.try_state::<Arc<Desktop>>().map(|d| d.inner().clone()) else { return };
     POINT_DIR.lock().unwrap().take();
-    let _ = app.emit_to(LABEL, "desktop-point", None::<serde_json::Value>);
+    to_page(app, "desktop-point", None::<serde_json::Value>);
     if !was_out {
         desktop_mochi_fly_home(app.clone(), false).await;
         let _ = app.emit_to(island::WINDOW_LABEL, "desktop-mochi-pointing", false);

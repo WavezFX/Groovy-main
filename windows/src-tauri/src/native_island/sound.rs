@@ -150,7 +150,7 @@ fn note(name: &str) -> f32 {
     440.0 * 2f32.powf((semis + 12 * (octave - 4)) as f32 / 12.0)
 }
 
-/// The recipe for `name` ("approval", "question", "peek", "pop", "greet", "slap" or "annoyed"), peak-normalised to 0.8 like renderSound.
+/// The recipe for `name` ("approval", "question", "peek", "pop", "dizzy", "greet", "slap" or "annoyed"), peak-normalised to 0.8 like renderSound.
 pub fn render(name: &str, flavor: Flavor, sr: u32) -> Option<Vec<f32>> {
     let sr = sr as f32;
     let b = |f: &str, dur: f32, amp: f32, bright: f32| bell(sr, flavor, note(f), dur, amp, bright, 4.0);
@@ -161,6 +161,8 @@ pub fn render(name: &str, flavor: Flavor, sr: u32) -> Option<Vec<f32>> {
         "peek" => glide(sr, 500.0, 1100.0, 0.14, 0.45, 3.0),
         // Groovy on the desktop (stage 6): a poke, his annoyed hum, the pop as he lands, hello.
         "pop" => glide(sr, 900.0, 380.0, 0.09, 0.5, 5.0),
+        // Three pokes (sounds-synth.ts's dizzy, without its vibrato).
+        "dizzy" => glide(sr, 900.0, 300.0, 0.7, 0.4, 1.5),
         "greet" => seq(sr, vec![(0.0, b("C5", 0.25, 0.5, 0.35)), (0.09, b("E5", 0.25, 0.5, 0.35)), (0.18, b("G5", 0.45, 0.5, 0.35))]),
         "slap" => seq(sr, vec![(0.0, noise(sr, 0.09, 0.8, 0.35, 18.0)), (0.0, tone(sr, 180.0, 0.08, 0.4, false, 10.0))]),
         "annoyed" => seq(sr, vec![(0.0, tone(sr, note("D4"), 0.14, 0.45, true, 3.0)), (0.13, tone(sr, note("C#4"), 0.25, 0.45, true, 3.0))]),

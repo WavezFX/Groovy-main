@@ -78,11 +78,15 @@ pub struct Controller {
 
 impl Default for Controller {
     fn default() -> Self {
-        Controller { phase: Phase::Home, enabled: false, prev_state: None, alert_on: false }
+        Controller::new()
     }
 }
 
 impl Controller {
+    pub const fn new() -> Controller {
+        Controller { phase: Phase::Home, enabled: false, prev_state: None, alert_on: false }
+    }
+
     /// Launch, and after an alert: out to his spot, if that is where he lives.
     pub fn launch(&mut self, anywhere: bool, alert: bool) -> Vec<Cmd> {
         if self.phase != Phase::Home || !self.enabled {
@@ -108,7 +112,8 @@ impl Controller {
         vec![Cmd::Away(false)]
     }
 
-    /// Dropped on the desktop from the island.
+    /// Dropped on the desktop from the island (the web island's pick-up).
+    #[allow(dead_code)]
     pub fn installed(&mut self, alert: bool) -> Vec<Cmd> {
         if self.phase != Phase::Home {
             return vec![];
@@ -207,6 +212,35 @@ impl Controller {
     }
 }
 
+// ── What a screen reader finds (AccessKit) ───────────────────────────────────
+
+pub const A11Y_ROOT: accesskit::NodeId = accesskit::NodeId(1);
+pub const A11Y_POKE: accesskit::NodeId = accesskit::NodeId(2);
+pub const A11Y_HOME: accesskit::NodeId = accesskit::NodeId(3);
+
+/// His window: "Groovy on the desktop", with what he is doing, and two
+/// buttons: a poke (as a click on him) and home (as a double-click). `side`
+/// is the window's side in physical pixels.
+pub fn a11y_tree(state: &str, side: f64) -> accesskit::TreeUpdate {
+    use accesskit::{Action, Node, Rect, Role, TreeId, TreeInfo, TreeUpdate};
+    use crate::i18n::{n_, t};
+    let body = Rect { x0: side * 0.26, y0: side * 0.26, x1: side * 0.74, y1: side * 0.74 };
+    let mut poke = Node::new(Role::Button);
+    poke.set_label(t(n_("Poke Groovy")));
+    poke.set_bounds(body);
+    poke.add_action(Action::Click);
+    let mut home = Node::new(Role::Button);
+    home.set_label(t(n_("Bring Groovy home")));
+    home.set_bounds(body);
+    home.add_action(Action::Click);
+    let mut root = Node::new(Role::Window);
+    root.set_label(t(n_("Groovy on the desktop")));
+    root.set_description(state.to_string());
+    root.set_bounds(Rect { x0: 0.0, y0: 0.0, x1: side, y1: side });
+    root.set_children(vec![A11Y_POKE, A11Y_HOME]);
+    TreeUpdate { nodes: vec![(A11Y_ROOT, root), (A11Y_POKE, poke), (A11Y_HOME, home)], tree: Some(TreeInfo::new(A11Y_ROOT)), tree_id: TreeId::ROOT, focus: A11Y_ROOT }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -270,6 +304,14 @@ mod tests {
         assert!(c.update_state("working").is_empty());
         assert_eq!(c.update_state("finished"), vec![Cmd::Emote("happy", 1.2)]);
         assert!(c.update_state("finished").is_empty());
+    }
+
+    #[test]
+    fn a_screen_reader_finds_him_and_his_two_buttons() {
+        let t = a11y_tree("working", 120.0);
+        assert_eq!(t.nodes.len(), 3);
+        let labels: Vec<String> = t.nodes.iter().filter_map(|(_, n)| n.label().map(str::to_string)).collect();
+        assert!(labels.contains(&"Groovy on the desktop".to_string()) && labels.contains(&"Poke Groovy".to_string()) && labels.contains(&"Bring Groovy home".to_string()), "{labels:?}");
     }
 
     #[test]

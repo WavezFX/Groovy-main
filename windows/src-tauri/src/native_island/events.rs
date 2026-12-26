@@ -55,12 +55,13 @@ pub enum Goes {
     Settings(&'static str),
     Quick,
     Circle,
+    /// Groovy on the desktop: out, or home (stage 6: native, buddy/).
+    Desktop,
     /// Dropped: nothing to do natively (a pill to cycle exists only on the web island).
     Nothing,
 }
 
-/// island/shortcuts.ts's runGlobalShortcut, natively. None: still the web island's
-/// (Groovy on the desktop flies from it).
+/// island/shortcuts.ts's runGlobalShortcut, natively. None: still the web island's.
 pub fn shortcut(action: &str) -> Option<Goes> {
     Some(match action {
         "toggleIsland" => Goes::Home,
@@ -71,6 +72,7 @@ pub fn shortcut(action: &str) -> Option<Goes> {
         "pasteDictation" => Goes::PasteAgain,
         "openSettings" => Goes::Settings("island"),
         "circleAsk" => Goes::Circle,
+        "desktopToggle" => Goes::Desktop,
         // The native pill's minis are clicked, not cycled.
         "nextPill" | "prevPill" => Goes::Nothing,
         _ => return None,
@@ -105,6 +107,7 @@ pub fn open_view(what: &str) -> Option<Goes> {
         "system" => Goes::Settings("system"),
         "reminders" => Goes::Settings("reminders"),
         "clipboard" => Goes::Settings("clipboard"),
+        "desktop" => Goes::Desktop,
         _ => return None,
     })
 }
@@ -276,6 +279,7 @@ mod os {
                     }
                 });
             }
+            Goes::Desktop => crate::native_island::buddy::glue::toggle(app),
             Goes::Nothing => {}
         }
     }
@@ -459,9 +463,9 @@ mod tests {
         assert_eq!(shortcut("openChat"), Some(Goes::Chat));
         assert_eq!(shortcut("goToAlert"), Some(Goes::Alert));
         assert_eq!(shortcut("openSettings"), Some(Goes::Settings("island")));
-        assert_eq!(shortcut("desktopToggle"), None, "Groovy on the desktop flies from the web island");
-        // Every ported action but the desktop is native.
-        for a in crate::shortcuts::ACTIONS.iter().filter(|a| a.ported && a.id != "desktopToggle" && a.id != "wardrobeToggle") {
+        assert_eq!(shortcut("desktopToggle"), Some(Goes::Desktop), "Groovy on the desktop is native (stage 6)");
+        // Every ported action is native.
+        for a in crate::shortcuts::ACTIONS.iter().filter(|a| a.ported && a.id != "wardrobeToggle") {
             assert!(shortcut(a.id).is_some(), "{}", a.id);
         }
         assert_eq!(tray("open"), Some(Goes::Home));
@@ -476,7 +480,7 @@ mod tests {
         for c in cards.split(',').map(|c| c.trim().trim_matches('"')).filter(|c| !c.is_empty()) {
             assert!(matches!(open_view(c), Some(Goes::Settings(_))), "{c}");
         }
-        assert_eq!(open_view("desktop"), None);
+        assert_eq!(open_view("desktop"), Some(Goes::Desktop));
         assert!(TAKEN.iter().all(|e| crate::island_sleep::NATIVE_OPENERS.contains(e)));
         // « Hey Groovy »: voice.ts's woken.
         assert_eq!(wake_does(true, false, true, false), Wake::Cancelled);
