@@ -16,7 +16,7 @@ pub mod view;
 #[cfg(windows)]
 pub mod win;
 #[cfg(windows)]
-mod cards_os;
+pub(crate) mod cards_os;
 #[cfg(windows)]
 pub use cards_os::set as card_on;
 
