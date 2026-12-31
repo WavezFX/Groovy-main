@@ -781,6 +781,9 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
             );
         }
         super::editor::WM_EDITOR_SAVE => out.push(Act::Press("studio:save".into())),
+        super::editor::WM_EDITOR_RELAYOUT => {
+            with(|s| sync_editor(s));
+        }
         super::editor::WM_EDITOR_DIRTY => out.push(Act::Set("studio:dirty".into(), serde_json::json!(wparam.0 == 1))),
         super::editor::WM_EDITOR_FIND => {
             with(|s| {

@@ -33,6 +33,8 @@ use crate::studio_ai;
 pub const WM_EDITOR_SAVE: u32 = 0x8000 + 46;
 pub const WM_EDITOR_FIND: u32 = 0x8000 + 47;
 pub const WM_EDITOR_DIRTY: u32 = 0x8000 + 48;
+/// The line numbers need another digit (or one fewer): the editor is placed again.
+pub const WM_EDITOR_RELAYOUT: u32 = 0x8000 + 49;
 
 const ES_MULTILINE: u32 = 0x0004;
 const ES_AUTOVSCROLL: u32 = 0x0040;
@@ -386,6 +388,10 @@ unsafe fn changed(hwnd: HWND, post: &dyn Fn(u32, usize)) {
     let count = send(hwnd, EM_GETLINECOUNT, 0, 0) as i32;
     let dirty = send(hwnd, EM_GETMODIFY, 0, 0) != 0;
     let (gutter, moved, mark) = super::win::with_editor(|e| {
+        if e.shown.1 >= 0 && studio_ai::gutter_digits(e.shown.1.max(1) as usize) != studio_ai::gutter_digits(count.max(1) as usize) {
+            e.placed = None;
+            post(WM_EDITOR_RELAYOUT, 0);
+        }
         let moved = e.shown != (first, count);
         e.shown = (first, count);
         let mark = (e.dirty != dirty).then_some(dirty);
