@@ -13,7 +13,9 @@
 
 param(
   [Parameter(Mandatory = $true)][string]$Exe,
-  [int]$Seconds = 360
+  [int]$Seconds = 360,
+  # Before the fix: the same without the settle above the idle target (ceiling.rs).
+  [switch]$NoSettle
 )
 
 $ErrorActionPreference = "Stop"
@@ -72,6 +74,8 @@ $first = $null
 $last = $null
 $env:GROOVY_SMOKE_VIEW = "music"
 $env:GROOVY_REAL_USE = "$Seconds"
+if ($NoSettle) { $env:GROOVY_NO_SETTLE = "1" }
+$with = if ($NoSettle) { ", without the settle (before)" } else { "" }
 try {
   $proc = Start-Process -FilePath $Exe -PassThru
   Start-Sleep -Seconds 12
@@ -106,19 +110,19 @@ try {
     if ($proc.HasExited) { throw "Groovy exited during the real-use test (code $($proc.ExitCode))" }
   }
 } finally {
-  Remove-Item Env:GROOVY_SMOKE_VIEW, Env:GROOVY_REAL_USE -ErrorAction SilentlyContinue
+  Remove-Item Env:GROOVY_SMOKE_VIEW, Env:GROOVY_REAL_USE, Env:GROOVY_NO_SETTLE -ErrorAction SilentlyContinue
   Stop-Groovy
 }
 
-Write-Host "`nReal-use test (music, Settings on System in front, $Seconds s):"
+Write-Host "`nReal-use test (music, Settings on System in front, $Seconds s$with):"
 foreach ($k in $samples.Keys) { Write-Host "  $k = $($samples[$k])" }
 $lines = @()
 if (Test-Path $log) {
-  $lines = @(Select-String -Path $log -Pattern "real use:|webview report|memory:|control centre|island:" | ForEach-Object { $_.Line })
+  $lines = @(Select-String -Path $log -Pattern "real use:|webview report|memory:|control centre|island:|settled" | ForEach-Object { $_.Line })
   $lines | ForEach-Object { Write-Host "  $_" }
 }
 if ($env:GITHUB_STEP_SUMMARY) {
-  "### Real use: music, Settings on System in front ($Seconds s, report only)" | Out-File -Append $env:GITHUB_STEP_SUMMARY
+  "### Real use: music, Settings on System in front ($Seconds s$with, report only)" | Out-File -Append $env:GITHUB_STEP_SUMMARY
   foreach ($k in $samples.Keys) { "- ${k}: **$($samples[$k])**" | Out-File -Append $env:GITHUB_STEP_SUMMARY }
   $lines | Where-Object { $_ -match "real use:|processes:|browser process per window|Free memory" } | Select-Object -Last 12 | ForEach-Object { "- ``$_``" | Out-File -Append $env:GITHUB_STEP_SUMMARY }
   if ($failed) { "- ❌ $failed" | Out-File -Append $env:GITHUB_STEP_SUMMARY }

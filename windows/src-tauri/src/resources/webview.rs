@@ -242,14 +242,18 @@ pub fn report(app: &AppHandle, when: &str) {
                     let _ = p.ProcessId(&mut pid);
                     let _ = p.Kind(&mut kind);
                     let mut pages = Vec::new();
-                    if let Ok(frames) = info.AssociatedFrameInfos() {
-                        let mut f = 0u32;
-                        let _ = frames.Count(&mut f);
-                        for j in 0..f {
-                            let Ok(frame) = frames.GetValueAtIndex(j) else { continue };
-                            let mut src = PWSTR::null();
-                            if frame.Source(&mut src).is_ok() {
-                                pages.push(page_of(&webview2_com::take_pwstr(src)));
+                    if let Ok(frames) = info.AssociatedFrameInfos().and_then(|f| f.GetIterator()) {
+                        let mut has = wv2_core::BOOL(0);
+                        let _ = frames.HasCurrent(&mut has);
+                        while has.as_bool() && pages.len() < 16 {
+                            if let Ok(frame) = frames.GetCurrent() {
+                                let mut src = PWSTR::null();
+                                if frame.Source(&mut src).is_ok() {
+                                    pages.push(page_of(&webview2_com::take_pwstr(src)));
+                                }
+                            }
+                            if frames.MoveNext(&mut has).is_err() {
+                                break;
                             }
                         }
                     }

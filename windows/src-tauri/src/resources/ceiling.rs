@@ -367,6 +367,52 @@ pub fn init(app: &AppHandle) {
 #[derive(Default)]
 pub struct Watch {
     last: Option<Instant>,
+    /// When the webviews last handed their pages back (`wants_settle`).
+    settled: Option<Instant>,
+}
+
+/// The idle target the System page shows (MB).
+pub const IDLE_TARGET_MB: f64 = 125.0;
+/// Above the idle target, at most one settle per this long.
+const SETTLE_EVERY: Duration = Duration::from_secs(45);
+
+/// Whether the webviews hand their resident pages back now: above the idle
+/// target, with no model loaded and no call on (those have their own rules),
+/// at most once per `SETTLE_EVERY`.
+///
+/// Why (the owner's System page, 31 Dec: 537 MB, then 287 MB two minutes
+/// later, all but 6 MB of it webviews): with music playing the island dances
+/// and never falls asleep, and Settings in front never gets the Low target,
+/// so nothing trimmed the WebView2 processes; only the island's sleep and
+/// Settings losing the focus ever did. Their working sets grew with whatever
+/// the renderer and the GPU process touched once and kept resident.
+pub fn wants_settle(now: f64, models_loaded: bool, in_call: bool, since_last: Option<Duration>) -> bool {
+    now > IDLE_TARGET_MB && !models_loaded && !in_call && since_last.is_none_or(|d| d >= SETTLE_EVERY)
+}
+
+/// CI's real-use test measures the same pattern without the settle (GROOVY_NO_SETTLE).
+#[cfg(feature = "ci")]
+fn settle_on() -> bool {
+    std::env::var_os("GROOVY_NO_SETTLE").is_none()
+}
+
+#[cfg(not(feature = "ci"))]
+fn settle_on() -> bool {
+    true
+}
+
+/// Groovy's WebView2 processes hand their working sets back (the pages come
+/// back as each process touches them again) and groovy.exe compacts.
+fn settle(now: f64) {
+    let _ = std::thread::Builder::new().name("groovy-settle".into()).spawn(move || {
+        #[cfg(windows)]
+        trim_webviews();
+        give_back();
+        let after = total_mb();
+        if now - after >= 50.0 {
+            crate::log::line(format!("memory: settled above the {IDLE_TARGET_MB:.0} MB idle target: {now:.0} → {after:.0} MB"));
+        }
+    });
 }
 
 /// One reading of the total, on the resources thread every `EVERY`.
@@ -376,7 +422,11 @@ pub fn check(app: &AppHandle, watch: &mut Watch) {
     unsqueeze(app);
     if now >= PRESSURE_MB && watch.last.is_none_or(|t| t.elapsed() >= COOLDOWN) {
         watch.last = Some(Instant::now());
+        watch.settled = Some(Instant::now());
         relieve(app, now);
+    } else if settle_on() && wants_settle(now, models_loaded(), super::webview::in_call(), watch.settled.map(|t| t.elapsed())) {
+        watch.settled = Some(Instant::now());
+        settle(now);
     }
 }
 
@@ -564,6 +614,17 @@ mod tests {
         assert_eq!(oldest_panel(&open, None, &used).as_deref(), Some("studio"));
         assert_eq!(oldest_panel(&open, Some("studio"), &used).as_deref(), Some("settings"));
         assert_eq!(oldest_panel(&["settings".into()], Some("settings"), &used), None);
+    }
+
+    #[test]
+    fn above_the_idle_target_the_webviews_settle_once_in_a_while() {
+        assert!(wants_settle(287.0, false, false, None), "the owner's 287 MB with Settings in front and music");
+        assert!(!wants_settle(100.0, false, false, None), "under the idle target nothing happens");
+        assert!(!wants_settle(287.0, true, false, None), "a loaded model has its own rules");
+        assert!(!wants_settle(287.0, false, true, None), "so does a call");
+        assert!(!wants_settle(287.0, false, false, Some(Duration::from_secs(10))), "at most once per 45 s");
+        assert!(wants_settle(287.0, false, false, Some(Duration::from_secs(45))));
+        assert!(IDLE_TARGET_MB < PRESSURE_MB);
     }
 
     #[test]

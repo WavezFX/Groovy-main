@@ -378,12 +378,18 @@ jobs:
         run: ./scripts/settings-idle-test.ps1 -Exe release/test/groovy.exe -ExtraArgs "--renderer-process-limit=1"
 
       # The owner's System page (31 Dec): 537 MB, 509 of it webviews, with music
-      # playing and Settings open on System. The same for six minutes: every
-      # WebView2 process, the window it serves, its growth, then Free memory now.
-      - name: "Real use: music, Settings on System in front, six minutes (report only)"
+      # playing and Settings open on System. The same for five minutes: every
+      # WebView2 process, the window it serves, its growth, then Free memory now;
+      # once without the settle above the idle target (before), once with it.
+      - name: "Real use: music, Settings on System in front, five minutes, before the settle (report only)"
         continue-on-error: true
         shell: pwsh
-        run: ./scripts/real-use-test.ps1 -Exe release/test/groovy.exe -Seconds 360
+        run: ./scripts/real-use-test.ps1 -Exe release/test/groovy.exe -Seconds 300 -NoSettle
+
+      - name: "Real use: music, Settings on System in front, five minutes (report only)"
+        continue-on-error: true
+        shell: pwsh
+        run: ./scripts/real-use-test.ps1 -Exe release/test/groovy.exe -Seconds 300
 
       - name: Upload the sleep screenshots
         if: always()
