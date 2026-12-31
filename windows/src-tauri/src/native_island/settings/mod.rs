@@ -2556,6 +2556,9 @@ mod os {
         // Stage 6, item 3: the Coding Studio's native page, opened as the menu opens it, with a
         // made-up project: its files, a file read, git's status (no repository: git says so).
         let dir = std::env::temp_dir().join("groovy-ci-studio");
+        // A run stopped part way (CI stops Groovy once its shots are taken) left these behind.
+        ci_forget_projects("groovy-ci-new-");
+        ci_forget_project(&dir);
         let _ = std::fs::create_dir_all(dir.join("src"));
         let _ = std::fs::write(dir.join("src").join("main.rs"), "fn main() {\n    println!(\"hello from the CI tour\");\n}\n");
         let ws = crate::db::conn().and_then(|c| crate::studio::add_workspace(&c, &dir)).map(|w| w.id).ok();
@@ -2626,7 +2629,7 @@ mod os {
                 let _ = c.execute("DELETE FROM workspaces WHERE id = ?1", [ws]);
                 if let Ok((id, path)) = &made {
                     let _ = c.execute("DELETE FROM workspaces WHERE id = ?1", [*id]);
-                    let _ = std::fs::remove_dir(path);
+                    let _ = std::fs::remove_dir_all(path);
                 }
             }
         } else {
@@ -2634,6 +2637,7 @@ mod os {
                 say(&format!("studio: {part} (no project)"));
             }
         }
+        let _ = std::fs::remove_dir_all(&dir);
         // The home's System, Reminders and Clipboard tiles open their native pages.
         ev("island-open-view", serde_json::json!("clipboard"), 2500, "clipboard card");
         // Stage 6: the home's other full cards and the recap, native pages (cards.rs).
@@ -2787,6 +2791,26 @@ mod os {
         say("done");
     }
 
+    /// CI only: a made-up project's folder and its Studio workspace, removed.
+    #[cfg(feature = "ci")]
+    fn ci_forget_project(dir: &std::path::Path) {
+        if let (Ok(p), Ok(c)) = (dir.canonicalize(), crate::db::conn()) {
+            let _ = c.execute("DELETE FROM workspaces WHERE path = ?1", [p.to_string_lossy().to_string()]);
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// CI only: every made-up project in the temp folder whose name starts with `prefix`.
+    #[cfg(feature = "ci")]
+    fn ci_forget_projects(prefix: &str) {
+        let tmp = std::env::temp_dir();
+        for e in std::fs::read_dir(&tmp).into_iter().flatten().flatten() {
+            if e.file_name().to_string_lossy().starts_with(prefix) {
+                ci_forget_project(&e.path());
+            }
+        }
+    }
+
     /// CI only (the `ci` feature): GROOVY_SETTINGS_DEMO=native opens the native
     /// Settings 8 s after start and shows each page in turn (a "native settings
     /// demo: <page>" line when it is drawn, 4 s each, for the screenshots), sets
@@ -2830,6 +2854,9 @@ mod os {
             }
             // The Studio with a file in its editor (Arabic mirrored too), for the screenshots.
             let dir = std::env::temp_dir().join("groovy-ci-studio-demo");
+            // The Arabic run is stopped right after its shot of the editor, so the
+            // project an earlier run made may still be there: gone first, then after.
+            ci_forget_project(&dir);
             let _ = std::fs::create_dir_all(dir.join("src"));
             let _ = std::fs::write(dir.join("src").join("main.rs"), "// The native editor\nfn main() {\n    let greeting = \"hello\";\n    println!(\"{greeting}\");\n}\n");
             if let Ok(w) = crate::db::conn().and_then(|c| crate::studio::add_workspace(&c, &dir)) {
@@ -2841,10 +2868,8 @@ mod os {
                 std::thread::sleep(std::time::Duration::from_millis(1500));
                 say("studio-editor");
                 std::thread::sleep(std::time::Duration::from_secs(4));
-                if let Ok(c) = crate::db::conn() {
-                    let _ = c.execute("DELETE FROM workspaces WHERE id = ?1", [id]);
-                }
             }
+            ci_forget_project(&dir);
             std::thread::sleep(std::time::Duration::from_secs(4));
             main(&app, Box::new(|a| on_act(a, Act::Go("island"))));
             main(&app, Box::new(|a| on_act(a, Act::Set("/islandBackdrop".into(), serde_json::json!("solid")))));

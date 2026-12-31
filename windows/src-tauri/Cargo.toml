@@ -172,7 +172,12 @@ windows = { version = "0.61", features = [
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # Secret Service (GNOME Keyring, KWallet) over D-Bus, encrypted in transit.
-keyring = { version = "3", features = ["sync-secret-service", "crypto-rust"] }
+keyring = { version = "3", features = ["sync-secret-service"] }
+# Its encryption is turned on here rather than through keyring's "crypto-rust":
+# that feature is weak ("secret-service?/crypto-rust"), which put the unused
+# async secret-service and zbus 4 in Cargo.lock (cargo audit RUSTSEC-2026-0724,
+# -0740, -0741). The same crate and features are built either way.
+dbus-secret-service = { version = "4.1", features = ["crypto-rust"] }
 libc = "0.2"
 # The GTK that Tauri already runs on, to reach its window for layer-shell and
 # the input region. libgtk-layer-shell itself is called directly (platform/linux.rs).

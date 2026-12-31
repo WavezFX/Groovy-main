@@ -243,7 +243,10 @@ pub fn layout(mode: Mode, page: &Page, nav: &str, text: &mut dyn Text, k: f32, r
                 Ctl::None if row.detail.is_none() => Ink::Fg3,
                 _ => Ink::Fg1,
             };
-            for line in wrap(text, &row.name, Font::Title, words_w, most, k) {
+            // A diff's line is kept as it is, its indent too (wrap() breaks at
+            // spaces and would drop it), on one line cut by the ellipsis.
+            let lines = if matches!(row.ctl, Ctl::Diff { .. }) { vec![row.name.replace('\t', "    ")] } else { wrap(text, &row.name, Font::Title, words_w, most, k) };
+            for line in lines {
                 f.words.push(Words { s: line, font: Font::Title, r: Rect { x: x0 + CARD_PAD, y: ty, w: words_w, h: 16.0 }, ink: name_ink, scroll: true, centre: false });
                 ty += 17.0;
             }
@@ -787,6 +790,17 @@ mod tests {
             // Whole pixels per module, the quiet zone left around it.
             assert!((QR_SIDE / (25.0 + 8.0)).floor() >= 6.0);
         }
+    }
+
+    #[test]
+    fn a_diff_line_keeps_its_indent() {
+        let mut p = page("about");
+        let line = |name: &str, kind| model::Row { name: name.into(), detail: None, ctl: Ctl::Diff { kind } };
+        p.cards.push(model::Card { title: None, rows: vec![line("+     let x = 1;", 1), line("-\tif a  {", -1)] });
+        let f = layout(Mode::Full, &p, "general", &mut BoxText { scale: 1.0 }, 1.0, false);
+        let shown: Vec<&str> = f.words.iter().map(|w| w.s.as_str()).collect();
+        assert!(shown.contains(&"+     let x = 1;"), "{shown:?}");
+        assert!(shown.contains(&"-    if a  {"), "a tab as four spaces, inner spaces kept: {shown:?}");
     }
 
     #[test]
