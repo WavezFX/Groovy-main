@@ -16,8 +16,8 @@ use std::cell::RefCell;
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
-    BeginPaint, ANTIALIASED_QUALITY, CLIP_DEFAULT_PRECIS, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CreateFontW, CreateRectRgn, CreateSolidBrush, DeleteObject, EndPaint, FillRect, InvalidateRect, SelectObject, SetBkMode, SetTextColor, SetWindowRgn, TextOutW,
-    UpdateWindow, HFONT, HGDIOBJ, PAINTSTRUCT, TRANSPARENT,
+    BeginPaint, ANTIALIASED_QUALITY, CLIP_DEFAULT_PRECIS, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CreateFontW, CreateSolidBrush, DeleteObject, EndPaint, FillRect, GetTextMetricsW, InvalidateRect, SelectObject, SetBkMode, SetTextColor, TextOutW,
+    UpdateWindow, HFONT, HGDIOBJ, PAINTSTRUCT, TEXTMETRICW, TRANSPARENT,
 };
 use windows::Win32::UI::Controls::RichEdit::{CFM_COLOR, CFM_FACE, CFM_SIZE, CHARFORMAT2W, EM_SETBKGNDCOLOR, EM_SETCHARFORMAT, MSFTEDIT_CLASS, SCF_ALL};
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, SetFocus, VK_CONTROL, VK_ESCAPE, VK_F3, VK_LBUTTON, VK_RETURN, VK_SHIFT, VK_TAB};
@@ -188,15 +188,10 @@ pub unsafe fn place(e: &mut Editor, r: (i32, i32, i32, i32), clip: (i32, i32, i3
         let _ = ShowWindow(e.gutter, SW_HIDE);
         return;
     }
+    // Only the part inside the page's scrolled area: the windows are cut to it (RichEdit paints
+    // past a window region, so none is used), fewer lines showing as the box scrolls away.
     for (hw, (cx, cw)) in [(e.gutter, (x, gw)), (e.hwnd, (x + gw, w - gw))] {
-        let _ = SetWindowPos(hw, None, cx, y, cw.max(1), h, SWP_NOACTIVATE);
-        // Only the part inside the page's scrolled area shows.
-        if top > y || bottom < y + h {
-            let rgn = CreateRectRgn(0, top - y, cw, bottom - y);
-            SetWindowRgn(hw, Some(rgn), true);
-        } else {
-            SetWindowRgn(hw, None, true);
-        }
+        let _ = SetWindowPos(hw, None, cx, top, cw.max(1), bottom - top, SWP_NOACTIVATE);
         let _ = ShowWindow(hw, SW_SHOWNA);
     }
     crate::native_island::chat::win::opaque(e.hwnd);
@@ -427,6 +422,9 @@ unsafe extern "system" fn gutter_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
         let count = send(edit, EM_GETLINECOUNT, 0, 0) as i32;
         let digits = studio_ai::gutter_digits(count.max(1) as usize);
         let mut shown = 0;
+        let mut tm = TEXTMETRICW::default();
+        let _ = GetTextMetricsW(dc, &mut tm);
+        let (mut last, mut step) = (i32::MIN, tm.tmHeight.max(1));
         for n in first..count {
             let idx = send(edit, EM_LINEINDEX, n as usize, 0);
             if idx < 0 {
@@ -434,6 +432,13 @@ unsafe extern "system" fn gutter_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
             }
             let mut pt = PointL::default();
             send(edit, EM_POSFROMCHAR, &mut pt as *mut _ as usize, idx);
+            // The empty last line (its index is the text's end) is placed on the line before it.
+            if last != i32::MIN && pt.y <= last {
+                pt.y = last + step;
+            } else if last != i32::MIN {
+                step = pt.y - last;
+            }
+            last = pt.y;
             if pt.y > rc.bottom {
                 break;
             }

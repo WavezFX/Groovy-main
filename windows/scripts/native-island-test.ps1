@@ -491,7 +491,8 @@ try {
     $suffix = $(if ($mode -eq "settings-ar") { "-ar" } else { "" })
     $pages = $(if ($mode -eq "settings-ar") { @("island", "general", "brains", "studio-editor") } else { @("island", "general", "sounds", "about", "speaking", "listening", "brains", "permissions", "skills", "memory", "system", "wardrobe", "accounts", "reminders", "browser", "dictation", "snippets", "styles", "notes", "insights", "spotify", "music", "mailcard", "discord", "creative", "overview", "recap", "studio", "studio-editor", "backdrop-solid", "quick") })
     foreach ($pg in $pages) {
-      $seen = Wait-Log "native settings demo: $pg" 1 40
+      # The Studio's editor comes after every page (4 s each): the Arabic run, which skips them, waits for it longer.
+      $seen = Wait-Log "native settings demo: $pg" 1 $(if ($pg -eq "studio-editor") { 180 } else { 40 })
       Start-Sleep -Milliseconds 700
       $w = Get-Settings
       if ($pg -eq "island") {

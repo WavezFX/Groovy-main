@@ -2593,13 +2593,17 @@ mod os {
             let proposals = studio_proposals(ws, answer);
             let files = proposals["files"].as_array().map_or(0, Vec::len);
             extra_put("studio", |v| v["ai"] = serde_json::json!({ "question": "Say hello natively", "answer": answer, "proposals": proposals }));
-            main(Box::new(|a| redraw(a)));
+            main(Box::new(|a| {
+                redraw(a);
+                win::reveal_ctl("studio:runcmd:0");
+            }));
             wait(1200);
             say(&format!("studio: ai (files proposed: {files})"));
             wait(2000);
             main(Box::new(|a| {
                 on_act(a, Act::Press("studio:apply:0".into()));
                 on_act(a, Act::Press("studio:reject:1".into()));
+                win::reveal_ctl("studio:runcmd:0");
             }));
             wait(1500);
             let applied = std::fs::read_to_string(dir.join("src").join("main.rs")).unwrap_or_default().contains("hello, natively");
@@ -2610,7 +2614,10 @@ mod os {
             let made = crate::studio::new_project_in(&std::env::temp_dir(), &format!("groovy-ci-new-{}", std::process::id())).map(|w| (w.id, w.path));
             if let Ok((id, _)) = &made {
                 let id = *id;
-                main(Box::new(move |a| on_act(a, Act::Press(format!("studio:ws:{id}")))));
+                main(Box::new(move |a| {
+                    on_act(a, Act::Press(format!("studio:ws:{id}")));
+                    win::reveal_ctl("studio:newproj");
+                }));
             }
             wait(1500);
             say(&format!("studio: new project (made: {})", made.is_ok()));

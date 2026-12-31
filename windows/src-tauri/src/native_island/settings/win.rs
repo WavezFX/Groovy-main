@@ -29,7 +29,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, SetWindowTextW, ShowWindow, GWLP_WNDPROC, HTCAPTION, WINDOW_EX_STYLE, WINDOW_STYLE, WM_CHAR, WNDPROC,
     WS_CHILD, WS_VISIBLE, IDC_ARROW, SWP_NOACTIVATE, SWP_NOMOVE, SW_SHOW, WA_INACTIVE, WM_ACTIVATE, WM_CAPTURECHANGED,
     WM_ERASEBKGND, WM_KEYDOWN, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_SYSCHAR, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCLBUTTONDOWN, WM_PAINT, WNDCLASSW, WS_EX_APPWINDOW,
-    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP, WS_CLIPCHILDREN,
 };
 
 use super::model::{act_of, Act, Ctl, Page};
@@ -153,6 +153,25 @@ pub fn editor_type(s: &str) -> bool {
     h.is_some()
 }
 
+/// CI's tour: scrolls the page to the button or field `id` (the Studio's AI card, its proposals).
+#[cfg(feature = "ci")]
+pub fn reveal_ctl(id: &str) {
+    with(|s| unsafe {
+        let at = s.frame.items.iter().position(|it| match it.target {
+            Target::Ctl(ci, ri, _) => match s.page.cards.get(ci).and_then(|c| c.rows.get(ri)).map(|r| &r.ctl) {
+                Some(Ctl::Button { id: b, .. }) => b == id,
+                Some(Ctl::Field { key, .. }) => key == id,
+                _ => false,
+            },
+            _ => false,
+        });
+        if let Some(i) = at {
+            s.scroll = view::reveal(&s.frame, i, s.scroll);
+            render(s);
+        }
+    });
+}
+
 /// The page's editor item, its token and text, if it shows one.
 fn editor_ctl(s: &State) -> Option<(usize, u64, std::sync::Arc<str>)> {
     s.frame.items.iter().enumerate().find_map(|(i, it)| match it.target {
@@ -274,7 +293,7 @@ pub fn open(cfg: Config, mode: Mode, page: Page, nav: &'static str, pos: (i32, i
         let frame = view::layout(mode, &page, nav, &mut text, cfg.scale, cfg.rtl);
         let (w, h) = ((frame.w * cfg.scale).ceil() as u32, (frame.h * cfg.scale).ceil() as u32);
         let ex = if mode == Mode::Full { WS_EX_APPWINDOW } else { WS_EX_TOPMOST | WS_EX_TOOLWINDOW };
-        let Ok(hwnd) = CreateWindowExW(ex, w!("GroovyNativeSettings"), w!("Groovy"), WS_POPUP, pos.0, pos.1, w as i32, h as i32, None, None, None, None) else {
+        let Ok(hwnd) = CreateWindowExW(ex, w!("GroovyNativeSettings"), w!("Groovy"), WS_POPUP | WS_CLIPCHILDREN, pos.0, pos.1, w as i32, h as i32, None, None, None, None) else {
             return false;
         };
         let Some((dc, bitmap, bits)) = crate::native_island::win::section(w, h) else {
