@@ -54,6 +54,7 @@ mod net;
 mod ollama;
 mod openai_compat;
 mod phone_link;
+mod iphone;
 mod pipe;
 mod redact;
 mod resources;
