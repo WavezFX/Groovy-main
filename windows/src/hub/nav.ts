@@ -87,7 +87,7 @@ export const SECTIONS: NavSection[] = [
   ] },
   { id: "app", title: N_("App"), pages: [
     p("general", I.general, N_("General"), N_("Language, theme, shortcuts and startup.")),
-    p("system", I.system, N_("System"), N_("How much of your PC Groovy uses. He stays under 300 MB idle and never goes over 400 MB.")),
+    p("system", I.system, N_("System"), N_("How much of your PC Groovy uses. He stays under 125 MB idle and never goes over 300 MB.")),
   ] },
 ];
 

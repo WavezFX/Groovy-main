@@ -16495,16 +16495,16 @@
    "ru": "Браузер, которым пользуется Groovy, и агенты для кода, за которыми он следит.",
    "id": "Peramban yang dipakai Groovy, dan agen pemrograman yang ia ikuti."
   },
-  "How much of your PC Groovy uses. He stays under 300 MB idle and never goes over 400 MB.": {
-   "zh-Hans": "Groovy 占用你电脑多少资源。空闲时不超过 300 MB，任何时候都不超过 400 MB。",
-   "hi": "Groovy आपके PC का कितना इस्तेमाल करता है। खाली रहते हुए वह 300 MB से कम रहता है और कभी 400 MB से ऊपर नहीं जाता।",
-   "es": "Cuánto usa Groovy de tu PC. En reposo se queda por debajo de 300 MB y nunca pasa de 400 MB.",
-   "ar": "كم يستخدم Groovy من حاسوبك. يبقى تحت 300 ميغابايت في الخمول ولا يتجاوز 400 ميغابايت أبدًا.",
-   "fr": "Ce que Groovy utilise de votre PC. Il reste sous 300 Mo au repos et ne dépasse jamais 400 Mo.",
-   "bn": "Groovy আপনার পিসির কতটা ব্যবহার করে। অলস অবস্থায় সে 300 MB-এর নিচে থাকে এবং কখনো 400 MB পার হয় না।",
-   "pt-BR": "Quanto do seu PC o Groovy usa. Em repouso ele fica abaixo de 300 MB e nunca passa de 400 MB.",
-   "ru": "Сколько ресурсов ПК использует Groovy. В простое он держится ниже 300 МБ и никогда не превышает 400 МБ.",
-   "id": "Seberapa banyak PC Anda yang dipakai Groovy. Saat diam ia di bawah 300 MB dan tak pernah melewati 400 MB."
+  "How much of your PC Groovy uses. He stays under 125 MB idle and never goes over 300 MB.": {
+   "zh-Hans": "Groovy 占用你电脑多少资源。空闲时不超过 125 MB，任何时候都不超过 300 MB。",
+   "hi": "Groovy आपके PC का कितना इस्तेमाल करता है। खाली रहते हुए वह 125 MB से कम रहता है और कभी 300 MB से ऊपर नहीं जाता।",
+   "es": "Cuánto usa Groovy de tu PC. En reposo se queda por debajo de 125 MB y nunca pasa de 300 MB.",
+   "ar": "كم يستخدم Groovy من حاسوبك. يبقى تحت 125 ميغابايت في الخمول ولا يتجاوز 300 ميغابايت أبدًا.",
+   "fr": "Ce que Groovy utilise de votre PC. Il reste sous 125 Mo au repos et ne dépasse jamais 300 Mo.",
+   "bn": "Groovy আপনার পিসির কতটা ব্যবহার করে। অলস অবস্থায় সে 125 MB-এর নিচে থাকে এবং কখনো 300 MB পার হয় না।",
+   "pt-BR": "Quanto do seu PC o Groovy usa. Em repouso ele fica abaixo de 125 MB e nunca passa de 300 MB.",
+   "ru": "Сколько ресурсов ПК использует Groovy. В простое он держится ниже 125 МБ и никогда не превышает 300 МБ.",
+   "id": "Seberapa banyak PC Anda yang dipakai Groovy. Saat diam ia di bawah 125 MB dan tak pernah melewati 300 MB."
   },
   "Layout": {
    "zh-Hans": "布局",
@@ -17672,16 +17672,16 @@
    "ru": "бесплатно",
    "id": "gratis"
   },
-  "of 400 MB limit": {
-   "zh-Hans": "/ 400 MB 上限",
-   "hi": "400 MB सीमा में से",
-   "es": "del límite de 400 MB",
-   "ar": "من حد 400 ميغابايت",
-   "fr": "sur 400 Mo de limite",
+  "of 300 MB limit": {
+   "zh-Hans": "/ 300 MB 上限",
+   "hi": "300 MB सीमा में से",
+   "es": "del límite de 300 MB",
+   "ar": "من حد 300 ميغابايت",
+   "fr": "sur 300 Mo de limite",
    "bn": "৪০০ MB সীমার মধ্যে",
-   "pt-BR": "do limite de 400 MB",
-   "ru": "из лимита 400 МБ",
-   "id": "dari batas 400 MB"
+   "pt-BR": "do limite de 300 MB",
+   "ru": "из лимита 300 МБ",
+   "id": "dari batas 300 MB"
   },
   "subscription": {
    "zh-Hans": "订阅",

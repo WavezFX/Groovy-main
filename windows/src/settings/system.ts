@@ -52,8 +52,8 @@ export const SYSTEM_STRINGS = {
   offlineLocal: N_("You chose a brain on this PC: its engines load per request"),
 };
 
-const IDLE_MB = 300;
-const LIMIT_MB = 400;
+const IDLE_MB = 125;
+const LIMIT_MB = 300;
 const MB = 1024 * 1024;
 const UNLOAD: Record<string, [string, string]> = {
   "30s": [N_("30 s"), N_("30 seconds")],
@@ -207,8 +207,8 @@ export function systemSection(): HTMLElement {
         "div",
         { class: "row" },
         h("label", { text: t("Groovy uses") }),
-        meter(s.groovyMemory, (s.groovyCeiling || 400) * 1024 * 1024),
-        h("span", { class: "hint", text: t("{used} of its {limit} MB limit", { used: formatBytes(s.groovyMemory), limit: s.groovyCeiling || 400 }) }),
+        meter(s.groovyMemory, (s.groovyCeiling || 300) * 1024 * 1024),
+        h("span", { class: "hint", text: t("{used} of its {limit} MB limit", { used: formatBytes(s.groovyMemory), limit: s.groovyCeiling || 300 }) }),
       ),
       h("div", { class: "hint", text: groovyParts(s) }),
       h("div", { class: "hint", text: t("That counts every process Groovy owns: the app, its windows and the helpers it starts. Apps you installed yourself, such as Ollama, LM Studio or Spotify, run as their own processes and don't count.") }),

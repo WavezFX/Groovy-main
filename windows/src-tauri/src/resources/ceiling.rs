@@ -216,6 +216,24 @@ pub fn process_mb(pid: u32) -> Option<f64> {
     os::private_working_set(pid)
 }
 
+/// One process's private bytes in MB (resident or paged out; None off Windows).
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn process_private_mb(pid: u32) -> Option<f64> {
+    os::private_bytes(pid)
+}
+
+/// Records a reading taken outside the watcher (the System page's own, "Free
+/// memory now"), so "highest since start" never reads lower than a total the
+/// page has already shown. Before: the watcher only sampled every 3 s, so the
+/// owner's System page showed 537 MB "highest since start 537 MB" and, two
+/// minutes later on a fresh page, "highest since start 392 MB" (no restart).
+pub fn note(now: f64) {
+    let mut peak = PEAK.lock().unwrap();
+    if now > *peak {
+        *peak = now;
+    }
+}
+
 /// Round 4F item 8: a window (Settings, the desktop Groovy) was destroyed.
 /// Once its renderer has had time to exit, groovy.exe compacts its heaps and
 /// hands back what the window used, and the log says what is left, so CI can
@@ -307,7 +325,9 @@ fn relieve(app: &AppHandle, now: f64) {
         }
     }
     close_oldest(app, open, focused);
-    give_back();
+    // The open windows' garbage and resident pages go too (Settings in front
+    // and the island dancing to music never sleep, so nothing else trims them).
+    super::webview::collect_all_and_trim(app, "near the ceiling");
 }
 
 fn close_oldest(app: &AppHandle, open: Vec<String>, focused: Option<String>) {
@@ -352,12 +372,7 @@ pub struct Watch {
 /// One reading of the total, on the resources thread every `EVERY`.
 pub fn check(app: &AppHandle, watch: &mut Watch) {
     let now = total_mb();
-    {
-        let mut peak = PEAK.lock().unwrap();
-        if now > *peak {
-            *peak = now;
-        }
-    }
+    note(now);
     unsqueeze(app);
     if now >= PRESSURE_MB && watch.last.is_none_or(|t| t.elapsed() >= COOLDOWN) {
         watch.last = Some(Instant::now());
@@ -382,6 +397,18 @@ mod os {
             let _ = CloseHandle(h);
             r.ok()?;
             Some(c.PrivateWorkingSetSize as f64 / (1024.0 * 1024.0))
+        }
+    }
+
+    /// Private bytes (committed private memory, resident or not), MB.
+    pub(super) fn private_bytes(pid: u32) -> Option<f64> {
+        unsafe {
+            let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+            let mut c = PROCESS_MEMORY_COUNTERS_EX2 { cb: std::mem::size_of::<PROCESS_MEMORY_COUNTERS_EX2>() as u32, ..Default::default() };
+            let r = GetProcessMemoryInfo(h, &mut c as *mut _ as *mut PROCESS_MEMORY_COUNTERS, c.cb);
+            let _ = CloseHandle(h);
+            r.ok()?;
+            Some(c.PrivateUsage as f64 / (1024.0 * 1024.0))
         }
     }
 
@@ -487,6 +514,10 @@ mod os {
     pub(super) fn private_working_set(_pid: u32) -> Option<f64> {
         None
     }
+
+    pub(super) fn private_bytes(_pid: u32) -> Option<f64> {
+        None
+    }
 }
 
 #[cfg(test)]
@@ -533,6 +564,16 @@ mod tests {
         assert_eq!(oldest_panel(&open, None, &used).as_deref(), Some("studio"));
         assert_eq!(oldest_panel(&open, Some("studio"), &used).as_deref(), Some("settings"));
         assert_eq!(oldest_panel(&["settings".into()], Some("settings"), &used), None);
+    }
+
+    #[test]
+    fn a_reading_the_system_page_showed_is_never_above_the_highest() {
+        note(12.0);
+        let before = peak_mb();
+        note(before + 100.0);
+        assert_eq!(peak_mb(), before + 100.0);
+        note(1.0);
+        assert_eq!(peak_mb(), before + 100.0, "a lower reading leaves the highest");
     }
 
     #[test]
