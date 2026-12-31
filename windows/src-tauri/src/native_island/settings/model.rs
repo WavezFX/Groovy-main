@@ -65,7 +65,7 @@ pub const SECTIONS: &[NavSection] = &[
         title: n_("App"),
         pages: &[
             p("general", n_("General"), n_("Language, theme, shortcuts and startup.")),
-            p("system", n_("System"), n_("How much of your PC Groovy uses. He stays under 300 MB idle and never goes over 400 MB.")),
+            p("system", n_("System"), n_("How much of your PC Groovy uses. He stays under 125 MB idle and never goes over 300 MB.")),
         ],
     },
 ];
@@ -2025,14 +2025,14 @@ fn system(s: &Value, f: &Facts) -> Vec<Card> {
         let total = m["memoryTotal"].as_u64().unwrap_or(0);
         let used = total.saturating_sub(m["memoryAvailable"].as_u64().unwrap_or(0));
         let mb = |b: u64| (b / 1_000_000).to_string();
-        let limit = format!("{:.0}", m["groovyCeiling"].as_f64().unwrap_or(400.0));
+        let limit = format!("{:.0}", m["groovyCeiling"].as_f64().unwrap_or(300.0));
         vec![
             Row { name: t("CPU"), detail: Some(format!("{} · {}", m["cpuName"].as_str().unwrap_or(""), tf("{cpus} threads", &[("cpus", &m["cpus"].to_string())]))), ctl: Ctl::Meter { value: (m["cpuUsage"].as_f64().unwrap_or(0.0) / 100.0) as f32, label: format!("{:.0} %", m["cpuUsage"].as_f64().unwrap_or(0.0)) } },
             Row { name: t("Memory"), detail: Some(tf("{used} of {total}", &[("used", &gb(used)), ("total", &gb(total))])), ctl: Ctl::Meter { value: if total > 0 { used as f32 / total as f32 } else { 0.0 }, label: gb(used) } },
             Row {
                 name: t("Groovy uses"),
                 detail: Some(format!("{} · {}", tf("{used} of its {limit} MB limit", &[("used", &mb(m["groovyMemory"].as_u64().unwrap_or(0))), ("limit", &limit)]), tf("highest since start {mb}", &[("mb", &format!("{} MB", mb(m["groovyPeak"].as_u64().unwrap_or(0))))]))),
-                ctl: Ctl::Meter { value: (m["groovyMemory"].as_u64().unwrap_or(0) as f64 / 1e6 / m["groovyCeiling"].as_f64().unwrap_or(400.0).max(1.0)) as f32, label: format!("{} MB", mb(m["groovyMemory"].as_u64().unwrap_or(0))) },
+                ctl: Ctl::Meter { value: (m["groovyMemory"].as_u64().unwrap_or(0) as f64 / 1e6 / m["groovyCeiling"].as_f64().unwrap_or(300.0).max(1.0)) as f32, label: format!("{} MB", mb(m["groovyMemory"].as_u64().unwrap_or(0))) },
             },
             row("That counts every process Groovy owns: the app, its windows and the helpers it starts. Apps you installed yourself, such as Ollama, LM Studio or Spotify, run as their own processes and don't count.", None, button("system:refresh", "Refresh", false)),
         ]

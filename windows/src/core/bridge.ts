@@ -294,7 +294,7 @@ export interface BootInfo {
   /** False where the OS has no global cursor (Wayland): see Island.followPageCursor. */
   cursorPoll: boolean;
   /** CI's smoke test: hold the island open on Home (F) or the player (E). */
-  smokeView?: "home" | "player" | "frames" | "quiet" | "quiet-minis" | "peak" | null;
+  smokeView?: "home" | "player" | "frames" | "quiet" | "quiet-minis" | "peak" | "music" | null;
   /** CI only: one capsule cost switched off to measure it (GROOVY_CAPS_TRIAL). */
   capsTrial?: "solid" | "plain" | "flat" | null;
 }
@@ -535,7 +535,7 @@ export const Bridge = {
   revealSoundsFolder: () => call<void>("reveal_sounds_folder"),
   revealLogsFolder: () => call<void>("reveal_logs_folder"),
   runtimeState: () => call<RunReport>("runtime_state"),
-  freeMemoryNow: () => call<void>("free_memory_now"),
+  freeMemoryNow: () => call<[number, number] | null>("free_memory_now"),
   /** Tells the island to read the sounds folder again ("sounds-changed"). */
   reloadSounds: () => call<void>("reload_sounds"),
 

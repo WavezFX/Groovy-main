@@ -132,6 +132,7 @@ fn smoke_view(value: Option<&str>) -> Option<&'static str> {
         "quiet" => Some("quiet"),
         "quiet-minis" => Some("quiet-minis"),
         "peak" => Some("peak"),
+        "music" => Some("music"),
         _ => None,
     }
 }
@@ -443,12 +444,24 @@ fn open_in_vscode(path: Option<String>) -> bool {
 }
 
 /// Settings → System → Free memory now: lets go of the speech model and the
-/// built-in local model at once; they load again the next time they are used.
+/// built-in local model at once (they load again the next time they are
+/// used), then every webview collects its garbage and every WebView2 process
+/// trims (resources/webview.rs collect_all_and_trim). Answers the total
+/// before and after, in MB.
 #[tauri::command]
-fn free_memory_now() {
-    speech::unload();
-    models::models_stop();
-    log::line("Memory freed from Settings");
+async fn free_memory_now(app: AppHandle) -> (f64, f64) {
+    tauri::async_runtime::spawn_blocking(move || {
+        speech::unload();
+        models::models_stop();
+        // The pages drop their caches too (the island's sprites).
+        let _ = tauri::Emitter::emit(&app, "memory-pressure", resources::ceiling::total_mb());
+        let (before, after) = resources::webview::collect_all_and_trim(&app, "Free memory now");
+        resources::webview::report(&app, "after Free memory now");
+        log::line(format!("Memory freed from Settings: {before:.0} → {after:.0} MB"));
+        (before, after)
+    })
+    .await
+    .unwrap_or((0.0, 0.0))
 }
 
 /// "Open terminal": brings forward the terminal or editor window the session
@@ -2237,6 +2250,7 @@ mod tests {
         assert_eq!(super::smoke_view(Some("frames")), Some("frames"));
         assert_eq!(super::smoke_view(Some("quiet")), Some("quiet"));
         assert_eq!(super::smoke_view(Some("quiet-minis")), Some("quiet-minis"));
+        assert_eq!(super::smoke_view(Some("music")), Some("music"));
         for other in [None, Some(""), Some("settings"), Some("HOME")] {
             assert_eq!(super::smoke_view(other), None);
         }

@@ -20,6 +20,10 @@ const MODEL: &str = "qwen2.5-0.5b";
 const UNLOAD_WAIT: Duration = Duration::from_secs(240);
 
 pub fn start(app: &AppHandle) {
+    if let Some(secs) = std::env::var("GROOVY_REAL_USE").ok().and_then(|s| s.parse::<u64>().ok()) {
+        start_real_use(app, Duration::from_secs(secs));
+        return;
+    }
     if let Ok(dir) = std::env::var("GROOVY_PEAK_TEST") {
         start_peak(app, PathBuf::from(dir));
         return;
@@ -468,4 +472,39 @@ fn wait_for_unload() -> Result<String, String> {
         std::thread::sleep(Duration::from_secs(2));
     }
     Err(format!("still loaded: speech {}, llama-server {}", speech::is_loaded() || crate::voice::is_loaded(), crate::models::running_url().is_some()))
+}
+
+// ── Real use (the owner's System page, 31 Dec: 537 MB, 509 of it webviews) ──
+//
+// With GROOVY_REAL_USE=<seconds> (and GROOVY_SMOKE_VIEW=music: music plays,
+// the compact island dances, a new track and cover every 20 s), while
+// scripts/real-use-test.ps1 keeps Settings open in front on System: every
+// 30 s the log gets each WebView2 process (kind, private working set, private
+// bytes, the pages it renders), the browser process of each window and each
+// page's JS heap and DOM counters. At the end "Free memory now" runs, and the
+// same report follows it.
+
+/// How often the real-use test reports.
+const REAL_USE_EVERY: Duration = Duration::from_secs(30);
+
+fn start_real_use(app: &AppHandle, length: Duration) {
+    let app = app.clone();
+    let _ = std::thread::Builder::new().name("groovy-real-use".into()).spawn(move || {
+        let started = Instant::now();
+        while started.elapsed() < length {
+            std::thread::sleep(REAL_USE_EVERY.min(length.saturating_sub(started.elapsed())).max(Duration::from_secs(1)));
+            let when = format!("t={}s", started.elapsed().as_secs());
+            let (mb, parts) = total_now();
+            crate::log::line(format!("real use: {when}: {mb:.1} MB ({})", split(&parts)));
+            crate::resources::webview::report(&app, &when);
+        }
+        let (before, after) = crate::resources::webview::collect_all_and_trim(&app, "real use: Free memory now");
+        crate::log::line(format!("real use: Free memory now: {before:.1} → {after:.1} MB"));
+        std::thread::sleep(Duration::from_secs(10));
+        let (mb, parts) = total_now();
+        crate::log::line(format!("real use: 10 s after Free memory now: {mb:.1} MB ({})", split(&parts)));
+        crate::resources::webview::report(&app, "after Free memory now");
+        std::thread::sleep(Duration::from_secs(3));
+        crate::log::line("real use: done");
+    });
 }

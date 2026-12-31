@@ -81,8 +81,8 @@ export async function homePage(page: HTMLElement, ctx: HubContext) {
     voice === "fish" ? "Fish Audio" : voice === "kokoro" ? t("Kokoro · offline") : t("System voice"),
     voice === "fish" ? t("Kokoro offline if needed") : null);
   const used = sys ? sys.groovyMemory / (1024 * 1024) : 0;
-  const memValue = h("span", { class: "hub-home-tile-value" }, `${Math.round(used)} MB `, h("span", { class: "hub-home-of", text: t("of 400 MB limit") }));
-  const memBar = h("div", { class: "hub-home-bar" }, h("i", { style: `transform:scaleX(${Math.min(1, used / 400).toFixed(3)})` }));
+  const memValue = h("span", { class: "hub-home-tile-value" }, `${Math.round(used)} MB `, h("span", { class: "hub-home-of", text: t("of 300 MB limit") }));
+  const memBar = h("div", { class: "hub-home-bar" }, h("i", { style: `transform:scaleX(${Math.min(1, used / 300).toFixed(3)})` }));
   page.append(h("div", { class: "hub-card hub-home-him", "aria-label": "Groovy" },
     portrait,
     h("div", { class: "hub-home-him-text" },

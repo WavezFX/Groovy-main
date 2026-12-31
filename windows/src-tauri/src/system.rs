@@ -66,6 +66,7 @@ fn read() -> SystemStatus {
     sys.refresh_cpu_usage();
     let own = crate::resources::ceiling::parts();
     let own_total: f64 = own.iter().map(|p| p.mb).sum();
+    crate::resources::ceiling::note(own_total);
     const MB: f64 = 1024.0 * 1024.0;
     let disks = Disks::new_with_refreshed_list()
         .list()

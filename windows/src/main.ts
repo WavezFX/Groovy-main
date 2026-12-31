@@ -277,6 +277,7 @@ async function main() {
   else if (boot?.smokeView === "quiet") void quietTest(island);
   else if (boot?.smokeView === "quiet-minis") void quietTest(island, true);
   else if (boot?.smokeView === "peak") peakHold(island);
+  else if (boot?.smokeView === "music") musicPlays(island);
   else if (boot?.smokeView) holdForSmokeTest(island, boot.smokeView);
   if (boot?.capsTrial) capsTrial(island, boot.capsTrial);
 
@@ -418,6 +419,47 @@ function peakHold(island: Island) {
       const mem = (performance as unknown as { memory?: { usedJSHeapSize: number; totalJSHeapSize: number } }).memory;
       void Bridge.log(`peak page: ${State.view}${State.homeExpanded ? `/${State.homeExpanded}` : ""} call=${State.voiceCall} chat=${State.chatHistory.length} nodes=${document.getElementsByTagName("*").length} heap=${mem ? `${(mem.usedJSHeapSize / 1048576).toFixed(1)}/${(mem.totalJSHeapSize / 1048576).toFixed(1)}` : "?"} MB caps=${document.getElementById("island")?.classList.contains("caps")}`);
     }, 3000);
+  }, 4000);
+}
+
+/**
+ * CI's real-use test (scripts/real-use-test.ps1): music plays the way it does
+ * on the owner's PC, nothing pinned. The media session's reports arrive every
+ * 2 s (position, the same track), a new track every 20 s with a cover sent as
+ * a data URL like spotify.rs sends it, so the compact island shows the track
+ * and Groovy dances while Settings sits open in front.
+ */
+function musicPlays(island: Island) {
+  if (!State.settings.activeIntegrations.includes(SPOTIFY_ID)) State.settings.activeIntegrations.push(SPOTIFY_ID);
+  let n = 0;
+  let track = { id: "", title: "", artist: "Real use", album: "CI", duration: 200, artUrl: null as string | null };
+  const cover = (seed: number) => {
+    const c = document.createElement("canvas");
+    c.width = c.height = 300;
+    const ctx = c.getContext("2d");
+    if (ctx) {
+      for (let i = 0; i < 60; i++) {
+        ctx.fillStyle = `hsl(${(seed * 47 + i * 13) % 360} 70% ${30 + ((seed + i) % 40)}%)`;
+        ctx.fillRect((i * 37 + seed * 11) % 300, (i * 53 + seed * 7) % 300, 40 + (i % 5) * 20, 40 + (i % 7) * 15);
+      }
+    }
+    return c.toDataURL("image/jpeg", 0.8);
+  };
+  const next = () => {
+    n++;
+    track = { ...track, id: `spotify:track:real${n}`, title: `Real use ${n}`, artUrl: `https://i.scdn.co/image/real${n}` };
+    applySpotify(island, { ...Spotify.state, running: true, installed: true, playing: true, track, position: 0, positionAt: Date.now() });
+    Spotify.artwork = { artUrl: track.artUrl as string, dataUrl: cover(n) };
+    State.notify();
+  };
+  window.setTimeout(() => {
+    next();
+    let ticks = 0;
+    window.setInterval(() => {
+      if (++ticks % 10 === 0) return next();
+      const s = Spotify.state;
+      applySpotify(island, { ...s, track: s.track ? { ...s.track } : null, position: (Date.now() - s.positionAt) / 1000 + s.position, positionAt: Date.now() });
+    }, 2000);
   }, 4000);
 }
 
