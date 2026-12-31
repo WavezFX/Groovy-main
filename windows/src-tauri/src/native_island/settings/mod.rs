@@ -353,6 +353,32 @@ mod os {
             }
             // ── The Coding Studio (stage 6, item 3) ──
             Act::Press(id) if id.starts_with("studio:") => studio_press(app, &id["studio:".len()..]),
+            Act::Set(key, value) if key == "studio:commit-msg" => {
+                extra_put("studio", |v| v["commitMsg"] = value.clone());
+                redraw(app);
+            }
+            Act::Set(key, value) if key == "studio:cmd" => {
+                // Run: Groovy's own question first (or "always" for it here), as studio_run.
+                let command = value.as_str().unwrap_or("").trim().to_string();
+                let x = extra_of("studio");
+                if x["run"]["id"].is_u64() && x["run"]["done"] != true {
+                    extra_put("studio", |v| v["message"] = serde_json::json!(t("A command is already running.")));
+                    redraw(app);
+                    return true;
+                }
+                let Some(ws) = x["ws"].as_i64() else { return true };
+                studio_listen(app);
+                extra_put("studio", |v| v["run"] = serde_json::json!({ "command": command }));
+                let a = app.clone();
+                tauri::async_runtime::spawn(async move {
+                    match crate::studio::run_asked(&a, None, ws, command.clone(), None).await {
+                        Ok(id) => extra_put("studio", |v| v["run"] = serde_json::json!({ "id": id, "command": command, "output": "" })),
+                        Err(e) => extra_put("studio", |v| v["run"] = serde_json::json!({ "command": command, "output": e, "done": true })),
+                    }
+                    redraw_if(&a, "studio");
+                });
+                redraw(app);
+            }
             Act::Set(key, value) if key == "studio:search" => {
                 let q = value.as_str().unwrap_or("").trim().to_string();
                 extra_put("studio", |v| {
@@ -1137,15 +1163,122 @@ mod os {
         });
     }
 
-    /// The Studio page's buttons: a project, a folder, a file, Open folder…, git's views.
+    /// The terminal's output and its end (studio.rs emits them for the Studio), into the page.
+    fn studio_listen(app: &AppHandle) {
+        use tauri::Listener;
+        static ONCE: std::sync::Once = std::sync::Once::new();
+        ONCE.call_once(|| {
+            let a = app.clone();
+            app.listen_any("studio-output", move |e| {
+                let Ok(v) = serde_json::from_str::<serde_json::Value>(e.payload()) else { return };
+                extra_put("studio", |x| {
+                    if x["run"]["id"] == v["run"] {
+                        let mut out = x["run"]["output"].as_str().unwrap_or("").to_string();
+                        out.push_str(v["text"].as_str().unwrap_or(""));
+                        // The last 64 KB, as much as the page shows.
+                        if out.len() > 65_536 {
+                            let mut cut = out.len() - 65_536;
+                            while !out.is_char_boundary(cut) {
+                                cut += 1;
+                            }
+                            out = out[cut..].to_string();
+                        }
+                        x["run"]["output"] = serde_json::json!(out);
+                    }
+                });
+                redraw_if(&a, "studio");
+            });
+            let a = app.clone();
+            app.listen_any("studio-finished", move |e| {
+                let Ok(v) = serde_json::from_str::<serde_json::Value>(e.payload()) else { return };
+                extra_put("studio", |x| {
+                    if x["run"]["id"] == v["run"] {
+                        x["run"]["done"] = serde_json::json!(true);
+                        x["run"]["code"] = v["code"].clone();
+                    }
+                });
+                redraw_if(&a, "studio");
+            });
+        });
+    }
+
+    /// The Studio page's buttons: a project, a folder, a file, Open folder…, git's views,
+    /// the file's history, Restore and Delete, Stop, git's Stage all / Commit / Push.
     fn studio_press(app: &AppHandle, what: &str) {
-        let ws = extra_of("studio")["ws"].as_i64();
+        let x = extra_of("studio");
+        let ws = x["ws"].as_i64();
+        let open = x["file"]["path"].as_str().map(String::from);
+        if what == "stop" {
+            if let Some(id) = x["run"]["id"].as_u64() {
+                crate::studio::stop(id);
+            }
+            return;
+        }
+        if what == "history" {
+            if let (Some(ws), Some(path)) = (ws, open.as_deref()) {
+                let list = crate::db::conn().and_then(|c| crate::studio::history(&c, ws, path)).unwrap_or_default();
+                extra_put("studio", |v| v["history"] = serde_json::to_value(list).unwrap_or_default());
+            }
+            redraw(app);
+            return;
+        }
+        if let Some(id) = what.strip_prefix("restore:").and_then(|n| n.parse::<i64>().ok()) {
+            if let Some(ws) = ws {
+                let r = crate::db::conn().and_then(|c| crate::studio::root_of(&c, ws).and_then(|root| crate::studio::revert(&c, ws, &root, id)));
+                let message = match r {
+                    Ok(_) => t("Restored. The version it replaced is in the history too."),
+                    Err(e) => e,
+                };
+                extra_put("studio", |v| {
+                    v["message"] = serde_json::json!(message);
+                    v["history"] = serde_json::Value::Null;
+                });
+                if let Some(p) = open {
+                    return studio_press(app, &format!("file:{p}"));
+                }
+            }
+            redraw(app);
+            return;
+        }
+        if what == "delete" {
+            let (Some(ws), Some(path)) = (ws, open) else { return };
+            let a = app.clone();
+            tauri::async_runtime::spawn(async move {
+                let yes = crate::studio::confirm_on(&a, None, t("Delete"), t("Delete this file? A copy is kept in its history."), t("Delete"), None).await == crate::studio::Answer::Once;
+                if yes {
+                    let r = crate::db::conn().and_then(|c| crate::studio::root_of(&c, ws).and_then(|root| crate::studio::trash(&c, ws, &root, &path)));
+                    let message = match r {
+                        Ok(()) => t("Deleted. Restore it from the history if you need it back."),
+                        Err(e) => e,
+                    };
+                    extra_put("studio", |v| {
+                        v["message"] = serde_json::json!(message);
+                        v["file"] = serde_json::Value::Null;
+                        v["history"] = serde_json::Value::Null;
+                    });
+                }
+                redraw_if(&a, "studio");
+            });
+            return;
+        }
+        if let Some(action) = what.strip_prefix("gitdo:") {
+            let Some(ws) = ws else { return };
+            let (action, message) = (action.to_string(), x["commitMsg"].as_str().map(String::from));
+            let a = app.clone();
+            tauri::async_runtime::spawn(async move {
+                let text = crate::studio::git_action_asked(&a, None, ws, action.clone(), message).await.unwrap_or_else(|e| e);
+                extra_put("studio", |v| v["git"] = serde_json::json!({ "what": action, "text": text }));
+                redraw_if(&a, "studio");
+            });
+            return;
+        }
         let root = move || crate::db::conn().and_then(|c| crate::studio::root_of(&c, ws.unwrap_or(-1)));
         if let Some(id) = what.strip_prefix("ws:").and_then(|n| n.parse::<i64>().ok()) {
             extra_put("studio", |v| *v = serde_json::json!({ "ws": id, "dir": "" }));
         } else if let Some(dir) = what.strip_prefix("dir:") {
             extra_put("studio", |v| v["dir"] = serde_json::json!(dir));
         } else if let Some(path) = what.strip_prefix("file:") {
+            extra_put("studio", |v| v["history"] = serde_json::Value::Null);
             let file = match root().and_then(|r| crate::studio::read_text(&r, path)) {
                 Ok(f) if f.binary => serde_json::json!({ "path": path, "error": t("not a text file, or too large to edit here") }),
                 Ok(f) => serde_json::json!({ "path": path, "text": f.text }),
@@ -2090,6 +2223,7 @@ mod os {
                 on_act(a, Act::Press(format!("studio:ws:{ws}")));
                 on_act(a, Act::Press("studio:file:src/main.rs".into()));
                 on_act(a, Act::Press("studio:git:status".into()));
+                on_act(a, Act::Press("studio:history".into()));
             }));
             wait(2000);
             say("studio: file");

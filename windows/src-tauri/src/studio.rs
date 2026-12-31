@@ -602,21 +602,20 @@ pub fn answer_of(result: &tauri_plugin_dialog::MessageDialogResult, once: &str, 
     }
 }
 
-/// Groovy's own question, over the Studio window; the page has no say in the answer.
-async fn confirm(window: &tauri::Window, title: String, message: String, once: String, always: Option<String>) -> Answer {
+/// Groovy's own question, over the Studio's webview window or with no parent (the native
+/// page); the page has no say in the answer.
+pub(crate) async fn confirm_on(app: &AppHandle, parent: Option<&tauri::Window>, title: String, message: String, once: String, always: Option<String>) -> Answer {
     use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
     let (tx, rx) = tokio::sync::oneshot::channel();
     let buttons = match &always {
         Some(a) => MessageDialogButtons::YesNoCancelCustom(once.clone(), a.clone(), t("Cancel")),
         None => MessageDialogButtons::OkCancelCustom(once.clone(), t("Cancel")),
     };
-    window
-        .dialog()
-        .message(message)
-        .title(title)
-        .kind(MessageDialogKind::Warning)
-        .parent(window)
-        .buttons(buttons)
+    let mut d = app.dialog().message(message).title(title).kind(MessageDialogKind::Warning);
+    if let Some(w) = parent {
+        d = d.parent(w);
+    }
+    d.buttons(buttons)
         .show_with_result(move |r| {
             let _ = tx.send(r);
         });
@@ -739,6 +738,11 @@ pub async fn studio_search(ws: i64, query: String) -> Result<Vec<Hit>, String> {
 #[tauri::command]
 pub async fn studio_run(app: AppHandle, window: tauri::Window, ws: i64, command: String, timeout_minutes: Option<u64>) -> Result<u64, String> {
     studio_only(window.label())?;
+    run_asked(&app, Some(&window), ws, command, timeout_minutes).await
+}
+
+/// A command run in the workspace after Groovy's own question (or "always" for it there).
+pub(crate) async fn run_asked(app: &AppHandle, window: Option<&tauri::Window>, ws: i64, command: String, timeout_minutes: Option<u64>) -> Result<u64, String> {
     let command = command.trim().to_string();
     if command.is_empty() {
         return Err(t("Type a command first."));
@@ -753,7 +757,7 @@ pub async fn studio_run(app: AppHandle, window: tauri::Window, ws: i64, command:
         "run (always allowed in this workspace)"
     } else {
         let message = format!("{command}\n\n{}", tf("In {folder}", &[("folder", &w.path)]));
-        match confirm(&window, t("Run this command?"), message, t("Run"), Some(t("Always run this here"))).await {
+        match confirm_on(app, window, t("Run this command?"), message, t("Run"), Some(t("Always run this here"))).await {
             Answer::Cancel => {
                 crate::tools::audit(&*db::conn()?, "terminal", &serde_json::json!({ "workspace": w.path, "command": command }), "declined");
                 return Err(t("Not run."));
@@ -766,7 +770,7 @@ pub async fn studio_run(app: AppHandle, window: tauri::Window, ws: i64, command:
         }
     };
     crate::tools::audit(&*db::conn()?, "terminal", &serde_json::json!({ "workspace": w.path, "command": command }), how);
-    start(&app, &w, &command, Duration::from_secs(timeout_minutes.unwrap_or(10).clamp(1, 120) * 60))
+    start(app, &w, &command, Duration::from_secs(timeout_minutes.unwrap_or(10).clamp(1, 120) * 60))
 }
 
 #[tauri::command]
@@ -792,11 +796,16 @@ pub async fn studio_git(ws: i64, what: String) -> Result<String, String> {
 #[tauri::command]
 pub async fn studio_git_action(window: tauri::Window, ws: i64, action: String, message: Option<String>) -> Result<String, String> {
     studio_only(window.label())?;
+    git_action_asked(window.app_handle(), Some(&window), ws, action, message).await
+}
+
+/// git init / add -A / commit / push, a push only after Groovy's own question.
+pub(crate) async fn git_action_asked(app: &AppHandle, window: Option<&tauri::Window>, ws: i64, action: String, message: Option<String>) -> Result<String, String> {
     let root = root_of(&*db::conn()?, ws)?;
     // A push posts the code elsewhere: Groovy asks first, every time.
     if action == "push" {
         let message = tf("Push the commits in {folder} to its remote?", &[("folder", &root.to_string_lossy())]);
-        if confirm(&window, t("Push?"), message, t("Push"), None).await != Answer::Once {
+        if confirm_on(app, window, t("Push?"), message, t("Push"), None).await != Answer::Once {
             crate::tools::audit(&*db::conn()?, "git", &serde_json::json!({ "workspace": root.to_string_lossy(), "action": action }), "declined");
             return Err(t("Not pushed."));
         }

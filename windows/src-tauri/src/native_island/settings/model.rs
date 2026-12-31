@@ -959,11 +959,28 @@ fn coding_studio(f: &Facts) -> Vec<Card> {
     cards.push(Card { title: Some(t("Files")), rows });
     // The open file, read.
     let file = &x["file"];
-    let rows = match (file["path"].as_str(), file["text"].as_str(), file["error"].as_str()) {
+    let mut rows = match (file["path"].as_str(), file["text"].as_str(), file["error"].as_str()) {
         (Some(p), _, Some(e)) => vec![Row { name: format!("{p} — {e}"), detail: None, ctl: Ctl::None }],
         (Some(_), Some(text), _) => text_rows(text, 400),
         _ => vec![row("No file open", None, Ctl::None)],
     };
+    if file["path"].is_string() {
+        // History (with Restore) and Delete, asked first as the web's confirm() asks.
+        rows.push(row("History", None, button("studio:history", "History", false)));
+        if let Some(list) = x["history"].as_array() {
+            if list.is_empty() {
+                rows.push(row("No earlier version.", None, Ctl::None));
+            }
+            for v in list.iter().take(30) {
+                let at = v["at"].as_i64().unwrap_or(0);
+                let (y, m, d) = super::cards::civil(at.div_euclid(86_400));
+                let size = if v["existed"] == true { format!("{} B", v["size"].as_i64().unwrap_or(0)) } else { "—".into() };
+                let name = format!("{y}-{m:02}-{d:02} {:02}:{:02} · {} · {size}", at.rem_euclid(86_400) / 3600, at.rem_euclid(3600) / 60, v["reason"].as_str().unwrap_or(""));
+                rows.push(Row { name, detail: None, ctl: button(&format!("studio:restore:{}", v["id"].as_i64().unwrap_or(0)), "Restore", false) });
+            }
+        }
+        rows.push(row("Delete", None, button("studio:delete", "Delete", false)));
+    }
     cards.push(Card { title: Some(file["path"].as_str().map_or_else(|| t("Editor"), String::from)), rows });
     // Search in the project.
     let mut rows = vec![Row { name: t("Search in the project"), detail: None, ctl: field("studio:search", x["query"].as_str().unwrap_or(""), "Search in the project") }];
@@ -978,10 +995,33 @@ fn coding_studio(f: &Facts) -> Vec<Card> {
         }
     }
     cards.push(Card { title: Some(t("Search")), rows });
+    // The terminal: a command run in the project folder after Groovy's own question.
+    let run = &x["run"];
+    let mut rows = vec![Row {
+        name: t("Run"),
+        detail: Some(t("Commands run in the project folder only when you click Run, and stop after 10 minutes.")),
+        ctl: Ctl::Field { key: "studio:cmd".into(), value: run["command"].as_str().unwrap_or("").into(), hint: "npm test".into(), secret: false, stored: false },
+    }];
+    if run["id"].is_u64() && run["done"] != true {
+        rows.push(row("Stop", None, button("studio:stop", "Stop", true)));
+    }
+    if let Some(out) = run["output"].as_str() {
+        let lines: Vec<&str> = out.lines().collect();
+        let from = lines.len().saturating_sub(200);
+        rows.extend(text_rows(&lines[from..].join("\n"), 200));
+    }
+    if let Some(code) = run["code"].as_i64() {
+        rows.push(Row { name: tf("exit code {0}", &[("0", &code.to_string())]), detail: None, ctl: Ctl::None });
+    }
+    cards.push(Card { title: Some(t("Terminal")), rows });
     // git's views.
     let mut rows = vec![Row { name: t("Git"), detail: None, ctl: Ctl::None }];
     for (id, label) in [("status", "Status"), ("diff", "Diff"), ("log", "Log")] {
         rows.push(row(label, None, button(&format!("studio:git:{id}"), label, x["git"]["what"] == id)));
+    }
+    rows.push(Row { name: t("Commit message"), detail: None, ctl: field("studio:commit-msg", x["commitMsg"].as_str().unwrap_or(""), "Commit message") });
+    for (id, label) in [("stage", "Stage all"), ("commit", "Commit"), ("push", "Push")] {
+        rows.push(row(label, None, button(&format!("studio:gitdo:{id}"), label, false)));
     }
     if let Some(text) = x["git"]["text"].as_str() {
         rows.extend(text_rows(text, 200));
@@ -3726,9 +3766,23 @@ mod tests {
             assert!(all.contains(id), "{id}");
         }
         assert!(!all.contains("studio:ws:3"), "the open project has no Open");
-        assert_eq!(p.cards.len(), 5);
-        assert_eq!(p.cards[2].rows.len(), 3, "three lines of the file");
+        assert_eq!(p.cards.len(), 6);
+        assert_eq!(p.cards[2].rows.len(), 5, "three lines of the file, History, Delete");
         assert!(p.cards[2].rows[1].name.starts_with("  println"), "tabs as two spaces");
-        assert!(p.cards[4].rows.iter().any(|r| r.name == " M src/main.rs"));
+        let git = p.cards.iter().find(|c| c.title.as_deref() == Some("Git")).unwrap();
+        assert!(git.rows.iter().any(|r| r.name == " M src/main.rs"));
+        for id in ["studio:history", "studio:delete", "studio:cmd", "studio:commit-msg", "studio:gitdo:commit", "studio:gitdo:push"] {
+            assert!(all.contains(id), "{id}");
+        }
+        let mut x2 = json!({ "workspaces": [{ "id": 3, "name": "app", "path": "C:/app", "exists": true }], "ws": 3,
+            "file": { "path": "a.txt", "text": "x" }, "history": [{ "id": 8, "reason": "edited in the Studio", "at": 86_400 + 3_660, "existed": true, "size": 5 }],
+            "run": { "id": 1, "command": "npm test", "output": "ok\nall good" } });
+        let p = page("studio", &defaults(), &f(x2.clone())).unwrap();
+        let all = format!("{:?}", p);
+        assert!(all.contains("studio:restore:8") && all.contains("1970-01-02 01:01") && all.contains("studio:stop") && all.contains("all good"));
+        x2["run"]["done"] = json!(true);
+        x2["run"]["code"] = json!(0);
+        let all = format!("{:?}", page("studio", &defaults(), &f(x2)).unwrap());
+        assert!(!all.contains("studio:stop"), "done: no Stop");
     }
 }
