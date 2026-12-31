@@ -177,24 +177,20 @@ pub fn collect_all_and_trim(app: &AppHandle, why: &str) -> (f64, f64) {
     (before, after)
 }
 
-/// What each WebView2 process is and which window it serves, for CI's
-/// real-use test and the log ("Free memory now"): one line per process (its
-/// kind, private working set, private bytes and the pages it renders), the
-/// browser process each window runs in (one shared browser, or several), and
-/// each page's JS heap and DOM counters.
+/// For CI's real-use test: the browser process each window runs in (one
+/// shared WebView2 browser, or several) and each page's JS heap and DOM
+/// counters (CDP, the same call the collection above uses). Which process
+/// is which comes from their command lines (scripts/real-use-test.ps1).
 #[cfg(windows)]
+#[cfg_attr(not(feature = "worktest"), allow(dead_code))]
 pub fn report(app: &AppHandle, when: &str) {
-    use webview2_com::Microsoft::Web::WebView2::Win32::{ICoreWebView2Environment13, ICoreWebView2_2, COREWEBVIEW2_PROCESS_KIND};
-    use webview2_com::{CallDevToolsProtocolMethodCompletedHandler, GetProcessExtendedInfosCompletedHandler};
-    use wv2_core::{Interface, PWSTR};
+    use webview2_com::CallDevToolsProtocolMethodCompletedHandler;
     let windows: Vec<(String, WebviewWindow)> = app.webview_windows().into_iter().collect();
     let browsers = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
     let count = windows.len();
-    for (i, (label, win)) in windows.iter().enumerate() {
-        let label = label.clone();
+    for (label, win) in windows {
         let when = when.to_string();
         let browsers = browsers.clone();
-        let first = i == 0;
         let _ = win.with_webview(move |webview| unsafe {
             let Ok(core) = webview.controller().CoreWebView2() else { return };
             let mut pid = 0u32;
@@ -206,106 +202,28 @@ pub fn report(app: &AppHandle, when: &str) {
                     crate::log::line(format!("webview report ({when}): browser process per window: {}", b.join(", ")));
                 }
             }
-            // The page's own share: JS heap and DOM counters (CDP).
-            for (method, what) in [("Runtime.getHeapUsage", "heap"), ("Memory.getDOMCounters", "dom")] {
-                let (label, when) = (label.clone(), when.clone());
-                let handler = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |result, json| {
-                    if result.is_ok() {
-                        crate::log::line(format!("webview report ({when}): {label} {what} {}", page_counters(&json)));
-                    }
-                    Ok(())
-                }));
-                let m: Vec<u16> = method.encode_utf16().chain(Some(0)).collect();
-                let _ = core.CallDevToolsProtocolMethod(wv2_core::PCWSTR(m.as_ptr()), wv2_core::w!("{}"), &handler);
-            }
-            // The environment's processes, once (every window shares it when there is one browser).
-            if !first {
-                return;
-            }
-            let Ok(core2) = core.cast::<ICoreWebView2_2>() else { return };
-            let Ok(env) = core2.Environment() else { return };
-            let Ok(env13) = env.cast::<ICoreWebView2Environment13>() else {
-                crate::log::line(format!("webview report ({when}): this WebView2 has no process list"));
-                return;
-            };
-            let when2 = when.clone();
-            let handler = GetProcessExtendedInfosCompletedHandler::create(Box::new(move |result, infos| {
-                let (Ok(()), Some(infos)) = (result, infos) else { return Ok(()) };
-                let mut n = 0u32;
-                let _ = infos.Count(&mut n);
-                let mut lines = Vec::new();
-                for i in 0..n {
-                    let Ok(info) = infos.GetValueAtIndex(i) else { continue };
-                    let Ok(p) = info.ProcessInfo() else { continue };
-                    let mut pid = 0i32;
-                    let mut kind = COREWEBVIEW2_PROCESS_KIND::default();
-                    let _ = p.ProcessId(&mut pid);
-                    let _ = p.Kind(&mut kind);
-                    let mut pages = Vec::new();
-                    if let Ok(frames) = info.AssociatedFrameInfos().and_then(|f| f.GetIterator()) {
-                        let mut has = wv2_core::BOOL(0);
-                        let _ = frames.HasCurrent(&mut has);
-                        while has.as_bool() && pages.len() < 16 {
-                            if let Ok(frame) = frames.GetCurrent() {
-                                let mut src = PWSTR::null();
-                                if frame.Source(&mut src).is_ok() {
-                                    pages.push(page_of(&webview2_com::take_pwstr(src)));
-                                }
-                            }
-                            if frames.MoveNext(&mut has).is_err() {
-                                break;
-                            }
-                        }
-                    }
-                    let pid = pid as u32;
-                    lines.push(format!(
-                        "{pid} {} {:.1} MB ws / {:.1} MB private{}",
-                        kind_name(kind.0),
-                        super::ceiling::process_mb(pid).unwrap_or(0.0),
-                        super::ceiling::process_private_mb(pid).unwrap_or(0.0),
-                        if pages.is_empty() { String::new() } else { format!(" [{}]", pages.join(", ")) }
-                    ));
+            let (l, w) = (label.clone(), when.clone());
+            let heap = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |result, json| {
+                if result.is_ok() {
+                    crate::log::line(format!("webview report ({w}): {l} heap {}", page_counters(&json)));
                 }
-                crate::log::line(format!("webview report ({when2}): processes: {}", lines.join("; ")));
                 Ok(())
             }));
-            let _ = env13.GetProcessExtendedInfos(&handler);
+            let _ = core.CallDevToolsProtocolMethod(wv2_core::w!("Runtime.getHeapUsage"), wv2_core::w!("{}"), &heap);
+            let dom = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |result, json| {
+                if result.is_ok() {
+                    crate::log::line(format!("webview report ({when}): {label} dom {}", page_counters(&json)));
+                }
+                Ok(())
+            }));
+            let _ = core.CallDevToolsProtocolMethod(wv2_core::w!("Memory.getDOMCounters"), wv2_core::w!("{}"), &dom);
         });
     }
 }
 
 #[cfg(not(windows))]
+#[cfg_attr(not(feature = "worktest"), allow(dead_code))]
 pub fn report(_app: &AppHandle, _when: &str) {}
-
-/// COREWEBVIEW2_PROCESS_KIND as a word.
-#[cfg_attr(not(windows), allow(dead_code))]
-fn kind_name(kind: i32) -> &'static str {
-    match kind {
-        0 => "browser",
-        1 => "renderer",
-        2 => "utility",
-        3 => "sandbox-helper",
-        4 => "gpu",
-        5 => "ppapi-plugin",
-        6 => "ppapi-broker",
-        _ => "other",
-    }
-}
-
-/// Which of Groovy's pages a frame shows: "island" (index.html), "settings",
-/// "studio", "desktop" (mochi.html) or the page's file name.
-#[cfg_attr(not(windows), allow(dead_code))]
-fn page_of(url: &str) -> String {
-    let path = url.split(['?', '#']).next().unwrap_or("");
-    let file = path.rsplit('/').next().unwrap_or("");
-    match file {
-        "" | "index.html" => "island".into(),
-        "settings.html" => "settings".into(),
-        "studio.html" => "studio".into(),
-        "mochi.html" => "desktop".into(),
-        other => other.into(),
-    }
-}
 
 /// A CDP answer (Runtime.getHeapUsage, Memory.getDOMCounters) in a few words.
 #[cfg_attr(not(windows), allow(dead_code))]
@@ -368,17 +286,7 @@ pub fn trim(_win: &WebviewWindow) {}
 
 #[cfg(test)]
 mod tests {
-    use super::{island_wants_low, page_counters, page_of};
-
-    #[test]
-    fn each_webview_process_is_named_by_the_page_it_renders() {
-        assert_eq!(page_of("http://tauri.localhost/"), "island");
-        assert_eq!(page_of("http://tauri.localhost/index.html"), "island");
-        assert_eq!(page_of("http://tauri.localhost/settings.html?page=system"), "settings");
-        assert_eq!(page_of("tauri://localhost/mochi.html#x"), "desktop");
-        assert_eq!(page_of("http://tauri.localhost/studio.html"), "studio");
-        assert_eq!(page_of("about:blank"), "about:blank");
-    }
+    use super::{island_wants_low, page_counters};
 
     #[test]
     fn the_pages_counters_read_in_a_few_words() {

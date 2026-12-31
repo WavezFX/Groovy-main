@@ -456,7 +456,6 @@ async fn free_memory_now(app: AppHandle) -> (f64, f64) {
         // The pages drop their caches too (the island's sprites).
         let _ = tauri::Emitter::emit(&app, "memory-pressure", resources::ceiling::total_mb());
         let (before, after) = resources::webview::collect_all_and_trim(&app, "Free memory now");
-        resources::webview::report(&app, "after Free memory now");
         log::line(format!("Memory freed from Settings: {before:.0} → {after:.0} MB"));
         (before, after)
     })

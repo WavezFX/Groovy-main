@@ -92,10 +92,12 @@ try {
       $last = $rows
       $samples["Settings on System in front, music, t=$([int]((Get-Date) - $start).TotalSeconds)s"] = Format-Rows $rows
       $proc.Refresh()
-      if ($proc.HasExited) { throw "Groovy exited during the real-use test (code $($proc.ExitCode))" }
+      if ($proc.HasExited) { $failed = "Groovy exited during the real-use test (code $($proc.ExitCode))"; break }
     }
-    [void](Wait-Log "real use: done" 90)
-    $samples["after Free memory now"] = Format-Rows (Get-Rows $proc.Id)
+    if (-not $failed) {
+      [void](Wait-Log "real use: done" 90)
+      $samples["after Free memory now"] = Format-Rows (Get-Rows $proc.Id)
+    }
     # Growth per role, first sample to last.
     if ($first -and $last) {
       $growth = @()
@@ -107,8 +109,10 @@ try {
       $samples["growth over the run (ws MB)"] = $growth -join ", "
     }
     $proc.Refresh()
-    if ($proc.HasExited) { throw "Groovy exited during the real-use test (code $($proc.ExitCode))" }
+    if ($proc.HasExited -and -not $failed) { $failed = "Groovy exited during the real-use test (code $($proc.ExitCode))" }
   }
+} catch {
+  $failed = "$_"
 } finally {
   Remove-Item Env:GROOVY_SMOKE_VIEW, Env:GROOVY_REAL_USE, Env:GROOVY_NO_SETTLE -ErrorAction SilentlyContinue
   Stop-Groovy
@@ -120,6 +124,7 @@ $lines = @()
 if (Test-Path $log) {
   $lines = @(Select-String -Path $log -Pattern "real use:|webview report|memory:|control centre|island:|settled" | ForEach-Object { $_.Line })
   $lines | ForEach-Object { Write-Host "  $_" }
+  if ($failed) { Write-Host "  last lines of the log:"; Get-Content $log -Tail 40 | ForEach-Object { Write-Host "    $_" } }
 }
 if ($env:GITHUB_STEP_SUMMARY) {
   "### Real use: music, Settings on System in front ($Seconds s$with, report only)" | Out-File -Append $env:GITHUB_STEP_SUMMARY

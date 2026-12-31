@@ -216,12 +216,6 @@ pub fn process_mb(pid: u32) -> Option<f64> {
     os::private_working_set(pid)
 }
 
-/// One process's private bytes in MB (resident or paged out; None off Windows).
-#[cfg_attr(not(windows), allow(dead_code))]
-pub fn process_private_mb(pid: u32) -> Option<f64> {
-    os::private_bytes(pid)
-}
-
 /// Records a reading taken outside the watcher (the System page's own, "Free
 /// memory now"), so "highest since start" never reads lower than a total the
 /// page has already shown. Before: the watcher only sampled every 3 s, so the
@@ -450,18 +444,6 @@ mod os {
         }
     }
 
-    /// Private bytes (committed private memory, resident or not), MB.
-    pub(super) fn private_bytes(pid: u32) -> Option<f64> {
-        unsafe {
-            let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
-            let mut c = PROCESS_MEMORY_COUNTERS_EX2 { cb: std::mem::size_of::<PROCESS_MEMORY_COUNTERS_EX2>() as u32, ..Default::default() };
-            let r = GetProcessMemoryInfo(h, &mut c as *mut _ as *mut PROCESS_MEMORY_COUNTERS, c.cb);
-            let _ = CloseHandle(h);
-            r.ok()?;
-            Some(c.PrivateUsage as f64 / (1024.0 * 1024.0))
-        }
-    }
-
     pub fn give_back() {
         use windows::Win32::System::Memory::{GetProcessHeaps, HeapCompact, HEAP_FLAGS};
         use windows::Win32::System::ProcessStatus::EmptyWorkingSet;
@@ -562,10 +544,6 @@ mod os {
     pub fn give_back() {}
 
     pub(super) fn private_working_set(_pid: u32) -> Option<f64> {
-        None
-    }
-
-    pub(super) fn private_bytes(_pid: u32) -> Option<f64> {
         None
     }
 }
