@@ -88,6 +88,12 @@ pub fn encode(rgb: &[u8], w: u32, h: u32) -> Result<Vec<u8>, String> {
     Ok(last)
 }
 
+/// BGR rows to JPEG at `quality` (0..1): the iPhone app's Screen tab (iphone/win.rs).
+#[cfg(windows)]
+pub fn jpeg_bgr(bgr: &[u8], w: u32, h: u32, quality: f32) -> Result<Vec<u8>, String> {
+    wic::jpeg(bgr, w, h, quality.clamp(0.2, 0.95)).map_err(|e| format!("couldn't make the picture: {e}"))
+}
+
 /// Off Windows there is no screen to look at (capture says so first).
 #[cfg(not(windows))]
 pub fn encode(_rgb: &[u8], _w: u32, _h: u32) -> Result<Vec<u8>, String> {

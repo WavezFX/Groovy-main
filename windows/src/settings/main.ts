@@ -1564,6 +1564,7 @@ function browserSection(): HTMLElement {
 const PAGE = {
   agents: once(() => import("./agents")),
   phone: once(() => import("./phone")),
+  iphone: once(() => import("./iphone")),
   voice: once(() => import("./voice")),
   breaks: once(() => import("./breaks")),
   brains: once(() => Promise.all([import("./brains"), import("./assistant"), import("./aisetup"), import("./models"), import("./ollama")])),
@@ -1681,7 +1682,7 @@ async function render() {
     reminders: async () => [(await PAGE.tasks()).tasksSection()],
     music: async () => [(await PAGE.music()).musicSection()],
     agents: async () => [studioSection(), (await PAGE.agents()).agentsSection(agents)],
-    phone: async () => [(await PAGE.phone()).phoneSection(settings.phoneLink ?? false, toggle, settings)],
+    phone: async () => [(await PAGE.iphone()).iphoneSection(toggle), (await PAGE.phone()).phoneSection(settings.phoneLink ?? false, toggle, settings)],
     breaks: async () => [(await PAGE.breaks()).breaksSection(settings, () => void save())],
     general: async () => [setupAgainSection(), generalSection(), shortcutsSection(shortcutReport), (await PAGE.creative()).creativeSection()],
     browser: () => [browserSection()],

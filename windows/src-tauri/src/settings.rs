@@ -147,6 +147,12 @@ pub struct Settings {
     pub phone_relay: bool,
     /// The relay's address (`wss://…`), empty until the user enters it. Not a secret. Owned by Rust.
     pub phone_relay_url: String,
+    /// The iPhone web app (iphone/): Groovy serves it to paired iPhones, through `tailscale serve` on
+    /// this computer. Off until the user turns it on in Settings → Phone → iPhone; owned by Rust.
+    pub iphone: bool,
+    /// Also on the home Wi-Fi address, for text chat without Tailscale (plain HTTP, signed requests).
+    /// Off by default; owned by Rust like `iphone`.
+    pub iphone_wifi: bool,
     /// Personality, AI mode, memory and performance (assistant.rs).
     pub assistant: crate::assistant::AssistantPrefs,
     /// Groovy's colours, layered accessories, presets and favourites. The page
@@ -349,6 +355,8 @@ impl Default for Settings {
             phone_services: Vec::new(),
             phone_relay: false,
             phone_relay_url: String::new(),
+            iphone: false,
+            iphone_wifi: false,
             assistant: Default::default(),
             wardrobe: Value::Object(Map::new()),
             island_tiles: Value::Object(Map::new()),
@@ -866,6 +874,8 @@ mod tests {
   "phoneServices": ["integration_stripe"],
   "phoneRelay": true,
   "phoneRelayUrl": "wss://relay.example.workers.dev",
+  "iphone": true,
+  "iphoneWifi": true,
   "assistant": {
     "name": "Mochi",
     "personality": "sarcastic",
@@ -1701,6 +1711,8 @@ mod tests {
                 "phoneServices",
                 "phoneRelay",
                 "phoneRelayUrl",
+                "iphone",
+                "iphoneWifi",
                 "assistant",
                 "wardrobe",
                 "islandTiles",

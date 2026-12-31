@@ -11,7 +11,7 @@
 
 use std::collections::HashMap;
 use std::future::Future;
-use std::net::{IpAddr, SocketAddr};
+use std::net::IpAddr;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -67,6 +67,7 @@ pub enum Watch {
 
 /// Why the screen can't be seen or touched now.
 #[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(not(windows), allow(dead_code))]
 pub enum Blocked {
     /// A UAC prompt, the lock screen or another secure desktop: Windows doesn't allow it.
     Secure,
@@ -238,7 +239,6 @@ impl Shared {
 /// A running server: dropping the senders stops its listeners.
 pub struct Handle {
     stop: watch::Sender<bool>,
-    pub addrs: Vec<SocketAddr>,
 }
 
 impl Handle {
@@ -251,7 +251,6 @@ impl Handle {
 /// `tailscale serve` (HTTPS on the phone's side), which voice and the screen need.
 pub fn serve(listeners: Vec<(TcpListener, bool)>, shared: Arc<Shared>) -> Handle {
     let (tx, rx) = watch::channel(false);
-    let addrs = listeners.iter().filter_map(|(l, _)| l.local_addr().ok()).collect();
     for (listener, secure) in listeners {
         let shared = shared.clone();
         let mut rx = rx.clone();
@@ -282,7 +281,7 @@ pub fn serve(listeners: Vec<(TcpListener, bool)>, shared: Arc<Shared>) -> Handle
             shared.stop_viewing();
         });
     }
-    Handle { stop: tx, addrs }
+    Handle { stop: tx }
 }
 
 fn max_body(path: &str) -> usize {

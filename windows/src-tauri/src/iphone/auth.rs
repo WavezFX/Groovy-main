@@ -184,6 +184,7 @@ impl Auth {
         Auth { devices, ..Default::default() }
     }
 
+    #[cfg(test)]
     pub fn devices(&self) -> &[Device] {
         &self.devices
     }
@@ -192,6 +193,7 @@ impl Auth {
         self.offer = Some(offer);
     }
 
+    #[cfg(test)]
     pub fn offer(&self) -> Option<&Offer> {
         self.offer.as_ref()
     }
@@ -304,6 +306,7 @@ impl Auth {
 }
 
 /// Parses the `p=<offer>.<secret>` fragment (the phone's side; used by the tests' client).
+#[cfg(test)]
 pub fn parse_fragment(frag: &str) -> Option<(String, Vec<u8>)> {
     let rest = frag.trim_start_matches('#').strip_prefix("p=")?;
     let (id, secret) = rest.split_once('.')?;

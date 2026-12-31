@@ -317,6 +317,19 @@ pub async fn send(
     query: String,
     context: Option<ChatContext>,
 ) -> Result<ChatReply, String> {
+    send_streamed(app, chat, settings, query, context, None).await
+}
+
+/// [`send`], with the text so far also given to `sink` (the iPhone app, iphone/): the same fast
+/// paths, tools with their permission prompts, memory and brains as the island's chat.
+pub async fn send_streamed(
+    app: &AppHandle,
+    chat: &Chat,
+    settings: &Settings,
+    query: String,
+    context: Option<ChatContext>,
+    sink: Option<&crate::brains::Delta<'_>>,
+) -> Result<ChatReply, String> {
     // Speed (docs/perf/SPEED.md): stage names and times only, logged when this returns.
     let timed = crate::perf::Timed::start("typed");
     let context = context.map(checked_context).transpose()?;
@@ -400,7 +413,12 @@ pub async fn send(
     let emit = |t: &str| {
         use tauri::Emitter;
         timed.mark("first token");
-        let _ = app.emit_to(crate::island::WINDOW_LABEL, "chat-delta", t);
+        match sink {
+            Some(sink) => sink(t),
+            None => {
+                let _ = app.emit_to(crate::island::WINDOW_LABEL, "chat-delta", t);
+            }
+        }
     };
     if needs_switcher(settings, &route.primary) {
         let mut messages = chat.plain();

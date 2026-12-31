@@ -363,6 +363,43 @@ export interface PhoneChatStatus {
 }
 
 /** What the settings window shows to pair a phone. Only the settings window may ask. */
+export interface TailscaleState {
+  installed: boolean;
+  running: boolean;
+  dnsName: string;
+  https: boolean;
+  served: boolean;
+  enableUrl: string | null;
+}
+
+export interface IphoneDevice {
+  id: string;
+  name: string;
+  added: number;
+  seen: number;
+  view: boolean;
+  control: boolean;
+}
+
+export interface IphoneStatus {
+  enabled: boolean;
+  running: boolean;
+  wifi: boolean;
+  wifiUrl: string | null;
+  error: string | null;
+  devices: IphoneDevice[];
+  watching: number;
+  tailscale: TailscaleState | null;
+}
+
+export interface IphonePairing {
+  link: string;
+  side: number;
+  dark: boolean[];
+  secure: boolean;
+  expires: number;
+}
+
 export interface PhoneLinkPairing {
   link: string;
   qrSvg: string;
@@ -733,6 +770,13 @@ export const Bridge = {
 
   // ── Phone link (Groovy for Android) ───────────────────────────────────────
   phoneLinkStatus: () => call<PhoneLinkStatus>("phone_link_status"),
+  /** Settings → Phone → iPhone (src-tauri/src/iphone). `tailscale` runs the Tailscale CLI to check it. */
+  iphoneStatus: (tailscale: boolean) => call<IphoneStatus>("iphone_status", { tailscale }),
+  iphoneSetEnabled: (enabled: boolean, wifi?: boolean) => callOrThrow<IphoneStatus>("iphone_set_enabled", { enabled, wifi }),
+  iphonePairing: () => callOrThrow<IphonePairing>("iphone_pairing"),
+  iphoneRemove: (id: string) => callOrThrow<void>("iphone_remove", { id }),
+  iphoneTailscaleServe: () => callOrThrow<TailscaleState>("iphone_tailscale_serve"),
+  iphoneStopViewing: () => call<void>("iphone_stop_viewing"),
   /** Only ever from the switch in Settings. Throws with the reason if it cannot start. */
   phoneLinkSetEnabled: (enabled: boolean) => callOrThrow<PhoneLinkStatus>("phone_link_set_enabled", { enabled }),
   phoneLinkPairing: () => callOrThrow<PhoneLinkPairing>("phone_link_pairing"),

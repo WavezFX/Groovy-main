@@ -27,6 +27,8 @@ export default defineConfig({
         settings: resolve(__dirname, "settings.html"),
         mochi: resolve(__dirname, "mochi.html"),
         studio: resolve(__dirname, "studio.html"),
+        // The iPhone web app, served by the laptop (src-tauri/src/iphone/), never by a window.
+        iphone: resolve(__dirname, "iphone.html"),
       },
     },
   },

@@ -15,8 +15,8 @@
 // that is still pending (hub.rs). The desktop's own card keeps working all along.
 
 mod admission;
-mod chat;
-mod chat_backend;
+pub(crate) mod chat;
+pub(crate) mod chat_backend;
 mod discovery;
 pub mod hub;
 #[cfg(test)]
@@ -894,6 +894,7 @@ pub fn phone_link_publish_prefs(window: WebviewWindow, link: State<Lazy>, outfit
 #[tauri::command]
 pub fn phone_link_publish(window: WebviewWindow, link: State<Lazy>, sessions: Vec<SessionIn>, approval: Option<ApprovalIn>) -> Result<(), String> {
     only_island(&window)?;
+    crate::iphone::note_approval(approval.clone());
     let Some(link) = link.made().filter(|l| l.running.lock().unwrap().is_some()) else { return Ok(()) };
     link.hub.publish(sessions, approval, server::now_ms());
     Ok(())
@@ -904,6 +905,7 @@ pub fn phone_link_publish(window: WebviewWindow, link: State<Lazy>, sessions: Ve
 /// already on the phones are kept as they are (the hub's last list), only the approval changes.
 #[cfg(windows)]
 pub fn publish_approval_native(app: &AppHandle, approval: Option<ApprovalIn>) {
+    crate::iphone::note_approval(approval.clone());
     let link = app.state::<Lazy>();
     let Some(link) = link.made().filter(|l| l.running.lock().unwrap().is_some()) else { return };
     link.hub.publish_approval(approval, server::now_ms());

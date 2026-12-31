@@ -166,7 +166,18 @@ mod os {
             }
             "insights" => x["stats"] = serde_json::to_value(crate::flow::flow_stats(app.state::<Arc<crate::flow::Flow>>())).unwrap_or_default(),
             "notes" => x["state"] = serde_json::to_value(crate::notes::notes_state(app.state::<Arc<crate::notes::NoteTaker>>())).unwrap_or_default(),
-            "browser" => load_async(app, "browser", &x, || serde_json::json!({ "browsers": crate::browser::browsers(), "agents": serde_json::to_value(crate::agents::list()).unwrap_or_default() })),
+            "browser" => {
+                let a = app.clone();
+                load_async(app, "browser", &x, move || {
+                    let on = a.state::<crate::Shared>().settings.lock().unwrap().iphone;
+                    serde_json::json!({
+                        "browsers": crate::browser::browsers(),
+                        "agents": serde_json::to_value(crate::agents::list()).unwrap_or_default(),
+                        // The Tailscale CLI is asked only while the iPhone app is on.
+                        "iphone": serde_json::to_value(crate::iphone::native_status(&a, on)).unwrap_or_default(),
+                    })
+                })
+            }
             other => {
                 super::cards_os::extra(app, other, &mut x);
             }
@@ -846,6 +857,39 @@ mod os {
                     _ => {}
                 }
                 redraw(app);
+            }
+            Act::Set(key, value) if key == "iphone:on" || key == "iphone:wifi" => {
+                let (on, wifi) = if key == "iphone:on" { (value == true, None) } else { (true, Some(value == true)) };
+                if let Err(e) = crate::iphone::native_switch(app, on, wifi) {
+                    crate::log::line(format!("native settings: iphone: {e}"));
+                }
+                extra_put("browser", |v| v["iphonePair"] = serde_json::Value::Null);
+                stale("browser");
+                redraw(app);
+            }
+            Act::Press(id) if id == "iphone:pair" || id == "iphone:serve" || id == "iphone:stop" || id.starts_with("iphone:remove:") => {
+                let a = app.clone();
+                let id = id.clone();
+                // The Tailscale CLI and the keystore are slow: off the UI thread.
+                std::thread::spawn(move || {
+                    if id == "iphone:pair" {
+                        let p = match crate::iphone::pairing(&a) {
+                            Ok(p) => serde_json::json!({ "side": p.side, "dark": p.dark, "secure": p.secure }),
+                            Err(e) => serde_json::json!({ "error": e }),
+                        };
+                        extra_put("browser", |v| v["iphonePair"] = p);
+                    } else if id == "iphone:serve" {
+                        let t = crate::iphone::native_serve();
+                        extra_put("browser", |v| v["iphone"]["tailscale"] = serde_json::to_value(t).unwrap_or_default());
+                    } else if id == "iphone:stop" {
+                        crate::iphone::stop_viewing(&a);
+                    } else {
+                        crate::iphone::remove_device(&a, id.trim_start_matches("iphone:remove:"));
+                        stale("browser");
+                    }
+                    let b = a.clone();
+                    let _ = a.run_on_main_thread(move || redraw(&b));
+                });
             }
             Act::Set(key, value) if key == "phone:on" => {
                 if let Err(e) = crate::phone_link::set_enabled_native(app, value == true) {

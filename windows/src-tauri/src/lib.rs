@@ -223,6 +223,8 @@ fn save_settings(app: AppHandle, shared: State<Shared>, settings: Settings) {
         settings.pill_default = current.pill_default || settings.pill_default;
         // Same for the phone link: only its own commands turn it on or off.
         settings.phone_link = current.phone_link;
+        settings.iphone = current.iphone;
+        settings.iphone_wifi = current.iphone_wifi;
         settings.phone_chat = current.phone_chat;
         settings.phone_details = current.phone_details;
         settings.phone_answers = current.phone_answers;
@@ -902,6 +904,25 @@ async fn voice_transcribe(app: AppHandle, shared: State<'_, Shared>, samples: Ve
 }
 
 /// Cloud speech answers first (Settings → Voice → "Cloud speech first", with a key).
+/// One push-to-talk recording from the iPhone app (iphone/), 16 kHz mono: the same engine and
+/// cloud-first choice as a call's turn.
+pub(crate) async fn transcribe_for_phone(app: &AppHandle, samples: Vec<i16>) -> Result<String, String> {
+    let (model, language) = {
+        let shared = app.state::<Shared>();
+        let s = shared.settings.lock().unwrap();
+        (s.voice_model.clone(), s.voice_language.clone())
+    };
+    let language = voice::language_for(&model, &language);
+    if cloud_speech(app) {
+        let pcm: Vec<f32> = samples.iter().map(|&s| s as f32 / 32768.0).collect();
+        if let Some((text, service)) = speech::cloud::transcribe(&pcm, &[], language.as_deref()).await {
+            speech::heard_by(service.name());
+            return Ok(text.trim().to_string());
+        }
+    }
+    voice_words(app, model, language, samples, false).await
+}
+
 fn cloud_speech(app: &AppHandle) -> bool {
     flow::get(app).is_some_and(|f| f.store.lock().unwrap().prefs.cloud_speech_first()) && !speech::cloud::available().is_empty()
 }
@@ -1760,6 +1781,12 @@ pub fn run() {
             shortcuts_status,
             shortcuts_suspend,
             phone_link::phone_link_status,
+            iphone::iphone_status,
+            iphone::iphone_set_enabled,
+            iphone::iphone_pairing,
+            iphone::iphone_remove,
+            iphone::iphone_tailscale_serve,
+            iphone::iphone_stop_viewing,
             phone_link::phone_link_set_enabled,
             phone_link::phone_link_pairing,
             phone_link::phone_link_new_pairing,
@@ -2159,6 +2186,7 @@ pub fn run() {
             hooks::ensure_hook_exe(&handle);
             pipe::start_if_hooked(&handle);
             phone_link::start_if_enabled(&handle);
+            iphone::start_if_enabled(&handle);
             integrations::start(handle.clone());
             spotify::sync(&handle, &loaded.active_integrations);
             shortcuts::apply(&handle, &loaded.shortcuts);
@@ -2180,6 +2208,7 @@ pub fn run() {
             // Withdraw the phone link's announcement on the local network before the process ends.
             if let tauri::RunEvent::Exit = event {
                 phone_link::stop_on_exit(app);
+                iphone::stop_on_exit();
                 // The local model server is ours: it never outlives Groovy.
                 models::stop();
                 music::stop_on_exit();

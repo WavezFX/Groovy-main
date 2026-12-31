@@ -2222,6 +2222,7 @@ fn browser(s: &Value, f: &Facts) -> Vec<Card> {
     vec![
         Card { title: Some(t("Browser")), rows: web },
         Card { title: Some(t("Agents")), rows: agents },
+        Card { title: Some(t("iPhone")), rows: iphone_rows(s, &f.extra["iphone"], &f.extra["iphonePair"]) },
         Card {
             title: Some(t("Android phone")),
             rows: vec![
@@ -2234,6 +2235,59 @@ fn browser(s: &Value, f: &Facts) -> Vec<Card> {
             .collect(),
         },
     ]
+}
+
+/// settings/iphone.ts's rows: the switch, home Wi-Fi, the Tailscale steps, the one-time QR and the
+/// paired iPhones with Remove. `x`: iphone::native_status as JSON; `pair`: {"side","dark","secure"} or {"error"}.
+fn iphone_rows(s: &Value, x: &Value, pair: &Value) -> Vec<Row> {
+    let mut rows = vec![
+        row("Groovy on your iPhone: chat, talk, see and control this computer's screen, and answer its approvals. The AI, the voices and the actions stay on this computer. Off by default.", None, Ctl::None),
+        Row { name: t("iPhone app"), detail: x["error"].as_str().map(|e| tf("Could not turn it on: {error}", &[("error", e)])), ctl: Ctl::Toggle { key: "iphone:on".into(), on: get(s, "/iphone") == true } },
+    ];
+    if get(s, "/iphone") != true {
+        return rows;
+    }
+    rows.push(Row { name: t("Also on home Wi-Fi (text chat only)"), detail: x["wifiUrl"].as_str().map(|u| u.to_string()), ctl: Ctl::Toggle { key: "iphone:wifi".into(), on: get(s, "/iphoneWifi") == true } });
+    let ts = &x["tailscale"];
+    let step = |done: bool, text: &str| format!("{} {}", if done { "✓" } else { "○" }, t(text));
+    let steps = [
+        step(ts["installed"] == true, "Install Tailscale on this computer and on the iPhone (App Store), and sign in to both with the same account."),
+        step(ts["running"] == true, "Turn Tailscale on here."),
+        step(ts["https"] == true, "In the Tailscale admin console → DNS, turn on MagicDNS and HTTPS Certificates."),
+        step(ts["served"] == true, "Let Tailscale pass HTTPS to Groovy (tailscale serve). Only your own devices can reach it."),
+    ]
+    .join("\n");
+    let mut detail = steps;
+    if let (true, Some(dns)) = (ts["served"] == true, ts["dnsName"].as_str()) {
+        detail = format!("{detail}\n{}", tf("Your iPhone's address: {url}", &[("url", &format!("https://{dns}"))]));
+    }
+    if let Some(u) = ts["enableUrl"].as_str() {
+        detail = format!("{detail}\n{}", tf("Tailscale asks you to allow it first: open {url}, then press Set it up for me again.", &[("url", u)]));
+    }
+    rows.push(Row { name: t("Away from home (and for the microphone and the Screen tab), the iPhone reaches this computer through Tailscale: free for personal use, private to your own devices, with a real HTTPS address. Nothing is opened to the internet."), detail: Some(detail), ctl: if ts["served"] == true { Ctl::None } else { button("iphone:serve", "Set it up for me", false) } });
+    if let Some(e) = pair["error"].as_str() {
+        rows.push(Row { name: e.to_string(), detail: None, ctl: Ctl::None });
+    }
+    match (pair["side"].as_u64(), pair["dark"].as_array()) {
+        (Some(side), Some(dark)) => {
+            let detail = if pair["secure"] == true { None } else { Some(t("This code uses the home Wi-Fi address: text chat only. Voice and the Screen tab need the Tailscale address.")) };
+            rows.push(Row { name: t("Scan it with the iPhone Camera. Safari opens Groovy and pairs; then tap Share → Add to Home Screen. The code works once, for 10 minutes."), detail, ctl: Ctl::Qr { side: side as usize, dark: dark.iter().map(|d| d == true).collect() } });
+        }
+        _ => rows.push(row("Show QR code", None, button("iphone:pair", "Show QR code", true))),
+    }
+    let devices = x["devices"].as_array().cloned().unwrap_or_default();
+    if devices.is_empty() {
+        rows.push(row("No iPhone paired yet.", None, Ctl::None));
+    }
+    for d in devices {
+        let (id, name) = (d["id"].as_str().unwrap_or(""), d["name"].as_str().unwrap_or("iPhone"));
+        let perms: Vec<String> = [(d["view"] == true).then(|| t("may view the screen")), (d["control"] == true).then(|| t("may control it"))].into_iter().flatten().collect();
+        rows.push(Row { name: name.to_string(), detail: (!perms.is_empty()).then(|| perms.join(", ")), ctl: button(&format!("iphone:remove:{id}"), "Remove", false) });
+    }
+    if x["watching"].as_u64().unwrap_or(0) > 0 {
+        rows.push(row("An iPhone is viewing this screen now.", None, button("iphone:stop", "Stop viewing", true)));
+    }
+    rows
 }
 
 /// phone.ts's pairing rows, only when asked for (the code lets a phone in): Show pairing code,

@@ -4,6 +4,7 @@
 // windows/tests/iphone-client.mjs runs the same flow from the web app's own code when node is here.
 
 use super::*;
+use std::net::SocketAddr;
 use std::sync::atomic::AtomicUsize;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 

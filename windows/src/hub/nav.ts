@@ -102,7 +102,7 @@ export const HIDDEN: NavPage[] = [
   p("music", I.layout, N_("Music"), N_("Spotify and your own music folder.")),
   p("breaks", I.reminders, N_("Breaks"), N_("Reminders to stand up and rest your eyes.")),
   p("agents", I.browser, N_("Coding agents"), N_("Claude Code, Codex and the other agents Groovy follows.")),
-  p("phone", I.browser, N_("Android phone"), N_("Your agents and their approvals on your phone.")),
+  p("phone", I.browser, N_("Phone"), N_("Groovy on your iPhone, and your agents on Android.")),
   p("about", I.general, N_("About & updates"), N_("Version, licences and credits.")),
   p("speechsetup", I.listening, N_("Set up speech"), ""),
 ];
@@ -143,7 +143,7 @@ export const TABS: Partial<Record<PageId, { id: string; title: string }[]>> = {
   browser: [
     { id: "browser", title: N_("Browser") },
     { id: "agents", title: N_("Coding agents") },
-    { id: "phone", title: N_("Android phone") },
+    { id: "phone", title: N_("Phone") },
   ],
   general: [
     { id: "general", title: N_("General") },
@@ -254,7 +254,7 @@ export const SETTINGS: SettingEntry[] = [
   s(N_("Browser"), "browser", "duckduckgo chrome edge search engine"),
   s(N_("Permissions"), "permissions", "allow ask deny tools"),
   s(N_("Coding agents"), "agents", "hooks codex claude studio"),
-  s(N_("Android phone"), "phone", "pair qr relay"),
+  s(N_("Phone"), "phone", "iphone android pair qr relay tailscale screen"),
   s(N_("Language"), "general", "translate language"),
   s(N_("Appearance"), "general", "glass solid theme island style"),
   s(N_("Shortcuts"), "general", "keyboard keys hotkey"),

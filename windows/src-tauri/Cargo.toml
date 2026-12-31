@@ -116,6 +116,12 @@ windows = { version = "0.61", features = [
   "Win32_Graphics_Direct2D_Common",
   "Win32_Graphics_DirectWrite",
   "Win32_Graphics_Dxgi_Common",
+  # The iPhone app's live Screen tab: DXGI Desktop Duplication (iphone/capture_win.rs), and the
+  # secure desktop (UAC, the lock screen) told apart so nothing is captured or typed there.
+  "Win32_Graphics_Dxgi",
+  "Win32_Graphics_Direct3D",
+  "Win32_Graphics_Direct3D11",
+  "Win32_System_StationsAndDesktops",
   "Win32_UI_Controls",
   "Win32_UI_Controls_RichEdit",
   # The screen buddy's picture: Windows' own JPEG encoder (screen/shrink.rs).
