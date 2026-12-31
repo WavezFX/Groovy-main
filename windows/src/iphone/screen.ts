@@ -55,8 +55,10 @@ export class ScreenView {
     this.build();
   }
 
+  private kbBtn = el("button", { text: "⌨", "aria-label": "Keyboard" });
+
   private build() {
-    const kbBtn = el("button", { text: "⌨", "aria-label": "Keyboard" });
+    const kbBtn = this.kbBtn;
     kbBtn.addEventListener("click", () => this.kb.focus());
     this.controlBtn.addEventListener("click", () => this.send({ t: "control", on: !this.control }));
     this.monitorPick.addEventListener("change", () => {
@@ -105,6 +107,7 @@ export class ScreenView {
     }
     this.stage.append(this.canvas, this.note, this.toastBox);
     this.keysRow.hidden = true;
+    this.kbBtn.hidden = true;
     this.host.append(
       el("div", { class: "tools" }, [this.monitorPick, this.controlBtn, kbBtn, this.stats]),
       this.stage,
@@ -120,13 +123,26 @@ export class ScreenView {
     this.note.hidden = !text;
   }
 
-  toast(text: string, onTap?: () => void) {
+  toast(text: string, action?: { label: string; decide: (d: "once" | "deny") => Promise<string> }) {
     clear(this.toastBox);
     if (!text) return;
     const t = el("div", { text: text.slice(0, 280) });
-    if (onTap) t.addEventListener("click", onTap);
     this.toastBox.append(t);
-    window.setTimeout(() => t.remove(), 6000);
+    if (!action) {
+      window.setTimeout(() => t.remove(), 6000);
+      return;
+    }
+    // A laptop action waits for OK: answered here, over the live view, so you watch it happen.
+    const no = el("button", { text: "Don't" }) as HTMLButtonElement;
+    const yes = el("button", { class: "primary", text: "Allow once" }) as HTMLButtonElement;
+    const answer = async (d: "once" | "deny") => {
+      no.disabled = yes.disabled = true;
+      t.textContent = await action.decide(d);
+      window.setTimeout(() => t.remove(), 5000);
+    };
+    no.addEventListener("click", () => void answer("deny"));
+    yes.addEventListener("click", () => void answer("once"));
+    t.append(el("div", { class: "row" }, [el("b", { text: action.label }), no, yes]));
   }
 
   private send(v: unknown) {
@@ -180,6 +196,7 @@ export class ScreenView {
     this.controlBtn.setAttribute("aria-pressed", String(on));
     this.controlBtn.textContent = on ? "Controlling" : "Allow control";
     this.keysRow.hidden = !on;
+    this.kbBtn.hidden = !on;
     this.stage.classList.toggle("controlling", on);
   }
 
@@ -187,7 +204,7 @@ export class ScreenView {
     switch (v.t) {
       case "hello":
         clear(this.monitorPick);
-        (v.monitors ?? []).forEach((m, i) => this.monitorPick.append(el("option", { value: String(i), text: `Screen ${i + 1} · ${m.w}×${m.h}` })));
+        (v.monitors ?? []).forEach((m, i) => this.monitorPick.append(el("option", { value: String(i), text: `Screen ${i + 1}`, title: `${m.w}×${m.h}` })));
         this.monitorPick.hidden = (v.monitors?.length ?? 0) < 2;
         this.monitorPick.value = String(this.monitor);
         this.view();
@@ -365,10 +382,12 @@ export class ScreenView {
           }
           if (two.mode === "zoom") {
             const s = Math.max(1, Math.min(5, two.s0 * r));
+            // The canvas's own place in the stage (it is centred), transforms aside.
             const box = st.getBoundingClientRect();
-            const ax = two.m0.x - box.left, ay = two.m0.y - box.top;
-            this.tx = m.x - box.left - (ax - two.tx0) * (s / two.s0);
-            this.ty = m.y - box.top - (ay - two.ty0) * (s / two.s0);
+            const ox = box.left + this.canvas.offsetLeft, oy = box.top + this.canvas.offsetTop;
+            const ax = two.m0.x - ox, ay = two.m0.y - oy;
+            this.tx = m.x - ox - (ax - two.tx0) * (s / two.s0);
+            this.ty = m.y - oy - (ay - two.ty0) * (s / two.s0);
             this.s = s;
             if (s === 1) this.tx = this.ty = 0;
             this.apply();

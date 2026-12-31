@@ -210,7 +210,7 @@ jobs:
           RUN: ${{ github.run_id }}
         run: |
           $has = { param($path, $text) [Text.Encoding]::Latin1.GetString([IO.File]::ReadAllBytes((Resolve-Path $path))).Contains($text) }
-          $switches = "GROOVY_WORK_TEST", "GROOVY_PEAK_TEST", "GROOVY_SMOKE_VIEW", "GROOVY_SLEEP_TEST", "GROOVY_HUB_IDLE_SECS", "GROOVY_MARKS_TEST", "GROOVY_CHAT_DEMO"
+          $switches = "GROOVY_WORK_TEST", "GROOVY_PEAK_TEST", "GROOVY_SMOKE_VIEW", "GROOVY_SLEEP_TEST", "GROOVY_HUB_IDLE_SECS", "GROOVY_MARKS_TEST", "GROOVY_CHAT_DEMO", "GROOVY_IPHONE_TEST"
           foreach ($v in $switches) { if (& $has release/groovy.exe $v) { throw "the shipped groovy.exe reads $v" } }
           $t0 = Get-Date
           $ready = $false
@@ -357,6 +357,14 @@ jobs:
 
       # Round 4A item 3: idle under 150 MB with Settings open too. Reports the
       # total with Settings in use, left unfocused, and after it closes itself.
+      # The iPhone app (docs/IPHONE_WEB.md): the headless client pairs with the real app, runs a fast
+      # path, opens the Screen tab by asking for it, streams the screen and taps; MB, CPU, fps and
+      # latency while streaming are printed. Report only.
+      - name: "iPhone app: pair, fast path, live screen and a tap (MB, CPU, fps; report only)"
+        continue-on-error: true
+        shell: pwsh
+        run: ./scripts/iphone-test.ps1 -Exe release/test/groovy.exe
+
       - name: Idle with Settings open, left unfocused, and closed after sitting unused
         continue-on-error: true
         shell: pwsh

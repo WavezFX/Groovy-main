@@ -368,3 +368,143 @@ async fn headless_client() {
 fn sentences_for_the_voice() {
     assert_eq!(sentences("**Hi** there, Sam. It's 5 o'clock! Anything else?"), vec!["Hi there, Sam.", "It's 5 o'clock!", "Anything else?"]);
 }
+
+// ── Screenshots (docs/ui/iphone/): the real web app from windows/dist, a pretend desktop ──────────
+
+/// A pretend desktop: wallpaper, two windows, a taskbar (drawn here, nothing real is captured).
+fn desktop(w: u32, h: u32) -> Vec<u8> {
+    let mut rgb = vec![0u8; (w * h * 3) as usize];
+    let mut fill = |x0: u32, y0: u32, x1: u32, y1: u32, c: [u8; 3]| {
+        for y in y0.min(h)..y1.min(h) {
+            for x in x0.min(w)..x1.min(w) {
+                let o = ((y * w + x) * 3) as usize;
+                rgb[o..o + 3].copy_from_slice(&c);
+            }
+        }
+    };
+    for y in 0..h {
+        let t = y as f32 / h as f32;
+        fill(0, y, w, y + 1, [(20.0 + 40.0 * t) as u8, (40.0 + 30.0 * t) as u8, (90.0 + 60.0 * t) as u8]);
+    }
+    let (sx, sy) = (w as f32 / 1920.0, h as f32 / 1080.0);
+    let r = |a: f32, b: f32, c: f32, d: f32| ((a * sx) as u32, (b * sy) as u32, (c * sx) as u32, (d * sy) as u32);
+    let (a, b, c, d) = r(160.0, 120.0, 1180.0, 780.0);
+    fill(a, b, c, d, [245, 246, 248]);
+    let (a, b, c, d) = r(160.0, 120.0, 1180.0, 160.0);
+    fill(a, b, c, d, [225, 228, 233]);
+    for i in 0..9 {
+        let (a, b, c, d) = r(210.0, 210.0 + i as f32 * 50.0, 210.0 + 500.0 + (i % 3) as f32 * 120.0, 230.0 + i as f32 * 50.0);
+        fill(a, b, c, d, [180, 186, 196]);
+    }
+    let (a, b, c, d) = r(900.0, 660.0, 1120.0, 730.0);
+    fill(a, b, c, d, [70, 235, 120]);
+    let (a, b, c, d) = r(1000.0, 300.0, 1760.0, 900.0);
+    fill(a, b, c, d, [32, 34, 40]);
+    let (a, b, c, d) = r(1000.0, 300.0, 1760.0, 340.0);
+    fill(a, b, c, d, [52, 55, 62]);
+    for i in 0..10 {
+        let (a, b, c, d) = r(1040.0, 380.0 + i as f32 * 44.0, 1300.0 + (i % 4) as f32 * 90.0, 396.0 + i as f32 * 44.0);
+        fill(a, b, c, d, if i % 3 == 0 { [255, 122, 47] } else { [120, 200, 255] });
+    }
+    let (a, b, c, d) = r(0.0, 1032.0, 1920.0, 1080.0);
+    fill(a, b, c, d, [24, 26, 30]);
+    for i in 0..6 {
+        let (a, b, c, d) = r(820.0 + i as f32 * 48.0, 1042.0, 856.0 + i as f32 * 48.0, 1072.0);
+        fill(a, b, c, d, [90, 96, 110]);
+    }
+    rgb
+}
+
+struct PictureScreen;
+struct PictureCap(bool);
+impl Capture for PictureCap {
+    fn grab(&mut self, w: u32, h: u32, _wait: Duration) -> Result<Option<Vec<u8>>, Blocked> {
+        if self.0 {
+            std::thread::sleep(Duration::from_millis(50));
+            return Ok(None);
+        }
+        self.0 = true;
+        Ok(Some(desktop(w, h)))
+    }
+}
+impl Screen for PictureScreen {
+    fn monitors(&self) -> Vec<Monitor> {
+        vec![Monitor { left: 0, top: 0, width: 1920, height: 1080 }, Monitor { left: 1920, top: 0, width: 2560, height: 1440 }]
+    }
+    fn open(&self, _m: usize) -> Result<Box<dyn Capture>, Blocked> {
+        Ok(Box::new(PictureCap(false)))
+    }
+    fn input(&self, _ev: Input) -> Result<(), Blocked> {
+        Ok(())
+    }
+    // PNG here (no JPEG encoder off Windows); the browser decodes by its content.
+    fn encode(&self, bgr: &[u8], w: u32, h: u32, _q: f32) -> Result<Vec<u8>, String> {
+        let rgba: Vec<u8> = bgr.chunks_exact(3).flat_map(|p| [p[2], p[1], p[0], 255]).collect();
+        crate::tile_icons::encode_png(w, h, &rgba).ok_or_else(|| "png".into())
+    }
+}
+
+struct ScreensBackend(MockBackend);
+impl Backend for ScreensBackend {
+    fn status(&self) -> Value {
+        json!({ "online": true, "brain": "Gemma 3 1B", "local": true, "ramMb": 61, "freeMb": 6240, "look": "night",
+            "models": [{ "id": "ollama/gemma3:1b", "label": "Gemma 3 1B (Ollama)" }, { "id": "anthropic/claude-sonnet", "label": "Claude Sonnet" }], "tailscaleUrl": "https://sams-laptop.tail1234.ts.net" })
+    }
+    fn chat(&self, model: Option<String>, text: String, deltas: mpsc::UnboundedSender<String>) -> BoxFuture<Result<Reply, String>> {
+        if text.contains("RAM") {
+            return Box::pin(async move { Ok(Reply { text: "Chrome is using 1.4 GB and I'm using 61 MB. You have 6.1 GB free, so you're fine.".into(), action: None }) });
+        }
+        if text.contains("close") {
+            return Box::pin(async move { Ok(Reply { text: "Close Notepad? It has unsaved changes.".into(), action: Some((78, "Close Notepad".into())) }) });
+        }
+        self.0.chat(model, text, deltas)
+    }
+    fn reset(&self) {}
+    fn decide(&self, id: u64, d: &str) -> Result<String, String> {
+        self.0.decide(id, d)
+    }
+    fn agent_decide(&self, _id: &str, _allow: bool) -> bool {
+        false
+    }
+    fn transcribe(&self, pcm: Vec<i16>) -> BoxFuture<Result<String, String>> {
+        self.0.transcribe(pcm)
+    }
+    fn speak(&self, _text: String) -> BoxFuture<Option<(String, Vec<u8>)>> {
+        Box::pin(async { None })
+    }
+    fn ask_laptop(&self, _name: &str, _what: Ask) -> BoxFuture<bool> {
+        Box::pin(async { true })
+    }
+    fn screen(&self) -> Option<Arc<dyn Screen>> {
+        Some(Arc::new(PictureScreen))
+    }
+    fn watching(&self, _who: Option<Watch>) {}
+    fn save(&self, _d: &[Saved]) {}
+    fn log(&self, _l: String) {}
+    fn asset(&self, path: &str) -> Option<(Vec<u8>, &'static str)> {
+        let dist = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../dist");
+        let file = if path == "/index.html" { dist.join("iphone.html") } else if path.starts_with("/assets/") { dist.join(path.trim_start_matches('/')) } else { return None };
+        let mime = if path.ends_with(".js") { "text/javascript" } else if path.ends_with(".css") { "text/css" } else { "text/html; charset=utf-8" };
+        std::fs::read(file).ok().map(|b| (b, mime))
+    }
+}
+
+/// `cargo test iphone_screens_server -- --ignored`: the app on 127.0.0.1:47899 for
+/// scripts/iphone-screens.mjs, with a new pairing link in $TMPDIR/iphone-screens-link.txt for 5 minutes.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore]
+async fn iphone_screens_server() {
+    let shared = Shared::new(Arc::new(ScreensBackend(MockBackend(Arc::new(Mock::default())))), Vec::new());
+    shared.hosts.lock().unwrap().push("127.0.0.1:47899".into());
+    let l = TcpListener::bind("127.0.0.1:47899").await.unwrap();
+    let h = serve(vec![(l, true)], shared.clone());
+    let link_file = std::env::temp_dir().join("iphone-screens-link.txt");
+    for _ in 0..60 {
+        if shared.auth.lock().unwrap().offer().is_none() {
+            let o = offer(&shared);
+            std::fs::write(&link_file, format!("http://127.0.0.1:47899/#{}", o.fragment())).unwrap();
+        }
+        tokio::time::sleep(Duration::from_secs(5)).await;
+    }
+    h.stop();
+}

@@ -667,24 +667,27 @@ fn start_streamer(screen: Arc<dyn Screen>, monitor: usize, want_w: u32, out: mps
                         }
                         let rects: Vec<Rect> = stream::changed_rects(prev.as_deref(), &rgb, w, h);
                         if !rects.is_empty() {
-                            seq = seq.wrapping_add(1);
-                            let mut bytes = 0;
-                            let n = rects.len();
-                            for (i, r) in rects.into_iter().enumerate() {
+                            seq = seq.wrapping_add(1) & 0x7fff_ffff;
+                            let mut pieces: Vec<Vec<u8>> = Vec::with_capacity(rects.len());
+                            for r in rects {
                                 let Ok(jpeg) = screen.encode(&stream::crop_bgr(&rgb, w, r), r.w, r.h, q) else { continue };
                                 let mut msg = stream::piece_header(seq, r, w, h).to_vec();
-                                // The last piece of a frame is marked, so the phone acknowledges once.
-                                if i + 1 == n {
-                                    msg[3] |= 0x80;
-                                }
-                                bytes += jpeg.len();
                                 msg.extend_from_slice(&jpeg);
+                                pieces.push(msg);
+                            }
+                            // The last piece of a frame is marked, so the phone acknowledges once.
+                            if let Some(last) = pieces.last_mut() {
+                                last[3] |= 0x80;
+                                let bytes = pieces.iter().map(|p| p.len()).sum();
+                                // Booked before it is sent: a quick phone's acknowledgement must find it.
+                                sent.lock().unwrap().insert(seq, (Instant::now(), bytes));
+                                *credits.0.lock().unwrap() -= 1;
+                            }
+                            for msg in pieces {
                                 if out.blocking_send(ToWs::Bin(msg)).is_err() {
                                     return;
                                 }
                             }
-                            sent.lock().unwrap().insert(seq & 0x7fff_ffff, (Instant::now(), bytes));
-                            *credits.0.lock().unwrap() -= 1;
                             prev = Some(rgb);
                         }
                     }

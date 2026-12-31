@@ -346,7 +346,20 @@ function handleLines(target: { el: HTMLElement | null }, overlay: boolean) {
     }
     if (l.t === "done") {
       if (l.action) actionCard(target.el, l.action);
-      if (overlay) screen?.toast(l.text ?? "", l.action ? () => openTab("chat") : undefined);
+      if (overlay) {
+        const a = l.action;
+        screen?.toast(
+          l.text ?? "",
+          a && {
+            label: a.label,
+            decide: (d) =>
+              laptop
+                .json<{ text: string }>("POST", "/api/decide", { id: a.id, decision: d }, 30000)
+                .then((r) => r.text)
+                .catch((e: Error) => e.message),
+          },
+        );
+      }
       if (l.open === "screen") openTab("screen");
     }
     target.el.scrollIntoView({ block: "end" });

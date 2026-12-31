@@ -76,14 +76,17 @@ input, textarea { background: var(--glass); border: 1px solid var(--line); borde
 
 .screen { gap: 6px; padding: 0 0 4px; }
 .tools { display: flex; gap: 6px; align-items: center; padding: 0 12px; flex-wrap: wrap; }
+.tools select { max-width: 40%; }
 .tools .stats { margin-left: auto; color: var(--dim); font-variant-numeric: tabular-nums; }
 .toggle[aria-pressed="true"] { background: var(--danger); border-color: var(--danger); color: #fff; font-weight: 600; }
-.stage { position: relative; flex: 1; min-height: 0; overflow: hidden; margin: 0 8px; border-radius: 18px; background: #000; border: 1px solid var(--line); touch-action: none; display: flex; align-items: flex-start; }
+.stage { position: relative; flex: 1; min-height: 0; overflow: hidden; margin: 0 8px; border-radius: 18px; background: #000; border: 1px solid var(--line); touch-action: none; display: flex; align-items: center; }
 .stage.controlling { border-color: var(--danger); }
 .stage canvas.live { width: 100%; height: auto; transform-origin: 0 0; image-rendering: auto; }
 .note { position: absolute; inset: auto 12px 12px 12px; padding: 10px 14px; border-radius: 16px; background: rgba(0, 0, 0, 0.7); color: var(--ink); font-size: 14px; }
 .note:empty { display: none; }
 .toast { position: absolute; top: 10px; left: 10px; right: 10px; display: flex; flex-direction: column; gap: 6px; pointer-events: none; }
+.toast .row { margin-top: 8px; justify-content: flex-end; }
+.toast .row b { margin-right: auto; }
 .toast > div { pointer-events: auto; padding: 10px 14px; border-radius: 16px; background: rgba(20, 22, 26, 0.9); border: 1px solid var(--accent); font-size: 14px; }
 .keys { display: flex; gap: 6px; overflow-x: auto; padding: 0 12px; }
 .keys button { flex: none; font-size: 13px; min-height: 34px; padding: 4px 10px; }
