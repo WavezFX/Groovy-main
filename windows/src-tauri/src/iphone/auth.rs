@@ -25,8 +25,8 @@ pub const CLOCK_SKEW_MS: u64 = 2 * 60 * 1000;
 pub const MAX_FAILS: u32 = 8;
 pub const FAIL_WINDOW_MS: u64 = 10 * 60 * 1000;
 pub const LOCKOUT_MS: u64 = 10 * 60 * 1000;
-/// Most phones paired at once.
-pub const MAX_DEVICES: usize = 8;
+/// Most phones paired at once (their keys share one keystore entry, which Windows caps at 2560 bytes).
+pub const MAX_DEVICES: usize = 4;
 const MAX_NAME: usize = 40;
 
 pub fn hex(bytes: &[u8]) -> String {

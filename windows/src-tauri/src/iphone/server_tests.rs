@@ -365,6 +365,19 @@ async fn headless_client() {
 }
 
 #[test]
+fn the_keystore_accepts_the_phones_entry() {
+    assert!(crate::secrets::is_internal(crate::iphone::DEVICES_KEY));
+}
+
+#[test]
+fn four_phones_fit_in_one_keystore_entry() {
+    let one = Saved { id: "0123456789abcdef".into(), name: "x".repeat(40), key: "ab".repeat(32), added: u64::MAX, view: true, control: true, seen: u64::MAX };
+    let all = serde_json::to_string(&vec![one; auth::MAX_DEVICES]).unwrap();
+    // Credential Manager keeps at most 2560 bytes, and the text may be stored as UTF-16.
+    assert!(all.len() * 2 <= 2560, "{} bytes", all.len());
+}
+
+#[test]
 fn sentences_for_the_voice() {
     assert_eq!(sentences("**Hi** there, Sam. It's 5 o'clock! Anything else?"), vec!["Hi there, Sam.", "It's 5 o'clock!", "Anything else?"]);
 }

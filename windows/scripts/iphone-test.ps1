@@ -17,6 +17,7 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+$animProc = $null
 $Exe = (Resolve-Path $Exe).Path
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type @"
@@ -64,9 +65,26 @@ try {
   while (-not (Test-Path $linkFile) -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 500 }
   if (-not (Test-Path $linkFile)) { throw "no pairing link after 60 s (is the iPhone server up? see groovy.log)" }
   $link = (Get-Content $linkFile -Raw).Trim()
-  Start-Sleep -Seconds 20
+  # Let the start-up settle (the webviews trim themselves) before the idle number.
+  Start-Sleep -Seconds 60
   $idle = Get-Mb $proc.Id
   "iPhone server on, idle: $idle MB"
+
+  # Something on screen that changes 30 times a second, so the stream has frames to send (a still
+  # desktop sends none). Away from the middle, where the tap goes.
+  $anim = Join-Path $env:TEMP "groovy-iphone-anim.ps1"
+  @'
+Add-Type -AssemblyName System.Windows.Forms
+$f = New-Object System.Windows.Forms.Form
+$f.FormBorderStyle = "None"; $f.TopMost = $true; $f.StartPosition = "Manual"
+$f.Location = New-Object System.Drawing.Point(40, 40); $f.Size = New-Object System.Drawing.Size(360, 240)
+$i = 0
+$t = New-Object System.Windows.Forms.Timer; $t.Interval = 33
+$t.Add_Tick({ $script:i = ($script:i + 9) % 256; $f.BackColor = [System.Drawing.Color]::FromArgb($script:i, 255 - $script:i, 128) })
+$t.Start(); [System.Windows.Forms.Application]::Run($f)
+'@ | Set-Content -Path $anim
+  $animProc = Start-Process -FilePath pwsh -ArgumentList @("-NoProfile", "-File", $anim) -PassThru -WindowStyle Hidden
+  Start-Sleep -Seconds 2
 
   [IphoneWin]::SetCursorPos(5, 5) | Out-Null
   $out = Join-Path $env:TEMP "groovy-iphone-client.txt"
@@ -82,6 +100,7 @@ try {
     if (((Get-Date) - $t0).TotalSeconds -gt ($Seconds + 90)) { $client.Kill(); throw "the client hung" }
   }
   $wall = ((Get-Date) - $t0).TotalSeconds
+  Stop-Process -Id $animProc.Id -Force -ErrorAction SilentlyContinue
   $cpu = ((Get-CpuSeconds $proc.Id) - $cpu0) / $wall / [Environment]::ProcessorCount * 100
   Get-Content $out
   Get-Content $err -ErrorAction SilentlyContinue
@@ -99,11 +118,14 @@ try {
   "| while streaming (highest sample) | $peak MB |"
   "| 10 s after the phone left | $after MB |"
   "| CPU while streaming (whole machine) | $([math]::Round($cpu, 1)) % |"
+  $m = (Get-Content $out | Where-Object { $_ -like "METRICS *" } | Select-Object -First 1)
+  if ($m) { $j = $m.Substring(8) | ConvertFrom-Json; "| stream (a 30 fps animation on screen) | $($j.fps) fps, first frame $($j.firstFrameMs) ms, round trip $($j.rttMs) ms, $($j.kb) KB |" }
   "| tap at the middle | cursor ($($p.X), $($p.Y)), expected ($cx, $cy): $(if ($landed) { 'landed' } else { 'MISSED' }) |"
   if (Test-Path $log) { Select-String -Path $log -SimpleMatch "iphone" | Select-Object -Last 12 | ForEach-Object { $_.Line } }
   if ($client.ExitCode -ne 0) { throw "the headless client failed ($($client.ExitCode))" }
   if (-not $landed) { throw "the tap didn't land at the middle of the screen" }
 } finally {
+  if ($animProc) { Stop-Process -Id $animProc.Id -Force -ErrorAction SilentlyContinue }
   Stop-Groovy
   Remove-Item $linkFile -ErrorAction SilentlyContinue
 }

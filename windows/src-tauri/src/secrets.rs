@@ -84,6 +84,9 @@ pub const INTERNAL_KEYS: &[&str] = &[
     // Round 6: the owner's own Discord app's secret (optional) and Groovy's tokens for it.
     "discord-client-secret",
     "discord-tokens",
+    // The iPhone app's paired phones and their device keys (iphone/), at most 4 (well under
+    // Credential Manager's 2560-byte limit).
+    "iphone-devices",
 ];
 
 /// Whether the keystore would accept this key through `get_internal` / `set_internal`.

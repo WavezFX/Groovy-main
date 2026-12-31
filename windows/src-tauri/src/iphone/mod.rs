@@ -29,7 +29,7 @@ use server::{Ask, BoxFuture, Reply, Saved, Watch};
 pub const PORT: u16 = 47830;
 /// The home Wi-Fi port (text chat without Tailscale).
 pub const WIFI_PORT: u16 = 47831;
-const DEVICES_KEY: &str = "iphone-devices";
+pub(crate) const DEVICES_KEY: &str = "iphone-devices";
 
 struct Running {
     handle: server::Handle,
