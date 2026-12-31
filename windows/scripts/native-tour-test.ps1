@@ -82,6 +82,22 @@ function Shot-Desktop([string]$file) {
   return "$($r.Left),$($r.Top) $($r.Right - $r.Left) px"
 }
 
+# Stage 6, item 3: the Studio's native page (GroovyNativeSettings), the editor, the AI's diff.
+function Shot-Settings([string]$file) {
+  $h = [TourWin]::FindClass("GroovyNativeSettings", [System.IntPtr]::Zero)
+  if ($h -eq [System.IntPtr]::Zero) { return "no window" }
+  $r = New-Object TourWin+RECT
+  [TourWin]::GetWindowRect($h, [ref]$r) | Out-Null
+  $w = $r.Right - $r.Left; $hh = $r.Bottom - $r.Top
+  if ($w -le 0 -or $hh -le 0) { return "empty window" }
+  $bmp = New-Object System.Drawing.Bitmap $w, $hh
+  $g = [System.Drawing.Graphics]::FromImage($bmp)
+  $g.CopyFromScreen($r.Left, $r.Top, 0, 0, $bmp.Size)
+  $bmp.Save((Join-Path $OutDir $file), [System.Drawing.Imaging.ImageFormat]::Png)
+  $g.Dispose(); $bmp.Dispose()
+  return "$w x $hh px"
+}
+
 $result = "not run"
 $exitCode = 0
 Stop-Groovy
@@ -127,7 +143,7 @@ try {
   $desktopRows = @()
   $on = Wait-Log "native island: on" 40
   Write-Host "native island on: $on"
-  $parts = @("home", "chat", "approval", "shortcut: island", "shortcut: chat", "shortcut: alert", "shortcut: mute", "shortcut: unmute", "tray: open", "open view: chat", "reminder", "look at the screen", "mail", "task card", "wake call", "wake: listen", "wake: ask", "wake: cancelled", "desktop: out", "desktop: poke", "desktop: dizzy", "desktop: dressed", "desktop: grown", "buddy sheet", "desktop: home", "open-wardrobe", "studio", "studio: file", "clipboard card", "spotify card", "mail card", "discord card", "creative card", "overview card", "service card", "recap", "recap share", "music page", "island", "general", "sounds", "about", "speaking", "listening", "brains", "permissions", "skills", "memory", "system", "wardrobe", "accounts", "reminders", "browser", "dictation", "snippets", "styles", "notes", "insights", "shortcuts", "speechsetup", "fish audio", "local models", "memory edit", "agents by skills", "pairing", "quick", "quick-brains")
+  $parts = @("home", "chat", "approval", "shortcut: island", "shortcut: chat", "shortcut: alert", "shortcut: mute", "shortcut: unmute", "tray: open", "open view: chat", "reminder", "look at the screen", "mail", "task card", "wake call", "wake: listen", "wake: ask", "wake: cancelled", "desktop: out", "desktop: poke", "desktop: dizzy", "desktop: dressed", "desktop: grown", "buddy sheet", "desktop: home", "open-wardrobe", "studio", "studio: file", "studio: edit", "studio: find", "studio: ai", "studio: apply", "studio: new project", "clipboard card", "spotify card", "mail card", "discord card", "creative card", "overview card", "service card", "recap", "recap share", "music page", "island", "general", "sounds", "about", "speaking", "listening", "brains", "permissions", "skills", "memory", "system", "wardrobe", "accounts", "reminders", "browser", "dictation", "snippets", "styles", "notes", "insights", "shortcuts", "speechsetup", "fish audio", "local models", "memory edit", "agents by skills", "pairing", "quick", "quick-brains")
   foreach ($part in $parts) {
     Stage "before $part"
     $seen = Wait-Log "native tour: $part" 40
@@ -142,6 +158,13 @@ try {
       $pic = Get-ChildItem -Path ([Environment]::GetFolderPath("MyPictures")), (Join-Path $env:USERPROFILE "Downloads") -Filter "Groovy weekly recap*.png" -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1
       if ($pic) { Copy-Item $pic.FullName (Join-Path $OutDir "recap-share.png"); $desktopRows += "| recap share picture | $($pic.Name) | $([math]::Round($pic.Length / 1KB)) KB |" }
       else { $desktopRows += "| recap share picture | not found | |" }
+    }
+    if ($part -like "studio*") {
+      Start-Sleep -Milliseconds 600
+      $name = "studio-" + (($part -replace "studio: ", "") -replace "[^a-z]+", "-") + ".png"
+      $where = Shot-Settings $name
+      $line = @(Select-String -Path $log -SimpleMatch "native tour: $part" -ErrorAction SilentlyContinue | Select-Object -Last 1 | ForEach-Object { $_.Line })
+      $desktopRows += "| $part | $name ($where) | $line |"
     }
     if ($part -like "desktop: *") {
       $name = "desktop-" + ($part -replace "desktop: ", "") + ".png"

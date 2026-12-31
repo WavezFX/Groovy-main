@@ -20,6 +20,8 @@ pub mod view;
 #[cfg(windows)]
 pub mod win;
 #[cfg(windows)]
+pub(crate) mod editor;
+#[cfg(windows)]
 pub(crate) mod cards_os;
 #[cfg(windows)]
 pub use cards_os::set as card_on;
@@ -353,6 +355,7 @@ mod os {
             }
             // ── The Coding Studio (stage 6, item 3) ──
             Act::Press(id) if id.starts_with("studio:") => studio_press(app, &id["studio:".len()..]),
+            Act::Set(key, value) if matches!(key.as_str(), "studio:dirty" | "studio:find" | "studio:newproj" | "studio:ask" | "studio:incl") => studio_set(app, key, value.clone()),
             Act::Set(key, value) if key == "studio:commit-msg" => {
                 extra_put("studio", |v| v["commitMsg"] = value.clone());
                 redraw(app);
@@ -1208,6 +1211,26 @@ mod os {
         let x = extra_of("studio");
         let ws = x["ws"].as_i64();
         let open = x["file"]["path"].as_str().map(String::from);
+        // Unsaved changes: asked first, as the web's confirmDiscard (another file, another project).
+        let leaves = what.starts_with("ws:") || what.strip_prefix("file:").is_some_and(|p| Some(p) != open.as_deref());
+        if leaves && x["file"]["dirty"] == true {
+            let (a, what) = (app.clone(), what.to_string());
+            tauri::async_runtime::spawn(async move {
+                if crate::studio::confirm_on(&a, None, t("Coding Studio"), t("Discard the changes to this file?"), t("OK"), None).await == crate::studio::Answer::Once {
+                    extra_put("studio", |v| v["file"]["dirty"] = serde_json::json!(false));
+                    let b = a.clone();
+                    let _ = a.run_on_main_thread(move || studio_press(&b, &what));
+                }
+            });
+            return;
+        }
+        // The open file again, with unsaved changes: kept as it is (not read again over them).
+        if x["file"]["dirty"] == true && what.strip_prefix("file:") == open.as_deref() {
+            return;
+        }
+        if studio_editor_press(app, what, &x) {
+            return;
+        }
         if what == "stop" {
             if let Some(id) = x["run"]["id"].as_u64() {
                 crate::studio::stop(id);
@@ -1232,6 +1255,8 @@ mod os {
                 extra_put("studio", |v| {
                     v["message"] = serde_json::json!(message);
                     v["history"] = serde_json::Value::Null;
+                    // The restored version replaces what the editor held.
+                    v["file"]["dirty"] = serde_json::json!(false);
                 });
                 if let Some(p) = open {
                     return studio_press(app, &format!("file:{p}"));
@@ -1279,11 +1304,7 @@ mod os {
             extra_put("studio", |v| v["dir"] = serde_json::json!(dir));
         } else if let Some(path) = what.strip_prefix("file:") {
             extra_put("studio", |v| v["history"] = serde_json::Value::Null);
-            let file = match root().and_then(|r| crate::studio::read_text(&r, path)) {
-                Ok(f) if f.binary => serde_json::json!({ "path": path, "error": t("not a text file, or too large to edit here") }),
-                Ok(f) => serde_json::json!({ "path": path, "text": f.text }),
-                Err(e) => serde_json::json!({ "path": path, "error": e }),
-            };
+            let file = root().map(|r| studio_file(&r, path)).unwrap_or_else(|e| serde_json::json!({ "path": path, "error": e }));
             extra_put("studio", |v| v["file"] = file);
         } else if what == "add" {
             let a = app.clone();
@@ -1310,6 +1331,329 @@ mod os {
                 redraw_if(&a, "studio");
             });
             return;
+        }
+        redraw(app);
+    }
+
+    /// Each file opened (or reloaded) in the editor gets a new token: only then is its text put in.
+    static STUDIO_TOKEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+    /// The file's modification stamp as the page keeps it.
+    fn studio_stamp(root: &std::path::Path, path: &str) -> serde_json::Value {
+        crate::studio::stamp(root, path).map_or(serde_json::Value::Null, |(t, n)| serde_json::json!(format!("{t}:{n}")))
+    }
+
+    /// A file read for the editor: its text, a new token, its line ending, its stamp, read-only past
+    /// studio_ai's limits; an error or "not a text file" otherwise.
+    fn studio_file(root: &std::path::Path, path: &str) -> serde_json::Value {
+        match crate::studio::read_text(root, path) {
+            Ok(f) if f.binary => serde_json::json!({ "path": path, "error": t("not a text file, or too large to edit here") }),
+            Ok(f) => serde_json::json!({
+                "path": path,
+                "readOnly": !crate::studio_ai::editable(f.size, &f.text),
+                "crlf": crate::studio_ai::crlf(&f.text),
+                "text": f.text,
+                "token": STUDIO_TOKEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+                "stamp": studio_stamp(root, path),
+            }),
+            Err(e) => serde_json::json!({ "path": path, "error": e }),
+        }
+    }
+
+    fn studio_root(ws: Option<i64>) -> Result<std::path::PathBuf, String> {
+        crate::db::conn().and_then(|c| crate::studio::root_of(&c, ws.unwrap_or(-1)))
+    }
+
+    /// The editor's and the AI's fields: the unsaved mark, Find, New project…, the question, the output's tick.
+    fn studio_set(app: &AppHandle, key: &str, value: serde_json::Value) {
+        match key {
+            "studio:dirty" => {
+                let was = extra_of("studio")["file"]["dirty"] == true;
+                let now = value == true;
+                if was != now {
+                    extra_put("studio", |v| v["file"]["dirty"] = serde_json::json!(now));
+                    redraw(app);
+                }
+            }
+            "studio:find" => {
+                let q = value.as_str().unwrap_or("").to_string();
+                extra_put("studio", |v| {
+                    v["find"] = serde_json::json!(q);
+                    v["findMsg"] = serde_json::Value::Null;
+                });
+                redraw(app);
+                if !q.is_empty() && !win::editor_find(&q, true) {
+                    extra_put("studio", |v| v["findMsg"] = serde_json::json!(t("Not found in the file.")));
+                    redraw(app);
+                }
+            }
+            "studio:incl" => {
+                extra_put("studio", |v| v["inclOut"] = serde_json::json!(value == true));
+                redraw(app);
+            }
+            "studio:ask" => {
+                extra_put("studio", |v| {
+                    v["ai"]["question"] = value.clone();
+                    v["ai"]["consent"] = serde_json::Value::Null;
+                });
+                studio_ask(app, false);
+            }
+            "studio:newproj" => {
+                let name = value.as_str().unwrap_or("").to_string();
+                extra_put("studio", |v| v["newName"] = serde_json::json!(name));
+                if let Err(e) = crate::studio::project_name(&name) {
+                    extra_put("studio", |v| v["message"] = serde_json::json!(e));
+                    return redraw(app);
+                }
+                let a = app.clone();
+                tauri::async_runtime::spawn(async move {
+                    match crate::studio::studio_new_project(a.clone(), name).await {
+                        Ok(Some(w)) => extra_put("studio", |v| *v = serde_json::json!({ "ws": w.id, "dir": "" })),
+                        Ok(None) => {}
+                        Err(e) => extra_put("studio", |v| v["message"] = serde_json::json!(e)),
+                    }
+                    redraw_if(&a, "studio");
+                });
+            }
+            _ => {}
+        }
+    }
+
+    /// The editor's and the AI's buttons (Save, the file changed elsewhere, Send, Apply, Reject,
+    /// Run); false: not one of them.
+    fn studio_editor_press(app: &AppHandle, what: &str, x: &serde_json::Value) -> bool {
+        let ws = x["ws"].as_i64();
+        let file = &x["file"];
+        let path = file["path"].as_str().unwrap_or("").to_string();
+        match what {
+            "save" => {
+                let Some(text) = win::editor_text(file["crlf"] == true) else { return true };
+                let Ok(root) = studio_root(ws) else { return true };
+                if studio_stamp(&root, &path) != file["stamp"] {
+                    // Changed on disk since it was opened: asked before it is saved over.
+                    let a = app.clone();
+                    tauri::async_runtime::spawn(async move {
+                        if crate::studio::confirm_on(&a, None, t("Save"), t("This file changed on disk since you opened it. Save over it?"), t("Save anyway"), None).await == crate::studio::Answer::Once {
+                            let b = a.clone();
+                            let _ = a.run_on_main_thread(move || studio_save(&b, ws, &path, text));
+                        }
+                    });
+                } else {
+                    studio_save(app, ws, &path, text);
+                }
+            }
+            "check" => {
+                let Ok(root) = studio_root(ws) else { return true };
+                if path.is_empty() || file["text"].is_null() || studio_stamp(&root, &path) == file["stamp"] {
+                    return true;
+                }
+                if file["dirty"] == true {
+                    extra_put("studio", |v| v["file"]["conflict"] = serde_json::json!(true));
+                } else {
+                    let f = studio_file(&root, &path);
+                    extra_put("studio", |v| {
+                        v["file"] = f;
+                        v["message"] = serde_json::json!(tf("{0} changed on disk and was reloaded.", &[("0", &path)]));
+                    });
+                }
+                redraw(app);
+            }
+            "reload" => {
+                if let Ok(root) = studio_root(ws) {
+                    let f = studio_file(&root, &path);
+                    extra_put("studio", |v| v["file"] = f);
+                }
+                redraw(app);
+            }
+            "keep" => {
+                if let Ok(root) = studio_root(ws) {
+                    let st = studio_stamp(&root, &path);
+                    extra_put("studio", |v| {
+                        v["file"]["stamp"] = st;
+                        v["file"]["conflict"] = serde_json::json!(false);
+                    });
+                }
+                redraw(app);
+            }
+            "ask-send" => studio_ask(app, true),
+            "ask-cancel" => {
+                extra_put("studio", |v| v["ai"]["consent"] = serde_json::Value::Null);
+                redraw(app);
+            }
+            _ => {
+                if let Some(i) = what.strip_prefix("apply:").and_then(|n| n.parse::<usize>().ok()) {
+                    studio_apply(app, i, false);
+                } else if let Some(i) = what.strip_prefix("reject:").and_then(|n| n.parse::<usize>().ok()) {
+                    extra_put("studio", |v| v["ai"]["proposals"]["files"][i]["state"] = serde_json::json!("rejected"));
+                    redraw(app);
+                } else if let Some(i) = what.strip_prefix("runcmd:").and_then(|n| n.parse::<usize>().ok()) {
+                    let c = x["ai"]["proposals"]["commands"][i].clone();
+                    if c.is_string() {
+                        on_act(app, Act::Set("studio:cmd".into(), c));
+                    }
+                } else {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
+    /// Saves the editor's text through studio.rs's save (its size limit, the file's history, the audit).
+    fn studio_save(app: &AppHandle, ws: Option<i64>, path: &str, text: String) {
+        let Some(ws) = ws else { return };
+        match crate::studio::save_checked(ws, path, &text, "edited in the Studio") {
+            Ok(()) => {
+                let st = studio_root(Some(ws)).map(|r| studio_stamp(&r, path)).unwrap_or_default();
+                extra_put("studio", |v| {
+                    v["file"]["text"] = serde_json::json!(text);
+                    v["file"]["dirty"] = serde_json::json!(false);
+                    v["file"]["conflict"] = serde_json::json!(false);
+                    v["file"]["stamp"] = st;
+                    v["message"] = serde_json::json!(t("Saved. The previous version is in the file's history."));
+                });
+                win::editor_saved();
+                crate::log::line(format!("native settings: the Studio saved a file ({} bytes)", text.len()));
+            }
+            Err(e) => extra_put("studio", |v| v["message"] = serde_json::json!(e)),
+        }
+        redraw(app);
+    }
+
+    /// The question asked (main.ts's ask): online only after the page's own question, the open
+    /// file with it, the terminal's output if ticked; the answer streamed in, then its proposals.
+    fn studio_ask(app: &AppHandle, consented: bool) {
+        let x = extra_of("studio");
+        let Some(ws) = x["ws"].as_i64() else { return };
+        let q = x["ai"]["question"].as_str().unwrap_or("").trim().to_string();
+        if q.is_empty() || x["ai"]["busy"] == true {
+            return;
+        }
+        let files: Vec<String> = x["file"]["path"].as_str().map(|p| vec![p.to_string()]).unwrap_or_default();
+        let settings = app.state::<crate::Shared>().settings.lock().unwrap().clone();
+        let (provider, local) = crate::chat::target(&settings);
+        if !local && !consented {
+            let line = if files.is_empty() { tf("This sends your question to {0}, online.", &[("0", &provider)]) } else { tf("This sends your question and {0} to {1}, online.", &[("0", &files.join(", ")), ("1", &provider)]) };
+            extra_put("studio", |v| v["ai"]["consent"] = serde_json::json!(line));
+            return redraw(app);
+        }
+        let output = if x["inclOut"] == true {
+            let o = x["run"]["output"].as_str().unwrap_or("");
+            o.chars().rev().take(8000).collect::<String>().chars().rev().collect()
+        } else {
+            String::new()
+        };
+        extra_put("studio", |v| v["ai"] = serde_json::json!({ "question": q, "busy": true, "answer": "" }));
+        redraw(app);
+        let a = app.clone();
+        tauri::async_runtime::spawn(async move {
+            // The answer redrawn as it grows, at most every 150 ms (no frames between).
+            let last = std::sync::Mutex::new(std::time::Instant::now());
+            let b = a.clone();
+            let r = crate::studio::ask(&a, &settings, ws, &q, &files, &output, true, move |so_far| {
+                extra_put("studio", |v| v["ai"]["answer"] = serde_json::json!(so_far));
+                let mut l = last.lock().unwrap();
+                if l.elapsed() >= std::time::Duration::from_millis(150) {
+                    *l = std::time::Instant::now();
+                    redraw_if(&b, "studio");
+                }
+            })
+            .await;
+            match r {
+                Ok(full) => {
+                    let proposals = studio_proposals(ws, &full);
+                    extra_put("studio", |v| {
+                        v["ai"]["answer"] = serde_json::json!(full);
+                        v["ai"]["busy"] = serde_json::json!(false);
+                        v["ai"]["proposals"] = proposals;
+                    });
+                }
+                Err(e) => extra_put("studio", |v| {
+                    v["ai"]["busy"] = serde_json::json!(false);
+                    v["message"] = serde_json::json!(e);
+                }),
+            }
+            redraw_if(&a, "studio");
+        });
+    }
+
+    /// What the file holds now, as a fingerprint (an Apply checks the diff shown is still true).
+    fn studio_print(root: &std::path::Path, path: &str) -> (String, Option<String>) {
+        use std::hash::{Hash, Hasher};
+        let before = crate::studio::read_text(root, path).ok().filter(|f| !f.binary).map(|f| f.text);
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        before.hash(&mut h);
+        (format!("{:x}", h.finish()), before)
+    }
+
+    /// One proposed file as the page keeps it: its diff against the file now, its fingerprint.
+    fn studio_proposal(root: &std::path::Path, path: &str, content: &str) -> serde_json::Value {
+        let (print, before) = studio_print(root, path);
+        let d = match &before {
+            Some(b) => crate::studio_ai::from_edit(b, content),
+            None => crate::studio_ai::from_new(content),
+        };
+        serde_json::json!({
+            "path": path,
+            "content": content,
+            "newFile": before.is_none(),
+            "added": d.added,
+            "removed": d.removed,
+            "tooLarge": d.too_large,
+            "diff": crate::studio_ai::shown(&d, 400).into_iter().map(|(k, s)| serde_json::json!([k, s])).collect::<Vec<_>>(),
+            "print": print,
+        })
+    }
+
+    /// The answer's files (each with its diff) and commands (studio_ai's parse_proposals).
+    fn studio_proposals(ws: i64, answer: &str) -> serde_json::Value {
+        let p = crate::studio_ai::parse_proposals(answer);
+        let Ok(root) = studio_root(Some(ws)) else { return serde_json::Value::Null };
+        serde_json::json!({
+            "files": p.files.iter().map(|f| studio_proposal(&root, &f.path, &f.content)).collect::<Vec<_>>(),
+            "commands": p.commands,
+        })
+    }
+
+    /// Apply: written through studio.rs's save ("AI proposal", in the file's history), only if the
+    /// file is still what the diff was made against; unsaved changes to it are asked about first.
+    fn studio_apply(app: &AppHandle, i: usize, discard_ok: bool) {
+        let x = extra_of("studio");
+        let f = &x["ai"]["proposals"]["files"][i];
+        let (Some(ws), Some(path), Some(content)) = (x["ws"].as_i64(), f["path"].as_str(), f["content"].as_str()) else { return };
+        let (path, content) = (path.to_string(), content.to_string());
+        if !discard_ok && x["file"]["path"] == path && x["file"]["dirty"] == true {
+            let a = app.clone();
+            tauri::async_runtime::spawn(async move {
+                if crate::studio::confirm_on(&a, None, t("Apply"), t("Discard the changes to this file?"), t("Apply"), None).await == crate::studio::Answer::Once {
+                    let b = a.clone();
+                    let _ = a.run_on_main_thread(move || studio_apply(&b, i, true));
+                }
+            });
+            return;
+        }
+        let Ok(root) = studio_root(Some(ws)) else { return };
+        if studio_print(&root, &path).0 != f["print"].as_str().unwrap_or("") {
+            let fresh = studio_proposal(&root, &path, &content);
+            extra_put("studio", |v| {
+                v["ai"]["proposals"]["files"][i] = fresh;
+                v["message"] = serde_json::json!(tf("{path} changed since the preview. Nothing was written — review the new diff.", &[("path", &path)]));
+            });
+            return redraw(app);
+        }
+        match crate::studio::save_checked(ws, &path, &content, "AI proposal") {
+            Ok(()) => {
+                let reopen = x["file"]["path"] == path;
+                let f = reopen.then(|| studio_file(&root, &path));
+                extra_put("studio", |v| {
+                    v["ai"]["proposals"]["files"][i]["state"] = serde_json::json!("applied");
+                    if let Some(f) = f {
+                        v["file"] = f;
+                    }
+                });
+                crate::log::line(format!("native settings: the Studio applied a proposal ({} bytes)", content.len()));
+            }
+            Err(e) => extra_put("studio", |v| v["message"] = serde_json::json!(e)),
         }
         redraw(app);
     }
@@ -2227,11 +2571,61 @@ mod os {
             }));
             wait(2000);
             say("studio: file");
+            wait(1500);
+            // The editor: typed in as a person would (the unsaved mark shows), Ctrl+S's save, on disk.
+            let typed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let t2 = typed.clone();
+            main(Box::new(move |_| t2.store(win::editor_type("// edited in the native editor\n"), std::sync::atomic::Ordering::Relaxed)));
+            wait(1200);
+            let dirty = extra_of("studio")["file"]["dirty"] == true;
+            main(Box::new(|a| on_act(a, Act::Press("studio:save".into()))));
+            wait(1500);
+            let on_disk = std::fs::read_to_string(dir.join("src").join("main.rs")).unwrap_or_default().contains("edited in the native editor");
+            say(&format!("studio: edit (editor made: {}, unsaved mark: {dirty}, saved: {on_disk}, unsaved after: {})", typed.load(std::sync::atomic::Ordering::Relaxed), extra_of("studio")["file"]["dirty"] == true));
+            wait(2000);
+            main(Box::new(|a| on_act(a, Act::Set("studio:find".into(), serde_json::json!("println")))));
+            wait(1200);
+            say(&format!("studio: find (found: {})", extra_of("studio")["findMsg"].is_null()));
+            wait(2000);
+            // The AI's proposals, from a made-up answer (no AI on the runner): a change to the open
+            // file and a new one, as diffs with Apply / Reject, and a command with Run.
+            let answer = "Here is the change.\n\n### src/main.rs\n```rust\nfn main() {\n    println!(\"hello, natively\");\n}\n```\n\n### src/extra.rs\n```rust\npub fn extra() {}\n```\n\n```shell\ncargo run\n```\n";
+            let proposals = studio_proposals(ws, answer);
+            let files = proposals["files"].as_array().map_or(0, Vec::len);
+            extra_put("studio", |v| v["ai"] = serde_json::json!({ "question": "Say hello natively", "answer": answer, "proposals": proposals }));
+            main(Box::new(|a| redraw(a)));
+            wait(1200);
+            say(&format!("studio: ai (files proposed: {files})"));
+            wait(2000);
+            main(Box::new(|a| {
+                on_act(a, Act::Press("studio:apply:0".into()));
+                on_act(a, Act::Press("studio:reject:1".into()));
+            }));
+            wait(1500);
+            let applied = std::fs::read_to_string(dir.join("src").join("main.rs")).unwrap_or_default().contains("hello, natively");
+            let rejected = !dir.join("src").join("extra.rs").exists();
+            say(&format!("studio: apply (written: {applied}, the rejected one not written: {rejected})"));
+            wait(2000);
+            // New project: made in the temp folder (the folder picker is the user's), opened.
+            let made = crate::studio::new_project_in(&std::env::temp_dir(), &format!("groovy-ci-new-{}", std::process::id())).map(|w| (w.id, w.path));
+            if let Ok((id, _)) = &made {
+                let id = *id;
+                main(Box::new(move |a| on_act(a, Act::Press(format!("studio:ws:{id}")))));
+            }
+            wait(1500);
+            say(&format!("studio: new project (made: {})", made.is_ok()));
+            wait(2000);
             if let Ok(c) = crate::db::conn() {
                 let _ = c.execute("DELETE FROM workspaces WHERE id = ?1", [ws]);
+                if let Ok((id, path)) = &made {
+                    let _ = c.execute("DELETE FROM workspaces WHERE id = ?1", [*id]);
+                    let _ = std::fs::remove_dir(path);
+                }
             }
         } else {
-            say("studio: file (no project)");
+            for part in ["file", "edit", "find", "ai", "apply", "new project"] {
+                say(&format!("studio: {part} (no project)"));
+            }
         }
         // The home's System, Reminders and Clipboard tiles open their native pages.
         ev("island-open-view", serde_json::json!("clipboard"), 2500, "clipboard card");
@@ -2426,6 +2820,23 @@ mod os {
                 main(&app, Box::new(move |a| on_act(a, Act::Go(page))));
                 std::thread::sleep(std::time::Duration::from_millis(800));
                 say(page);
+            }
+            // The Studio with a file in its editor (Arabic mirrored too), for the screenshots.
+            let dir = std::env::temp_dir().join("groovy-ci-studio-demo");
+            let _ = std::fs::create_dir_all(dir.join("src"));
+            let _ = std::fs::write(dir.join("src").join("main.rs"), "// The native editor\nfn main() {\n    let greeting = \"hello\";\n    println!(\"{greeting}\");\n}\n");
+            if let Ok(w) = crate::db::conn().and_then(|c| crate::studio::add_workspace(&c, &dir)) {
+                let id = w.id;
+                main(&app, Box::new(move |a| {
+                    on_act(a, Act::Press(format!("studio:ws:{id}")));
+                    on_act(a, Act::Press("studio:file:src/main.rs".into()));
+                }));
+                std::thread::sleep(std::time::Duration::from_millis(1500));
+                say("studio-editor");
+                std::thread::sleep(std::time::Duration::from_secs(4));
+                if let Ok(c) = crate::db::conn() {
+                    let _ = c.execute("DELETE FROM workspaces WHERE id = ?1", [id]);
+                }
             }
             std::thread::sleep(std::time::Duration::from_secs(4));
             main(&app, Box::new(|a| on_act(a, Act::Go("island"))));

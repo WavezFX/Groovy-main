@@ -74,6 +74,8 @@ mod spotify;
 mod squircle;
 mod pill_place;
 mod studio;
+#[cfg_attr(not(windows), allow(dead_code))]
+mod studio_ai;
 mod system;
 mod tasks;
 mod mail;

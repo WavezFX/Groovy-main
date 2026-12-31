@@ -24392,6 +24392,149 @@
    "pt-BR": "Git",
    "ru": "Git",
    "id": "Git"
+  },
+  "This file changed on disk since you opened it.": {
+   "zh-Hans": "此文件在你打开后已在磁盘上被更改。",
+   "hi": "आपके खोलने के बाद यह फ़ाइल डिस्क पर बदल गई है।",
+   "es": "Este archivo cambió en el disco desde que lo abriste.",
+   "ar": "تغيّر هذا الملف على القرص منذ أن فتحته.",
+   "fr": "Ce fichier a changé sur le disque depuis que vous l’avez ouvert.",
+   "bn": "আপনি খোলার পর এই ফাইলটি ডিস্কে বদলে গেছে।",
+   "pt-BR": "Este arquivo mudou no disco desde que você o abriu.",
+   "ru": "Этот файл изменился на диске с тех пор, как вы его открыли.",
+   "id": "File ini berubah di disk sejak Anda membukanya."
+  },
+  "Reload": {
+   "zh-Hans": "重新载入",
+   "hi": "फिर से लोड करें",
+   "es": "Volver a cargar",
+   "ar": "إعادة التحميل",
+   "fr": "Recharger",
+   "bn": "আবার লোড করুন",
+   "pt-BR": "Recarregar",
+   "ru": "Перезагрузить",
+   "id": "Muat ulang"
+  },
+  "Keep mine": {
+   "zh-Hans": "保留我的",
+   "hi": "मेरा रखें",
+   "es": "Conservar el mío",
+   "ar": "الاحتفاظ بنسختي",
+   "fr": "Garder la mienne",
+   "bn": "আমারটা রাখুন",
+   "pt-BR": "Manter o meu",
+   "ru": "Оставить мой",
+   "id": "Simpan milik saya"
+  },
+  "Too large to edit here (over 1 MB): shown read-only.": {
+   "zh-Hans": "太大，无法在此编辑（超过 1 MB）：以只读方式显示。",
+   "hi": "यहाँ संपादित करने के लिए बहुत बड़ी (1 MB से अधिक): केवल पढ़ने के लिए दिखाई गई।",
+   "es": "Demasiado grande para editarlo aquí (más de 1 MB): se muestra solo para lectura.",
+   "ar": "أكبر من أن يُحرَّر هنا (أكثر من 1 MB): معروض للقراءة فقط.",
+   "fr": "Trop volumineux pour être modifié ici (plus de 1 Mo) : affiché en lecture seule.",
+   "bn": "এখানে সম্পাদনার জন্য খুব বড় (1 MB-এর বেশি): শুধু পড়ার জন্য দেখানো হচ্ছে।",
+   "pt-BR": "Grande demais para editar aqui (mais de 1 MB): mostrado somente leitura.",
+   "ru": "Слишком большой для правки здесь (больше 1 МБ): показан только для чтения.",
+   "id": "Terlalu besar untuk diedit di sini (lebih dari 1 MB): ditampilkan hanya-baca."
+  },
+  "unsaved changes": {
+   "zh-Hans": "未保存的更改",
+   "hi": "बिना सहेजे बदलाव",
+   "es": "cambios sin guardar",
+   "ar": "تغييرات غير محفوظة",
+   "fr": "modifications non enregistrées",
+   "bn": "সংরক্ষণ না করা পরিবর্তন",
+   "pt-BR": "alterações não salvas",
+   "ru": "несохранённые изменения",
+   "id": "perubahan belum disimpan"
+  },
+  "Ctrl+S saves · Ctrl+F finds · F3 finds the next · Esc leaves the editor": {
+   "zh-Hans": "Ctrl+S 保存 · Ctrl+F 查找 · F3 查找下一个 · Esc 离开编辑器",
+   "hi": "Ctrl+S सहेजता है · Ctrl+F खोजता है · F3 अगला खोजता है · Esc संपादक से बाहर जाता है",
+   "es": "Ctrl+S guarda · Ctrl+F busca · F3 busca el siguiente · Esc sale del editor",
+   "ar": "Ctrl+S للحفظ · Ctrl+F للبحث · F3 للتالي · Esc لمغادرة المحرر",
+   "fr": "Ctrl+S enregistre · Ctrl+F cherche · F3 cherche le suivant · Échap quitte l’éditeur",
+   "bn": "Ctrl+S সংরক্ষণ করে · Ctrl+F খোঁজে · F3 পরেরটি খোঁজে · Esc এডিটর ছেড়ে যায়",
+   "pt-BR": "Ctrl+S salva · Ctrl+F procura · F3 procura o próximo · Esc sai do editor",
+   "ru": "Ctrl+S — сохранить · Ctrl+F — найти · F3 — найти далее · Esc — выйти из редактора",
+   "id": "Ctrl+S menyimpan · Ctrl+F mencari · F3 mencari berikutnya · Esc keluar dari editor"
+  },
+  "Find in the file": {
+   "zh-Hans": "在文件中查找",
+   "hi": "फ़ाइल में खोजें",
+   "es": "Buscar en el archivo",
+   "ar": "البحث في الملف",
+   "fr": "Rechercher dans le fichier",
+   "bn": "ফাইলে খুঁজুন",
+   "pt-BR": "Procurar no arquivo",
+   "ru": "Найти в файле",
+   "id": "Cari di file"
+  },
+  "Not found in the file.": {
+   "zh-Hans": "在文件中未找到。",
+   "hi": "फ़ाइल में नहीं मिला।",
+   "es": "No se encontró en el archivo.",
+   "ar": "غير موجود في الملف.",
+   "fr": "Introuvable dans le fichier.",
+   "bn": "ফাইলে পাওয়া যায়নি।",
+   "pt-BR": "Não encontrado no arquivo.",
+   "ru": "В файле не найдено.",
+   "id": "Tidak ditemukan di file."
+  },
+  "Reject": {
+   "zh-Hans": "拒绝",
+   "hi": "अस्वीकार करें",
+   "es": "Rechazar",
+   "ar": "رفض",
+   "fr": "Refuser",
+   "bn": "প্রত্যাখ্যান করুন",
+   "pt-BR": "Rejeitar",
+   "ru": "Отклонить",
+   "id": "Tolak"
+  },
+  "Rejected": {
+   "zh-Hans": "已拒绝",
+   "hi": "अस्वीकार किया गया",
+   "es": "Rechazado",
+   "ar": "مرفوض",
+   "fr": "Refusé",
+   "bn": "প্রত্যাখ্যাত",
+   "pt-BR": "Rejeitado",
+   "ru": "Отклонено",
+   "id": "Ditolak"
+  },
+  "{0} changed on disk and was reloaded.": {
+   "zh-Hans": "{0} 已在磁盘上更改，已重新载入。",
+   "hi": "{0} डिस्क पर बदल गई थी और फिर से लोड की गई।",
+   "es": "{0} cambió en el disco y se volvió a cargar.",
+   "ar": "تغيّر {0} على القرص وأُعيد تحميله.",
+   "fr": "{0} a changé sur le disque et a été rechargé.",
+   "bn": "{0} ডিস্কে বদলে গিয়েছিল এবং আবার লোড করা হয়েছে।",
+   "pt-BR": "{0} mudou no disco e foi recarregado.",
+   "ru": "{0} изменился на диске и был перезагружен.",
+   "id": "{0} berubah di disk dan telah dimuat ulang."
+  },
+  "This file changed on disk since you opened it. Save over it?": {
+   "zh-Hans": "此文件在你打开后已在磁盘上被更改。要覆盖保存吗？",
+   "hi": "आपके खोलने के बाद यह फ़ाइल डिस्क पर बदल गई है। उसके ऊपर सहेजें?",
+   "es": "Este archivo cambió en el disco desde que lo abriste. ¿Guardar encima?",
+   "ar": "تغيّر هذا الملف على القرص منذ أن فتحته. هل تريد الحفظ فوقه؟",
+   "fr": "Ce fichier a changé sur le disque depuis que vous l’avez ouvert. L’écraser ?",
+   "bn": "আপনি খোলার পর এই ফাইলটি ডিস্কে বদলে গেছে। এর উপর সংরক্ষণ করবেন?",
+   "pt-BR": "Este arquivo mudou no disco desde que você o abriu. Salvar por cima?",
+   "ru": "Этот файл изменился на диске с тех пор, как вы его открыли. Сохранить поверх?",
+   "id": "File ini berubah di disk sejak Anda membukanya. Simpan menimpanya?"
+  },
+  "Save anyway": {
+   "zh-Hans": "仍然保存",
+   "hi": "फिर भी सहेजें",
+   "es": "Guardar de todos modos",
+   "ar": "احفظ على أي حال",
+   "fr": "Enregistrer quand même",
+   "bn": "তবুও সংরক্ষণ করুন",
+   "pt-BR": "Salvar mesmo assim",
+   "ru": "Всё равно сохранить",
+   "id": "Tetap simpan"
   }
  }
 }

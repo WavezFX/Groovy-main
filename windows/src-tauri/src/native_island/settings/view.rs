@@ -29,6 +29,8 @@ const TOGGLE: (f32, f32) = (36.0, 20.0);
 pub const FIELD_H: f32 = 30.0;
 /// A QR code's white square (logical px): big enough for a phone's camera at arm's length.
 pub const QR_SIDE: f32 = 220.0;
+/// The Studio's editor box (Ctl::Editor): about twenty lines of code.
+pub const EDITOR_H: f32 = 320.0;
 /// The Studio's preview stage (logical px).
 pub const FACE_STAGE: f32 = 96.0;
 /// Most a quick settings window grows to before it scrolls.
@@ -92,6 +94,9 @@ pub enum Ink {
     Fg3,
     Fg4,
     Dark,
+    /// A diff's added and removed lines (Ctl::Diff).
+    Add,
+    Del,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -218,15 +223,28 @@ pub fn layout(mode: Mode, page: &Page, nav: &str, text: &mut dyn Text, k: f32, r
                 // Under the words, as wide as the card allows (a phone's camera wants it big).
                 Ctl::Qr { .. } => (inner, vec![]),
                 Ctl::Face { .. } => (FACE_STAGE, vec![]),
-                Ctl::None => (0.0, vec![]),
+                Ctl::Editor { .. } => (inner, vec![]),
+                Ctl::Diff { .. } | Ctl::None => (0.0, vec![]),
             };
             let below = ctl_w > inner * 0.5;
             let words_w = if below || ctl_w == 0.0 { inner } else { inner - ctl_w - 16.0 };
             let ry = cy;
             let mut ty = cy + 4.0;
-            let name_lines = wrap(text, &row.name, Font::Title, words_w, if matches!(row.ctl, Ctl::None) { 6 } else { 2 }, k);
-            for line in name_lines {
-                f.words.push(Words { s: line, font: Font::Title, r: Rect { x: x0 + CARD_PAD, y: ty, w: words_w, h: 16.0 }, ink: if matches!(row.ctl, Ctl::None) && row.detail.is_none() { Ink::Fg3 } else { Ink::Fg1 }, scroll: true, centre: false });
+            let most = match row.ctl {
+                Ctl::None => 6,
+                Ctl::Diff { .. } => 1,
+                _ => 2,
+            };
+            let name_ink = match row.ctl {
+                Ctl::Diff { kind: 1 } => Ink::Add,
+                Ctl::Diff { kind: -1 } => Ink::Del,
+                Ctl::Diff { kind: 2 } => Ink::Fg4,
+                Ctl::Diff { .. } => Ink::Fg3,
+                Ctl::None if row.detail.is_none() => Ink::Fg3,
+                _ => Ink::Fg1,
+            };
+            for line in wrap(text, &row.name, Font::Title, words_w, most, k) {
+                f.words.push(Words { s: line, font: Font::Title, r: Rect { x: x0 + CARD_PAD, y: ty, w: words_w, h: 16.0 }, ink: name_ink, scroll: true, centre: false });
                 ty += 17.0;
             }
             if let Some(d) = &row.detail {
@@ -312,9 +330,17 @@ pub fn layout(mode: Mode, page: &Page, nav: &str, text: &mut dyn Text, k: f32, r
                     f.words.push(Words { s, font: Font::Title, r: Rect { x: r.x + 10.0, y: r.y + 7.0, w: r.w - 20.0, h: 16.0 }, ink, scroll: true, centre: false });
                     bottom = bottom.max(r.y + r.h);
                 }
-                Ctl::None => {}
+                Ctl::Editor { label, .. } => {
+                    // The capsule the RichEdit and its line numbers sit in (win.rs's editor).
+                    let r = Rect { x: x0 + CARD_PAD, y: ty + 4.0, w: inner, h: EDITOR_H };
+                    let j = push(&mut f, Item { target: Target::Ctl(ci, ri, None), r, rad: 10.0, fill: Some(Fill::Field), scroll: true, label: label.clone() });
+                    stops.push(j);
+                    bottom = bottom.max(r.y + r.h);
+                }
+                Ctl::Diff { .. } | Ctl::None => {}
             }
-            cy = bottom.max(ry + 20.0) + 10.0;
+            // A diff's lines sit close together, as the web's <pre> does.
+            cy = if matches!(row.ctl, Ctl::Diff { .. }) { bottom.max(ry + 15.0) + 1.0 } else { bottom.max(ry + 20.0) + 10.0 };
         }
         cy += CARD_PAD - 10.0;
         f.cards.push((Rect { x: x0, y: start, w: cw, h: cy - start }, true));
@@ -401,6 +427,8 @@ fn ink(i: Ink) -> Rgba {
         Ink::Fg3 => FG3,
         Ink::Fg4 => FG4,
         Ink::Dark => Rgba::rgb8(0x10, 0x12, 0x16, 1.0),
+        Ink::Add => Rgba::rgb8(0x7e, 0xe2, 0xa0, 1.0),
+        Ink::Del => Rgba::rgb8(0xff, 0x8f, 0x8f, 1.0),
     }
 }
 
@@ -598,6 +626,12 @@ pub fn tree(page: &Page, f: &Frame, k: f32, scroll: f32, focus: Option<usize>) -
                     }
                     n
                 }
+                Ctl::Editor { .. } => {
+                    // The RichEdit itself is the text (its own UI Automation); this names its box.
+                    let mut n = Node::new(Role::MultilineTextInput);
+                    n.set_description(page.cards[ci].rows[ri].name.clone());
+                    n
+                }
                 Ctl::Field { value, secret, .. } => {
                     let mut n = Node::new(if *secret { Role::PasswordInput } else { Role::TextInput });
                     if !*secret {
@@ -776,7 +810,7 @@ mod tests {
         assert_eq!(f.items[f.stops[0]].target, Target::Close);
         let nav = f.stops.iter().filter(|i| matches!(f.items[**i].target, Target::Nav(_))).count();
         assert_eq!(nav, nav_pages().count());
-        let controls: usize = p.cards.iter().flat_map(|c| &c.rows).filter(|r| !matches!(r.ctl, Ctl::None)).count();
+        let controls: usize = p.cards.iter().flat_map(|c| &c.rows).filter(|r| !matches!(r.ctl, Ctl::None | Ctl::Diff { .. })).count();
         assert_eq!(f.stops.len(), 1 + nav + controls);
         for &i in &f.stops {
             let r = on_screen(&f, &f.items[i], 0.0);

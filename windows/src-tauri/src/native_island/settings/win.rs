@@ -100,6 +100,8 @@ struct State {
     frames: u64,
     adapter: Option<accesskit_windows::Adapter>,
     edit: Option<Edit>,
+    /// The Coding Studio's editor, while the page shows a file (editor.rs).
+    editor: Option<super::editor::Editor>,
     /// Msftedit.dll, loaded on the first field typed in and freed with the window.
     msftedit: HMODULE,
 }
@@ -119,6 +121,78 @@ fn raise_events() {
 
 fn with<R>(f: impl FnOnce(&mut State) -> R) -> Option<R> {
     STATE.with(|s| s.try_borrow_mut().ok().and_then(|mut b| b.as_mut().map(f)))
+}
+
+/// The Studio's editor, if the page shows one (and the state isn't already borrowed).
+pub(super) fn with_editor<R>(f: impl FnOnce(&mut super::editor::Editor) -> R) -> Option<R> {
+    with(|s| s.editor.as_mut().map(f)).flatten()
+}
+
+/// The editor's text as written to disk (`crlf`: the file's line ending). Main thread only.
+pub fn editor_text(crlf: bool) -> Option<String> {
+    with_editor(|e| crate::studio_ai::to_disk(&unsafe { super::editor::text(e.hwnd) }, crlf))
+}
+
+/// The editor's text was saved: its unsaved mark goes.
+pub fn editor_saved() {
+    with_editor(|e| unsafe { super::editor::saved(e) });
+}
+
+/// Finds `what` in the editor (selected, scrolled to, the keyboard there); false: not found or no editor.
+pub fn editor_find(what: &str, forward: bool) -> bool {
+    with_editor(|e| e.hwnd).is_some_and(|h| unsafe { super::editor::find(h, what, forward) })
+}
+
+/// CI's tour: types `s` at the end of the open file, as a person would.
+#[cfg(feature = "ci")]
+pub fn editor_type(s: &str) -> bool {
+    let h = with_editor(|e| e.hwnd);
+    if let Some(h) = h {
+        unsafe { super::editor::type_at_end(h, s) };
+    }
+    h.is_some()
+}
+
+/// The page's editor item, its token and text, if it shows one.
+fn editor_ctl(s: &State) -> Option<(usize, u64, std::sync::Arc<str>)> {
+    s.frame.items.iter().enumerate().find_map(|(i, it)| match it.target {
+        Target::Ctl(ci, ri, _) => match s.page.cards.get(ci).and_then(|c| c.rows.get(ri)).map(|r| &r.ctl) {
+            Some(Ctl::Editor { token, text, .. }) => Some((i, *token, text.clone())),
+            _ => None,
+        },
+        _ => None,
+    })
+}
+
+/// The editor made, moved or gone with the page: made for a new file (token), moved as the page
+/// scrolls (cut to its scrolled area), gone (its unsaved text kept) when the page has none.
+unsafe fn sync_editor(s: &mut State) {
+    let want = editor_ctl(s);
+    if s.editor.as_ref().is_some_and(|e| want.as_ref().is_none_or(|(_, t, _)| *t != e.token)) {
+        if let Some(e) = s.editor.take() {
+            super::editor::destroy(e);
+            if want.is_some() {
+                // Another file (or the same one reloaded): what was typed in the old one isn't kept.
+                super::editor::forget_draft();
+            }
+        }
+    }
+    let Some((i, token, text)) = want else { return };
+    if s.editor.is_none() {
+        if s.msftedit.is_invalid() {
+            s.msftedit = LoadLibraryW(w!("Msftedit.dll")).unwrap_or_default();
+        }
+        s.editor = super::editor::make(s.hwnd, i, token, &text, s.cfg.scale);
+    }
+    let k = s.cfg.scale;
+    let r = view::on_screen(&s.frame, &s.frame.items[i], s.scroll);
+    let rect = (((r.x + 5.0) * k).round() as i32, ((r.y + 5.0) * k).round() as i32, ((r.w - 10.0) * k).round() as i32, ((r.h - 10.0) * k).round() as i32);
+    let v = s.frame.view;
+    let clip = ((v.x * k).round() as i32, (v.y * k).round() as i32, (v.w * k).round() as i32, (v.h * k).round() as i32);
+    if let Some(e) = s.editor.as_mut() {
+        e.item = i;
+        super::editor::place(e, rect, clip, k);
+    }
 }
 
 struct Actions(isize);
@@ -232,6 +306,7 @@ pub fn open(cfg: Config, mode: Mode, page: Page, nav: &'static str, pos: (i32, i
             frames: 0,
             adapter: Some(accesskit_windows::Adapter::new(accesskit_windows::HWND(hwnd.0), true, Actions(hwnd.0 as isize))),
             edit: None,
+            editor: None,
             msftedit: HMODULE::default(),
         };
         STATE.with(|s| *s.borrow_mut() = Some(state));
@@ -331,6 +406,9 @@ pub fn close() {
     if let Some(mut s) = gone {
         unsafe {
             end_edit(&mut s, Done::Cancel);
+            if let Some(e) = s.editor.take() {
+                super::editor::destroy(e);
+            }
             let _ = DestroyWindow(s.hwnd);
             let _ = DeleteObject(HGDIOBJ(s.bitmap.0));
             let _ = DeleteDC(s.dc);
@@ -364,6 +442,7 @@ unsafe fn region(s: &mut State) {
 }
 
 unsafe fn render(s: &mut State) {
+    sync_editor(s);
     view::paint(&mut s.canvas, &s.frame, &s.cfg.look, s.cfg.scale, s.cfg.rtl, s.scroll, s.hover, s.focus, &mut s.text);
     let tree = view::tree(&s.page, &s.frame, s.cfg.scale, s.scroll, s.focus);
     if let Some(events) = s.adapter.as_mut().and_then(|a| a.update_if_active(|| tree)) {
@@ -394,6 +473,10 @@ unsafe fn act(s: &mut State, i: usize) -> Option<Act> {
             let ctl = s.page.cards.get(ci)?.rows.get(ri)?.ctl.clone();
             if let Ctl::Field { key, value, hint, secret, .. } = ctl {
                 begin_edit(s, i, key, &value, &hint, secret);
+                return None;
+            }
+            if let (Ctl::Editor { .. }, Some(e)) = (&ctl, &s.editor) {
+                let _ = SetFocus(Some(e.hwnd));
                 return None;
             }
             act_of(&ctl, opt)
@@ -535,6 +618,10 @@ unsafe fn set_focus(s: &mut State, i: Option<usize>) {
         s.scroll = view::reveal(&s.frame, i, s.scroll);
     }
     render(s);
+    // Tabbing onto the editor puts the keyboard in it (Esc gives it back).
+    if let Some(e) = s.editor.as_ref().filter(|e| Some(e.item) == i) {
+        let _ = SetFocus(Some(e.hwnd));
+    }
 }
 
 /// A key: Tab moves between controls, arrows within a choice or the sidebar, Space / Enter use it.
@@ -615,6 +702,10 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
             // The quick settings go when the keyboard goes elsewhere (a click away).
             if (wparam.0 & 0xffff) as u32 == WA_INACTIVE && open_mode() == Some(Mode::Quick) {
                 out.push(Act::Close);
+            } else if (wparam.0 & 0xffff) as u32 != WA_INACTIVE && with(|s| s.editor.is_some()).unwrap_or(false) {
+                // Back to the Studio: was the open file changed by something else meanwhile?
+                out.push(Act::Press("studio:check".into()));
+                let _ = DefWindowProcW(hwnd, msg, wparam, lparam);
             } else {
                 return DefWindowProcW(hwnd, msg, wparam, lparam);
             }
@@ -670,6 +761,19 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
             .flatten(),
             );
         }
+        super::editor::WM_EDITOR_SAVE => out.push(Act::Press("studio:save".into())),
+        super::editor::WM_EDITOR_DIRTY => out.push(Act::Set("studio:dirty".into(), serde_json::json!(wparam.0 == 1))),
+        super::editor::WM_EDITOR_FIND => {
+            with(|s| {
+                if let Some(i) = field_item(s, "studio:find") {
+                    if let Target::Ctl(ci, ri, _) = s.frame.items[i].target {
+                        if let Ctl::Field { key, value, hint, secret, .. } = s.page.cards[ci].rows[ri].ctl.clone() {
+                            begin_edit(s, i, key, &value, &hint, secret);
+                        }
+                    }
+                }
+            });
+        }
         WM_MOUSEWHEEL => {
             let delta = ((wparam.0 >> 16) & 0xffff) as i16 as f32;
             with(|s| {
@@ -686,6 +790,9 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
         WM_LBUTTONDOWN => {
             let (x, y) = at();
             let drag = with(|s| {
+                if s.editor.as_ref().is_some_and(|e| GetFocus() == e.hwnd) {
+                    let _ = SetFocus(Some(s.hwnd));
+                }
                 let h = view::hit(&s.frame, s.scroll, x / s.cfg.scale, y / s.cfg.scale);
                 s.pressed = h;
                 // The header (outside any control and above the page) moves the Settings window.

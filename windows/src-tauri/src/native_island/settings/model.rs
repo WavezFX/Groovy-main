@@ -147,6 +147,15 @@ pub enum Ctl {
     /// A QR code (the phone's pairing): its side in modules and each module, row by row (true:
     /// dark). Drawn black on white with its quiet zone, never mirrored; shown, never pressed.
     Qr { side: usize, dark: Vec<bool> },
+    /// The Coding Studio's file editor: the system's RichEdit over this box (win.rs), many lines,
+    /// monospaced, with line numbers beside it. Its text is put in only when `token` changes (a
+    /// file opened or reloaded): typing never round-trips through the page. Ctrl+S, the dirty
+    /// mark and Find come back as `Act::Press("studio:save")`, `Act::Set("studio:dirty")` and
+    /// `Act::Set("studio:find")`. `label` is what a screen reader calls it.
+    Editor { key: String, token: u64, text: std::sync::Arc<str>, label: String },
+    /// A line of a diff (the row's name): -1 removed, 0 context, 1 added, 2 a hunk's header.
+    /// Shown in its colour, never pressed.
+    Diff { kind: i8 },
     None,
 }
 
@@ -909,10 +918,69 @@ fn text_rows(text: &str, max: usize) -> Vec<Row> {
         .collect()
 }
 
-/// The Studio's first native half: the projects, the folder's files, the open file (read),
-/// search in the project and git's views. `f.extra`: {"workspaces": [Workspace], "ws": id,
-/// "dir": "", "entries": [Entry] | {"error"}, "file": {"path", "text" | "error"}, "query",
-/// "hits": [Hit], "git": {"what", "text"}, "message"}.
+/// The Studio's AI: the question (about the open file), the terminal's output if ticked, the
+/// online question first (studio_ai_target's), the answer as it streams, then each proposed file
+/// as a diff with Apply / Reject and each proposed command with Run (main.ts's drawProposals).
+/// `x["ai"]`: {"question", "consent": "the line", "answer", "busy", "proposals": {"files": [{"path",
+/// "added", "removed", "newFile", "tooLarge", "diff": [[kind, line]], "state": "applied" |
+/// "rejected"}], "commands": ["…"]}}.
+fn studio_ai_rows(x: &Value) -> Vec<Row> {
+    let ai = &x["ai"];
+    let mut rows = vec![
+        Row { name: t("Ask about the open file, or ask for a change…"), detail: None, ctl: field("studio:ask", ai["question"].as_str().unwrap_or(""), "Ask about the open file, or ask for a change…") },
+        Row { name: t("Include the terminal output"), detail: None, ctl: Ctl::Toggle { key: "studio:incl".into(), on: x["inclOut"] == true } },
+    ];
+    if let Some(c) = ai["consent"].as_str() {
+        rows.push(Row { name: c.to_string(), detail: None, ctl: button("studio:ask-send", "Send", true) });
+        rows.push(row("Cancel", None, button("studio:ask-cancel", "Cancel", false)));
+    }
+    let answer = ai["answer"].as_str().unwrap_or("");
+    if ai["busy"] == true && answer.is_empty() {
+        rows.push(row("Thinking…", None, Ctl::None));
+    }
+    if !answer.is_empty() {
+        rows.extend(text_rows(answer, 300));
+    }
+    let files = ai["proposals"]["files"].as_array().cloned().unwrap_or_default();
+    let commands = ai["proposals"]["commands"].as_array().cloned().unwrap_or_default();
+    if !files.is_empty() || !commands.is_empty() {
+        rows.push(row("Nothing is changed or run until you click Apply or Run.", None, Ctl::None));
+    }
+    for (i, f) in files.iter().enumerate() {
+        let p = f["path"].as_str().unwrap_or("");
+        let (added, removed) = (f["added"].as_u64().unwrap_or(0), f["removed"].as_u64().unwrap_or(0));
+        let new = if f["newFile"] == true { format!(" ({})", t("new file")) } else { String::new() };
+        let state = f["state"].as_str().unwrap_or("");
+        let (detail, ctl) = match state {
+            "applied" => (Some(t("Applied")), Ctl::None),
+            "rejected" => (Some(t("Rejected")), Ctl::None),
+            _ => (None, button(&format!("studio:apply:{i}"), "Apply", true)),
+        };
+        rows.push(Row { name: format!("{p}{new} +{added} −{removed}"), detail, ctl });
+        if state.is_empty() {
+            rows.push(row(n_("Reject"), None, button(&format!("studio:reject:{i}"), n_("Reject"), false)));
+        }
+        if f["tooLarge"] == true {
+            rows.push(Row { name: format!("+{added} −{removed} ({})", t("too large to show")), detail: None, ctl: Ctl::None });
+        }
+        for l in f["diff"].as_array().into_iter().flatten().take(120) {
+            let s = l[1].as_str().unwrap_or("");
+            let shown = if s.chars().count() > 96 { format!("{}…", s.chars().take(95).collect::<String>()) } else { s.to_string() };
+            rows.push(Row { name: if shown.trim().is_empty() { " ".into() } else { shown }, detail: None, ctl: Ctl::Diff { kind: l[0].as_i64().unwrap_or(0) as i8 } });
+        }
+    }
+    for (i, c) in commands.iter().enumerate() {
+        rows.push(Row { name: c.as_str().unwrap_or("").to_string(), detail: None, ctl: button(&format!("studio:runcmd:{i}"), "Run", false) });
+    }
+    rows
+}
+
+/// The Coding Studio, native: the projects (Open, Open folder…, New project…), the folder's files,
+/// the open file in the editor (Save, Find, History, Delete), the AI, search in the project, the
+/// terminal and git. `f.extra`: {"workspaces": [Workspace], "ws": id, "dir": "", "entries": [Entry]
+/// | {"error"}, "file": {"path", "text" | "error", "token", "dirty", "readOnly", "conflict"},
+/// "find", "findMsg", "ai" (studio_ai_rows), "inclOut", "newName", "query", "hits": [Hit],
+/// "git": {"what", "text"}, "message"}.
 fn coding_studio(f: &Facts) -> Vec<Card> {
     let x = &f.extra;
     let mut cards = vec![];
@@ -930,6 +998,8 @@ fn coding_studio(f: &Facts) -> Vec<Card> {
         rows.push(Row { name: shown, detail: w["path"].as_str().map(String::from), ctl });
     }
     rows.push(row("Open folder…", None, button("studio:add", "Open folder…", false)));
+    // New project…: its name, then the folder it goes in (the web's prompt, then studio_new_project's picker).
+    rows.push(Row { name: t("New project…"), detail: None, ctl: field("studio:newproj", x["newName"].as_str().unwrap_or(""), "Project name") });
     if let Some(m) = x["message"].as_str().filter(|m| !m.is_empty()) {
         rows.push(Row { name: m.to_string(), detail: None, ctl: Ctl::None });
     }
@@ -957,13 +1027,33 @@ fn coding_studio(f: &Facts) -> Vec<Card> {
         rows.push(Row { name: if dir { format!("{name}/") } else { name.to_string() }, detail: None, ctl: Ctl::Button { id, label: t("Open"), primary: false } });
     }
     cards.push(Card { title: Some(t("Files")), rows });
-    // The open file, read.
+    // The open file, in the editor (read-only past studio_ai's limits).
     let file = &x["file"];
-    let mut rows = match (file["path"].as_str(), file["text"].as_str(), file["error"].as_str()) {
-        (Some(p), _, Some(e)) => vec![Row { name: format!("{p} — {e}"), detail: None, ctl: Ctl::None }],
-        (Some(_), Some(text), _) => text_rows(text, 400),
-        _ => vec![row("No file open", None, Ctl::None)],
-    };
+    let path = file["path"].as_str();
+    let mut rows = vec![];
+    if file["conflict"] == true {
+        rows.push(Row { name: t("This file changed on disk since you opened it."), detail: None, ctl: button("studio:reload", n_("Reload"), true) });
+        rows.push(row(n_("Keep mine"), None, button("studio:keep", n_("Keep mine"), false)));
+    }
+    match (path, file["text"].as_str(), file["error"].as_str()) {
+        (Some(p), _, Some(e)) => rows.push(Row { name: format!("{p} — {e}"), detail: None, ctl: Ctl::None }),
+        (Some(_), Some(text), _) if file["readOnly"] == true => {
+            rows.push(row(n_("Too large to edit here (over 1 MB): shown read-only."), None, Ctl::None));
+            rows.extend(text_rows(text, 400));
+        }
+        (Some(p), Some(text), _) => {
+            let dirty = file["dirty"] == true;
+            let label = if dirty { format!("{p}, {}", t("unsaved changes")) } else { p.to_string() };
+            rows.push(Row {
+                name: t("Ctrl+S saves · Ctrl+F finds · F3 finds the next · Esc leaves the editor"),
+                detail: None,
+                ctl: Ctl::Editor { key: "studio".into(), token: file["token"].as_u64().unwrap_or(0), text: std::sync::Arc::from(text), label },
+            });
+            rows.push(row("Save", None, button("studio:save", "Save", dirty)));
+            rows.push(Row { name: t("Find in the file"), detail: x["findMsg"].as_str().map(String::from), ctl: field("studio:find", x["find"].as_str().unwrap_or(""), "Find in the file") });
+        }
+        _ => rows.push(row("No file open", None, Ctl::None)),
+    }
     if file["path"].is_string() {
         // History (with Restore) and Delete, asked first as the web's confirm() asks.
         rows.push(row("History", None, button("studio:history", "History", false)));
@@ -981,7 +1071,13 @@ fn coding_studio(f: &Facts) -> Vec<Card> {
         }
         rows.push(row("Delete", None, button("studio:delete", "Delete", false)));
     }
-    cards.push(Card { title: Some(file["path"].as_str().map_or_else(|| t("Editor"), String::from)), rows });
+    let title = match path {
+        Some(p) if file["dirty"] == true => format!("● {p}"),
+        Some(p) => p.to_string(),
+        None => t("Editor"),
+    };
+    cards.push(Card { title: Some(title), rows });
+    cards.push(Card { title: Some(t("AI")), rows: studio_ai_rows(x) });
     // Search in the project.
     let mut rows = vec![Row { name: t("Search in the project"), detail: None, ctl: field("studio:search", x["query"].as_str().unwrap_or(""), "Search in the project") }];
     if let Some(hits) = x["hits"].as_array() {
@@ -3042,7 +3138,7 @@ pub fn act_of(ctl: &Ctl, pick: Option<usize>) -> Option<Act> {
         }
         Ctl::Button { id, .. } => Some(Act::Press(id.clone())),
         // A field is edited in the window (win.rs), which then sends its Set.
-        Ctl::Field { .. } | Ctl::Meter { .. } | Ctl::Qr { .. } | Ctl::Face { .. } | Ctl::None => None,
+        Ctl::Field { .. } | Ctl::Editor { .. } | Ctl::Diff { .. } | Ctl::Meter { .. } | Ctl::Qr { .. } | Ctl::Face { .. } | Ctl::None => None,
     }
 }
 
@@ -3766,9 +3862,15 @@ mod tests {
             assert!(all.contains(id), "{id}");
         }
         assert!(!all.contains("studio:ws:3"), "the open project has no Open");
-        assert_eq!(p.cards.len(), 6);
-        assert_eq!(p.cards[2].rows.len(), 5, "three lines of the file, History, Delete");
-        assert!(p.cards[2].rows[1].name.starts_with("  println"), "tabs as two spaces");
+        assert_eq!(p.cards.len(), 7);
+        // The editor (its text put in by token), Save, Find, History, Delete; then the AI.
+        assert_eq!(p.cards[2].rows.len(), 5);
+        assert!(matches!(&p.cards[2].rows[0].ctl, Ctl::Editor { text, .. } if text.contains("\tprintln")));
+        assert_eq!(p.cards[2].title.as_deref(), Some("src/main.rs"));
+        for id in ["studio:save", "studio:find", "studio:ask", "studio:incl", "studio:newproj"] {
+            assert!(all.contains(id), "{id}");
+        }
+        assert_eq!(p.cards[3].title.as_deref(), Some("AI"));
         let git = p.cards.iter().find(|c| c.title.as_deref() == Some("Git")).unwrap();
         assert!(git.rows.iter().any(|r| r.name == " M src/main.rs"));
         for id in ["studio:history", "studio:delete", "studio:cmd", "studio:commit-msg", "studio:gitdo:commit", "studio:gitdo:push"] {
@@ -3784,5 +3886,43 @@ mod tests {
         x2["run"]["code"] = json!(0);
         let all = format!("{:?}", page("studio", &defaults(), &f(x2)).unwrap());
         assert!(!all.contains("studio:stop"), "done: no Stop");
+    }
+
+    #[test]
+    fn the_studio_editor_marks_unsaved_changes_a_change_on_disk_and_big_files() {
+        let f = |extra: Value| Facts { extra, ..Facts::default() };
+        let base = json!({ "workspaces": [{ "id": 3, "name": "app", "path": "C:/app", "exists": true }], "ws": 3, "file": { "path": "a.rs", "text": "x", "token": 7, "dirty": true } });
+        let p = page("studio", &defaults(), &f(base.clone())).unwrap();
+        let ed = p.cards.iter().find(|c| c.title.as_deref() == Some("● a.rs")).expect("the unsaved mark in the title");
+        assert!(matches!(&ed.rows[0].ctl, Ctl::Editor { token: 7, label, .. } if label.contains("unsaved")), "the screen reader hears it too");
+        assert!(ed.rows.iter().any(|r| r.ctl == Ctl::Button { id: "studio:save".into(), label: "Save".into(), primary: true }), "Save stands out when there is something to save");
+        let mut x = base.clone();
+        x["file"]["conflict"] = json!(true);
+        let all = format!("{:?}", page("studio", &defaults(), &f(x)).unwrap());
+        assert!(all.contains("studio:reload") && all.contains("studio:keep"));
+        let mut x = base;
+        x["file"] = json!({ "path": "big.log", "text": "a\nb", "readOnly": true });
+        let p = page("studio", &defaults(), &f(x)).unwrap();
+        let all = format!("{p:?}");
+        assert!(!all.contains("Editor {") && all.contains("read-only"), "a big file is shown, not edited");
+    }
+
+    #[test]
+    fn the_studio_ai_shows_its_proposals_as_diffs_with_apply_and_reject() {
+        let f = |extra: Value| Facts { extra, ..Facts::default() };
+        let d = crate::studio_ai::from_edit("a\nb\n", "a\nc\n");
+        let diff: Vec<Value> = crate::studio_ai::shown(&d, 50).into_iter().map(|(k, s)| json!([k, s])).collect();
+        let x = json!({ "workspaces": [{ "id": 3, "name": "app", "path": "C:/app", "exists": true }], "ws": 3,
+            "ai": { "question": "fix", "consent": "This sends your question to Claude, online.", "answer": "Here.",
+                "proposals": { "files": [{ "path": "a.txt", "added": 1, "removed": 1, "diff": diff }, { "path": "n.rs", "newFile": true, "added": 1, "removed": 0, "diff": [], "state": "rejected" }], "commands": ["cargo test"] } } });
+        let p = page("studio", &defaults(), &f(x)).unwrap();
+        let ai = p.cards.iter().find(|c| c.title.as_deref() == Some("AI")).unwrap();
+        let all = format!("{ai:?}");
+        for id in ["studio:ask-send", "studio:ask-cancel", "studio:apply:0", "studio:reject:0", "studio:runcmd:0"] {
+            assert!(all.contains(id), "{id}");
+        }
+        assert!(!all.contains("studio:apply:1") && all.contains("Rejected"), "a rejected one has no Apply");
+        assert!(ai.rows.iter().any(|r| r.name == "+ c" && r.ctl == Ctl::Diff { kind: 1 }) && ai.rows.iter().any(|r| r.name == "− b" && r.ctl == Ctl::Diff { kind: -1 }));
+        assert!(ai.rows.iter().any(|r| r.name.starts_with("n.rs (new file)")));
     }
 }

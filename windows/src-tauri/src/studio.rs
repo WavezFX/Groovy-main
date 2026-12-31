@@ -655,20 +655,31 @@ pub async fn studio_add_workspace(app: AppHandle) -> Result<Option<Workspace>, S
 /// A new, empty project folder `name` inside a folder the user picks.
 #[tauri::command]
 pub async fn studio_new_project(app: AppHandle, name: String) -> Result<Option<Workspace>, String> {
+    let name = project_name(&name)?;
+    let Some(parent) = pick_folder(&app, crate::i18n::t("Where should the project go?")).await? else { return Ok(None) };
+    new_project_in(&parent, &name).map(Some)
+}
+
+/// A project's name as a folder's: letters, numbers, - _ space and dots, 60 at most.
+pub fn project_name(name: &str) -> Result<String, String> {
     let name: String = name.trim().chars().filter(|c| c.is_alphanumeric() || matches!(c, '-' | '_' | ' ' | '.')).take(60).collect();
     let name = name.trim_matches('.').trim().to_string();
     if name.is_empty() {
         return Err("Give the project a name (letters, numbers, - and _).".into());
     }
-    let Some(parent) = pick_folder(&app, crate::i18n::t("Where should the project go?")).await? else { return Ok(None) };
-    let dir = parent.join(&name);
+    Ok(name)
+}
+
+/// The new project's folder made in `parent` and added as a workspace (the web's and the native page's).
+pub fn new_project_in(parent: &Path, name: &str) -> Result<Workspace, String> {
+    let dir = parent.join(name);
     if dir.exists() {
         return Err(format!("{} already exists.", dir.display()));
     }
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let w = add_workspace(&*db::conn()?, &dir)?;
     crate::tools::audit(&*db::conn()?, "studio", &serde_json::json!({ "workspace": w.path }), "project created");
-    Ok(Some(w))
+    Ok(w)
 }
 
 #[tauri::command]
@@ -693,15 +704,28 @@ pub fn studio_read(ws: i64, path: String) -> Result<FileText, String> {
 #[tauri::command]
 pub fn studio_write(window: tauri::Window, ws: i64, path: String, text: String, reason: Option<String>) -> Result<(), String> {
     studio_only(window.label())?;
-    if text.len() > 8 * 1024 * 1024 {
+    save_checked(ws, &path, &text, &reason.unwrap_or_else(|| "save".into()))
+}
+
+/// A save from an editor (the web's, the native page's) or an applied proposal: the size
+/// limit, the file's history, the write, the audit line.
+pub fn save_checked(ws: i64, path: &str, text: &str, reason: &str) -> Result<(), String> {
+    if text.len() > crate::studio_ai::SAVE_MAX_BYTES {
         return Err("That file is too large to save from the editor.".into());
     }
     let conn = db::conn()?;
     let root = root_of(&conn, ws)?;
-    let reason = reason.unwrap_or_else(|| "save".into());
-    write_text(&conn, ws, &root, &path, &text, &reason)?;
-    crate::tools::audit(&conn, "studio", &serde_json::json!({ "file": path }), &reason);
+    write_text(&conn, ws, &root, path, text, reason)?;
+    crate::tools::audit(&conn, "studio", &serde_json::json!({ "file": path }), reason);
     Ok(())
+}
+
+/// The file's modification time (ns) and size, to see it changed outside the editor.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn stamp(root: &Path, rel: &str) -> Option<(u128, u64)> {
+    let m = std::fs::metadata(resolve_in(root, rel).ok()?).ok()?;
+    let t = m.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_nanos();
+    Some((t, m.len()))
 }
 
 #[tauri::command]
@@ -854,7 +878,19 @@ pub async fn studio_ask(
     consent: bool,
 ) -> Result<String, String> {
     let settings = shared.settings.lock().unwrap().clone();
-    let (provider, local) = crate::chat::target(&settings);
+    let sink = app.clone();
+    ask(&app, &settings, ws, &question, &files, output.as_deref().unwrap_or(""), consent, move |so_far: &str| {
+        let _ = sink.emit_to("studio", "studio-delta", so_far);
+    })
+    .await
+}
+
+/// The AI's answer about files of the workspace (the web page's and the native one's):
+/// online only with `consent` (the page asked first), the files read here, audited, the
+/// answer streamed into `delta` as it grows.
+#[allow(clippy::too_many_arguments)]
+pub async fn ask(app: &AppHandle, settings: &crate::settings::Settings, ws: i64, question: &str, files: &[String], output: &str, consent: bool, delta: impl Fn(&str) + Send) -> Result<String, String> {
+    let (provider, local) = crate::chat::target(settings);
     if !local && !consent {
         return Err(format!("Sending code to {provider} needs your OK first."));
     }
@@ -874,12 +910,8 @@ pub async fn studio_ask(
         }
         v
     };
-    let prompt = build_prompt(&question, &contents, output.as_deref().unwrap_or(""));
-    let sink = app.clone();
-    crate::chat::complete(&app, &settings, SYSTEM, prompt, move |so_far| {
-        let _ = sink.emit_to("studio", "studio-delta", so_far);
-    })
-    .await
+    let prompt = build_prompt(question, &contents, output);
+    crate::chat::complete(app, settings, SYSTEM, prompt, move |so_far: String| delta(&so_far)).await
 }
 
 #[tauri::command]
