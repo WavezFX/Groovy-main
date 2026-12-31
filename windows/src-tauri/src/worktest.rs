@@ -479,10 +479,10 @@ fn wait_for_unload() -> Result<String, String> {
 // With GROOVY_REAL_USE=<seconds> (and GROOVY_SMOKE_VIEW=music: music plays,
 // the compact island dances, a new track and cover every 20 s), while
 // scripts/real-use-test.ps1 keeps Settings open in front on System: every
-// 30 s the log gets each WebView2 process (kind, private working set, private
-// bytes, the pages it renders), the browser process of each window and each
-// page's JS heap and DOM counters. At the end "Free memory now" runs, and the
-// same report follows it.
+// 30 s the log gets the total by process; at the end the browser process of
+// each window and each page's JS heap and DOM counters, then "Free memory
+// now" runs and the same follows it (the script reads every process's role,
+// working set and private bytes itself).
 
 /// How often the real-use test reports.
 const REAL_USE_EVERY: Duration = Duration::from_secs(30);
@@ -493,11 +493,12 @@ fn start_real_use(app: &AppHandle, length: Duration) {
         let started = Instant::now();
         while started.elapsed() < length {
             std::thread::sleep(REAL_USE_EVERY.min(length.saturating_sub(started.elapsed())).max(Duration::from_secs(1)));
-            let when = format!("t={}s", started.elapsed().as_secs());
             let (mb, parts) = total_now();
-            crate::log::line(format!("real use: {when}: {mb:.1} MB ({})", split(&parts)));
-            crate::resources::webview::report(&app, &when);
+            crate::log::line(format!("real use: t={}s: {mb:.1} MB ({})", started.elapsed().as_secs(), split(&parts)));
         }
+        // What the pages hold, before and after "Free memory now".
+        crate::resources::webview::report(&app, "before Free memory now");
+        std::thread::sleep(Duration::from_secs(3));
         let (before, after) = crate::resources::webview::collect_all_and_trim(&app, "real use: Free memory now");
         crate::log::line(format!("real use: Free memory now: {before:.1} → {after:.1} MB"));
         std::thread::sleep(Duration::from_secs(10));
