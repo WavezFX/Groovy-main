@@ -47,7 +47,8 @@ pub fn requested(app: &AppHandle) -> bool {
 }
 
 fn wanted(setting: bool, mut args: impl Iterator<Item = String>) -> bool {
-    cfg!(windows) && (setting || args.any(|a| a == FLAG))
+    // The Studio edition has no web UI of its own: its island is always the native one.
+    cfg!(windows) && (setting || cfg!(feature = "studio") || args.any(|a| a == FLAG))
 }
 
 /// The native pill stands in for the island (it started).

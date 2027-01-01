@@ -1,0 +1,15 @@
+{
+ "id": "groovy-thumbnail",
+ "name": "Groovy thumbnail (text and shapes)",
+ "jobs": ["image"],
+ "runs": "local",
+ "cost": 0,
+ "quality": { "image": 3 },
+ "speed": 3,
+ "needs": { "tool": "groovy-motion" },
+ "licence_ok": true,
+ "aspect_ratios": ["16:9", "9:16", "1:1"],
+ "made_by": "made on your PC",
+ "engine": "One still frame of Groovy's Rust motion renderer (text, shapes, your own photo).",
+ "note": "Free."
+}

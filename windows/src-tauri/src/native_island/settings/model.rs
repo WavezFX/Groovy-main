@@ -70,6 +70,28 @@ pub const SECTIONS: &[NavSection] = &[
     },
 ];
 
+/// Groovy Studio Edition (Beta): its own section, last in the sidebar (no web pages).
+#[cfg(feature = "studio")]
+pub const STUDIO: NavSection = NavSection {
+    title: crate::creator::page::SECTION,
+    pages: &[p("creator", crate::creator::page::CREATOR.0, crate::creator::page::CREATOR.1), p("skillslib", crate::creator::page::LIBRARY.0, crate::creator::page::LIBRARY.1)],
+};
+
+/// The sidebar's sections: SECTIONS, and Studio's in the Studio edition.
+pub fn sections() -> impl Iterator<Item = &'static NavSection> {
+    let studio: &'static [NavSection] = {
+        #[cfg(feature = "studio")]
+        {
+            std::slice::from_ref(&STUDIO)
+        }
+        #[cfg(not(feature = "studio"))]
+        {
+            &[]
+        }
+    };
+    SECTIONS.iter().chain(studio.iter())
+}
+
 /// Pages reached from another page (hub/nav.ts's HIDDEN) that are native here.
 pub const HIDDEN: &[NavPage] = &[
     p("sounds", n_("Sounds"), n_("The little sounds the island makes.")),
@@ -101,12 +123,12 @@ pub const HIDDEN: &[NavPage] = &[
 pub const NATIVE: &[&str] = &["island", "general", "sounds", "about", "quick", "shortcuts", "speechsetup", "clipboard", "spotify", "music", "mailcard", "discord", "creative", "overview", "recap", "speaking", "listening", "brains", "permissions", "skills", "memory", "system", "reminders", "browser", "accounts", "wardrobe", "dictation", "snippets", "styles", "notes", "insights", "studio"];
 
 pub fn is_native(page: &str) -> bool {
-    NATIVE.contains(&page)
+    NATIVE.contains(&page) || (cfg!(feature = "studio") && matches!(page, "creator" | "skillslib"))
 }
 
 /// Every sidebar page, in order.
 pub fn nav_pages() -> impl Iterator<Item = &'static NavPage> {
-    SECTIONS.iter().flat_map(|s| s.pages.iter())
+    sections().flat_map(|s| s.pages.iter())
 }
 
 pub fn page_def(id: &str) -> Option<&'static NavPage> {
@@ -296,6 +318,10 @@ pub fn page(id: &str, s: &Value, f: &Facts) -> Option<Page> {
         "overview" => super::cards::overview(&f.extra),
         "recap" => super::cards::recap(&f.extra),
         "speechsetup" => speech_setup(s, f),
+        #[cfg(feature = "studio")]
+        "creator" => crate::creator::page::creator(&f.extra, crate::creator::current_plan().as_ref(), crate::creator::resources()),
+        #[cfg(feature = "studio")]
+        "skillslib" => crate::creator::page::library(&f.extra, crate::creator::catalogue::get()),
         _ => return None,
     };
     Some(Page { id: def.id, title: t(def.title), subtitle: t(def.subtitle), cards })
@@ -3209,11 +3235,12 @@ mod tests {
 
     #[test]
     fn the_sidebar_is_the_web_one() {
-        // hub/nav.ts: 15 pages in 7 groups besides Home, in this order.
-        let ids: Vec<_> = nav_pages().map(|p| p.id).collect();
+        // hub/nav.ts: 15 pages in 7 groups besides Home, in this order (the Studio edition's section comes after them).
+        let web_pages = || nav_pages().filter(|p| !matches!(p.id, "creator" | "skillslib"));
+        let ids: Vec<_> = web_pages().map(|p| p.id).collect();
         assert_eq!(ids, ["wardrobe", "brains", "memory", "skills", "speaking", "listening", "dictation", "island", "accounts", "reminders", "browser", "permissions", "general", "system"]);
         let web = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../src/hub/nav.ts")).unwrap();
-        for p in nav_pages().chain(HIDDEN.iter().filter(|p| !["quick", "shortcuts", "clipboard", "spotify", "mailcard", "discord", "creative", "overview", "recap", "studio"].contains(&p.id))) {
+        for p in web_pages().chain(HIDDEN.iter().filter(|p| !["quick", "shortcuts", "clipboard", "spotify", "mailcard", "discord", "creative", "overview", "recap", "studio"].contains(&p.id))) {
             assert!(web.contains(&format!("p(\"{}\"", p.id)) || web.contains(&format!("{{ id: \"{}\"", p.id)), "{} is a web page", p.id);
             assert!(web.contains(&format!("N_(\"{}\")", p.title)), "{}'s title is the web's", p.id);
         }
@@ -3221,6 +3248,14 @@ mod tests {
         assert_eq!(sidebar_of("about"), "general");
         assert_eq!(sidebar_of("brains"), "brains");
         assert_eq!(sidebar_of("notes"), "dictation");
+        // Studio: its own section last, its two pages native; none of it in the standard edition.
+        let last: Vec<_> = nav_pages().map(|p| p.id).skip(ids.len()).collect();
+        if cfg!(feature = "studio") {
+            assert_eq!(last, ["creator", "skillslib"]);
+            assert!(is_native("creator") && is_native("skillslib"));
+        } else {
+            assert!(last.is_empty() && !is_native("creator") && page_def("creator").is_none());
+        }
     }
 
     #[test]

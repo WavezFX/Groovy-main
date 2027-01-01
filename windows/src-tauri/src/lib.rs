@@ -75,6 +75,9 @@ mod spotify;
 mod squircle;
 mod pill_place;
 mod studio;
+// Groovy Studio Edition (Beta) only (cargo feature `studio`): the Creator Studio.
+#[cfg(feature = "studio")]
+mod creator;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod studio_ai;
 mod system;
@@ -1695,6 +1698,12 @@ pub fn run() {
             match shortcuts::from_args(&argv) {
                 Some(action) => shortcuts::dispatch(app, action),
                 // `groovy --settings [page]`: opens the Control Centre (and its open/close test).
+                // Studio: `groovy --plan "<request>"`, the Creator page with that request planned.
+                #[cfg(all(windows, feature = "studio"))]
+                None if argv.iter().any(|a| a == "--plan") => {
+                    let request = argv.iter().skip_while(|a| *a != "--plan").nth(1).cloned().unwrap_or_default();
+                    creator::ui::plan_from_args(app, request);
+                }
                 None if argv.iter().any(|a| a == "--settings") => {
                     let page = argv.iter().skip_while(|a| *a != "--settings").nth(1).filter(|p| !p.starts_with('-')).cloned();
                     show_hub(app, page.as_deref());

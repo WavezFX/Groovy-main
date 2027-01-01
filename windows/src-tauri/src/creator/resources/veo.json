@@ -1,0 +1,14 @@
+{
+ "id": "veo",
+ "name": "Veo (your key)",
+ "jobs": ["video_clip"],
+ "runs": "cloud",
+ "cost": 0.12,
+ "quality": { "video_clip": 5 },
+ "speed": 20,
+ "needs": { "key": "google-api-key" },
+ "licence_ok": true,
+ "max_length": 8,
+ "aspect_ratios": ["16:9", "9:16"],
+ "note": "Estimate per second of video (Veo fast); only with the user's own key, under the monthly cap."
+}

@@ -1,0 +1,13 @@
+{
+ "id": "windows-voice",
+ "name": "Windows voice",
+ "jobs": ["voiceover"],
+ "runs": "local",
+ "cost": 0,
+ "quality": { "voiceover": 2 },
+ "speed": 0.2,
+ "needs": { "tool": "windows-voice" },
+ "licence_ok": true,
+ "made_by": "spoken on your PC",
+ "note": "Free: the voices Windows comes with."
+}

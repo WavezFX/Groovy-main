@@ -1,0 +1,13 @@
+{
+ "id": "ffmpeg-local",
+ "name": "Quick edit (ffmpeg)",
+ "jobs": ["edit"],
+ "runs": "local",
+ "cost": 0,
+ "quality": { "edit": 3 },
+ "speed": 0.2,
+ "needs": { "tool": "ffmpeg" },
+ "licence_ok": true,
+ "made_by": "edited on your PC",
+ "note": "Free: trim, cut, join, resize, captions from Groovy's own speech-to-text, loudness, LUTs, speed (ffmpeg, LGPL build, downloaded on first use)."
+}

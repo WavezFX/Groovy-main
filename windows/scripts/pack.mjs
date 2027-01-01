@@ -12,6 +12,12 @@ const outDir = join(root, "release");
 
 const { version } = JSON.parse(readFileSync(join(root, "src-tauri", "tauri.conf.json"), "utf8"));
 
+// GROOVY_EDITION=studio (`npm run pack:studio`, built with the cargo feature `studio`):
+// Groovy Studio Edition (Beta)'s installers, under their own names. Unset: the
+// standard edition's names, exactly as before.
+const studio = process.env.GROOVY_EDITION === "studio" || process.argv.includes("--studio");
+const winName = (kind, ext) => (studio ? [`Groovy-Studio-Beta-${version}-Windows-${kind}${ext}`, `Groovy-Studio-Beta-Windows-${kind}${ext}`] : null);
+
 // What each platform ships: where Tauri puts it, how to recognise it, and the
 // names it is published under (the rolling name, when there is one, always
 // points at the latest release).
@@ -22,12 +28,12 @@ const PACKAGES = {
     {
       dir: "nsis",
       suffix: "-setup.exe",
-      names: [`Groovy-AI-${version}-Windows-Setup.exe`, "Groovy-AI-Windows-Setup.exe"],
+      names: winName("Setup", ".exe") ?? [`Groovy-AI-${version}-Windows-Setup.exe`, "Groovy-AI-Windows-Setup.exe"],
     },
     {
       dir: "msi",
       suffix: ".msi",
-      names: [`Groovy-AI-${version}-Windows.msi`, "Groovy-AI-Windows.msi"],
+      names: winName("MSI", ".msi") ?? [`Groovy-AI-${version}-Windows.msi`, "Groovy-AI-Windows.msi"],
     },
   ],
   linux: [

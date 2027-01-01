@@ -13,7 +13,8 @@
     "tauri": "tauri",
     "predev": "node scripts/split-i18n.mjs && cargo build --release -p groovy-hook",
     "prebuild": "node scripts/split-i18n.mjs && cargo build --release -p groovy-hook",
-    "pack": "tauri build && node scripts/pack.mjs"
+    "pack": "tauri build && node scripts/pack.mjs",
+    "pack:studio": "tauri build --features studio && node scripts/pack.mjs --studio"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2",

@@ -18,7 +18,7 @@ run-name: "${{ github.event_name == 'schedule' && 'Nightly build' || github.even
 
 on:
   push:
-    branches: [main, 'groovy-ai-*', fable-plan]
+    branches: [main, 'groovy-ai-*', fable-plan, studio-edition-beta]
     paths:
       - 'windows/**'
       - '.github/workflows/windows-build.yml'
@@ -622,7 +622,8 @@ jobs:
           if ($job -ne "completed success") { throw "the rust-tests job isn't green ($job)" }
 
       - name: Publish to "Groovy latest build"
-        if: success() && github.ref_name != 'fable-plan'
+        # Nor does the Studio beta branch's: the owner's download stays the standard edition's main line.
+        if: success() && github.ref_name != 'fable-plan' && github.ref_name != 'studio-edition-beta'
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -836,3 +837,100 @@ jobs:
             ~/.cargo/git/db
             windows/target
           key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
+
+  # Groovy Studio Edition (Beta) (editions/studio/STUDIO_EDITION_BETA.md): the
+  # same app built with the cargo feature `studio`, on its own runner beside the
+  # two jobs above, which build and test the standard edition exactly as before
+  # (none of this job's steps are theirs, and its numbers are never a gate).
+  # Its installers are Groovy-Studio-Beta-Windows-Setup / Portable / MSI, a
+  # workflow artifact only: nothing here is published.
+  studio:
+    name: studio
+    needs: gate
+    if: needs.gate.outputs.build == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    concurrency:
+      group: windows-studio-${{ github.ref }}
+      cancel-in-progress: true
+    defaults:
+      run:
+        working-directory: windows
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.gate.outputs.ref }}
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      # Restored only: the rust-tests job saves it.
+      - name: Restore the cargo cache
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            windows/target
+          key: windows-build-cargo-v3-${{ hashFiles('windows/Cargo.lock', 'windows/Cargo.toml', 'windows/src-tauri/Cargo.toml', 'windows/hook/Cargo.toml', 'windows/vendor/sherpa-onnx-sys/Cargo.toml') }}
+          restore-keys: |
+            windows-build-cargo-v3-${{ hashFiles('windows/Cargo.lock') }}-
+            windows-build-cargo-v3-
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Build and pack the Studio installers
+        id: pack
+        shell: pwsh
+        env:
+          GROOVY_EDITION: studio
+        run: |
+          cargo build --release -p groovy-hook
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm run pack:studio
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $v = (Get-Content src-tauri/tauri.conf.json | ConvertFrom-Json).version
+          "version=$v" >> $env:GITHUB_OUTPUT
+          New-Item -ItemType Directory -Force studio | Out-Null
+          Copy-Item target/release/groovy.exe, target/release/groovy-hook.exe, ../LICENSE, ../NOTICE, THIRD_PARTY_NOTICES.md, docs/licenses/MODELS.md studio/
+          Get-ChildItem release -File | Where-Object { $_.Name -like "Groovy-Studio-Beta-*" } | Copy-Item -Destination studio
+          Compress-Archive -Force -Path studio/groovy.exe, studio/groovy-hook.exe, studio/LICENSE, studio/NOTICE, studio/THIRD_PARTY_NOTICES.md, studio/MODELS.md -DestinationPath "studio/Groovy-Studio-Beta-$v-Windows-Portable.zip"
+          Copy-Item "studio/Groovy-Studio-Beta-$v-Windows-Portable.zip" "studio/Groovy-Studio-Beta-Windows-Portable.zip"
+          # Installer sizes beside the standard edition's names (report only).
+          Get-ChildItem studio -File | Format-Table Name, Length
+
+      - name: Upload the Studio installers
+        uses: actions/upload-artifact@v7
+        with:
+          name: groovy-studio-beta-installers
+          path: |
+            windows/studio/Groovy-Studio-Beta-*
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: "Studio: idle MB, the Creator page, a plan card, the Skills library, Arabic (report only)"
+        continue-on-error: true
+        shell: pwsh
+        run: ./scripts/studio-test.ps1 -Exe studio/groovy.exe -OutDir studio-shots
+
+      - name: Upload the Studio screenshots
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: studio-shots
+          path: windows/studio-shots/
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: "Studio: the Creator Studio's Rust tests on Windows"
+        shell: pwsh
+        run: |
+          cargo test -p groovy --lib --features studio creator 2>&1 | Tee-Object -FilePath studio-tests.txt
+          exit $LASTEXITCODE

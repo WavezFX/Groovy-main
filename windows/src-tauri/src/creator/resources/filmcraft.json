@@ -1,0 +1,13 @@
+{
+ "id": "filmcraft",
+ "name": "FilmCraft (ArtCraft)",
+ "jobs": ["edit"],
+ "runs": "local",
+ "cost": 0,
+ "quality": { "edit": 4 },
+ "speed": 0.5,
+ "needs": { "tool": "filmcraft" },
+ "licence_ok": true,
+ "made_by": "edited in FilmCraft",
+ "note": "Free, when installed: driven through filmcraft-cli's MCP server as a separate program; Groovy confines the folders it may touch."
+}

@@ -145,6 +145,11 @@ fn lookup_in(lang: &str, key: &str) -> Option<&'static Value> {
     if lang == "en" {
         return None;
     }
+    // Studio's own words, only in the Studio edition (src/creator/strings.json).
+    #[cfg(feature = "studio")]
+    if let Some(v) = crate::creator::i18n::table().get(key).and_then(|m| m.get(lang)) {
+        return Some(v);
+    }
     table().get(key)?.get(lang)
 }
 

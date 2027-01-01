@@ -1,0 +1,13 @@
+{
+ "id": "kokoro",
+ "name": "Kokoro voice",
+ "jobs": ["voiceover"],
+ "runs": "local",
+ "cost": 0,
+ "quality": { "voiceover": 3 },
+ "speed": 0.3,
+ "needs": { "tool": "kokoro" },
+ "licence_ok": true,
+ "made_by": "spoken on your PC",
+ "note": "Free: Groovy's optional offline voice (Apache-2.0), once downloaded in Settings → Speaking."
+}

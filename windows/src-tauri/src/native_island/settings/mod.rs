@@ -28,6 +28,8 @@ pub use cards_os::set as card_on;
 
 #[cfg(windows)]
 pub use os::{open, quick};
+#[cfg(all(windows, feature = "studio"))]
+pub(crate) use os::redraw_if;
 #[cfg(all(windows, feature = "ci"))]
 pub use os::ci_demo;
 
@@ -73,6 +75,8 @@ mod os {
             x = serde_json::json!({});
         }
         match id {
+            #[cfg(feature = "studio")]
+            "creator" | "skillslib" => x = crate::creator::ui::extra(app, id),
             "reminders" => {
                 let now = crate::db::now();
                 let lt = crate::platform::local_time();
@@ -223,7 +227,7 @@ mod os {
 
     /// The newer pages' controls (task:…, agent:…, phone:…); false: not one of theirs.
     /// Draws the page again from a thread's result (main thread), if it's still `page`.
-    pub(super) fn redraw_if(app: &AppHandle, page: &'static str) {
+    pub(crate) fn redraw_if(app: &AppHandle, page: &'static str) {
         let a = app.clone();
         let _ = app.run_on_main_thread(move || {
             if win::page_id() == Some(page) {
@@ -2080,6 +2084,10 @@ mod os {
         }
         if matches!(&act, Act::Close | Act::Go(_)) || matches!(&act, Act::Press(p) if p.starts_with("page:") || p.starts_with("web:")) {
             leave(app, win::page_id());
+        }
+        #[cfg(feature = "studio")]
+        if crate::creator::ui::act(app, &act) {
+            return;
         }
         if super::cards_os::act(app, &act) || extra_act(app, &act) || hop_act(app, &act) {
             return;

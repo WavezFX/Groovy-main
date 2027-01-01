@@ -1,0 +1,14 @@
+{
+ "id": "kling",
+ "name": "Kling (your key)",
+ "jobs": ["video_clip"],
+ "runs": "cloud",
+ "cost": 0.05,
+ "quality": { "video_clip": 4 },
+ "speed": 25,
+ "needs": { "key": "kling-api-key" },
+ "licence_ok": true,
+ "max_length": 10,
+ "aspect_ratios": ["16:9", "9:16", "1:1"],
+ "note": "Estimate per second of video; only with the user's own key, under the monthly cap."
+}

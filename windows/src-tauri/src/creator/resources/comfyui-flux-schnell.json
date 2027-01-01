@@ -1,0 +1,14 @@
+{
+ "id": "comfyui-flux-schnell",
+ "name": "FLUX.1 [schnell] in ComfyUI",
+ "jobs": ["image"],
+ "runs": "local",
+ "cost": 0,
+ "quality": { "image": 4 },
+ "speed": 20,
+ "needs": { "tool": "comfyui", "vram_gb": 8 },
+ "licence_ok": true,
+ "aspect_ratios": ["16:9", "9:16", "1:1"],
+ "made_by": "made on your PC",
+ "note": "Free. FLUX.1 [schnell] is Apache-2.0. ComfyUI is the user's own install, reached over its HTTP API, never bundled."
+}

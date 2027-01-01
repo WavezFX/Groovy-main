@@ -8,7 +8,7 @@
 
 use accesskit::{Action, Node, NodeId, Rect as AkRect, Role, Toggled, TreeId, TreeInfo, TreeUpdate};
 
-use super::model::{nav_pages, Ctl, Page, SECTIONS};
+use super::model::{nav_pages, Ctl, Page};
 use crate::i18n::t;
 use crate::native_island::draw::{Canvas, Rect, Rgba};
 use crate::native_island::home::paint::{Font, Look, Text};
@@ -17,6 +17,8 @@ use crate::native_island::sheet::view::wrap;
 /// The Settings window, logical px.
 pub const W: f32 = 860.0;
 pub const H: f32 = 600.0;
+/// A sidebar page's height: the Studio edition's extra section fits in the same window.
+const NAV_STEP: f32 = if cfg!(feature = "studio") { 24.0 } else { 26.0 };
 /// The quick settings' width (a sheet's).
 pub const QW: f32 = 340.0;
 pub const R_PANEL: f32 = 22.0;
@@ -165,16 +167,16 @@ pub fn layout(mode: Mode, page: &Page, nav: &str, text: &mut dyn Text, k: f32, r
         f.cards.push((Rect { x: PAD, y: PAD, w: SIDEBAR_W, h: H - 2.0 * PAD }, false));
         let mut y = PAD + 12.0;
         let mut n = 0;
-        for s in SECTIONS {
+        for s in super::model::sections() {
             f.words.push(Words { s: t(s.title).to_uppercase(), font: Font::Label, r: Rect { x: PAD + 14.0, y, w: SIDEBAR_W - 28.0, h: 16.0 }, ink: Ink::Fg4, scroll: false, centre: false });
             y += 16.0;
             for p in s.pages {
-                let r = Rect { x: PAD + 6.0, y, w: SIDEBAR_W - 12.0, h: 25.0 };
+                let r = Rect { x: PAD + 6.0, y, w: SIDEBAR_W - 12.0, h: NAV_STEP - 1.0 };
                 let on = p.id == nav;
                 let j = push(&mut f, Item { target: Target::Nav(n), r, rad: 12.0, fill: on.then_some(Fill::ChipOn), scroll: false, label: t(p.title) });
                 stops.push(j);
                 f.words.push(Words { s: t(p.title), font: Font::Title, r: Rect { x: r.x + 10.0, y: r.y + 5.0, w: r.w - 20.0, h: 16.0 }, ink: if on { Ink::Fg1 } else { Ink::Fg3 }, scroll: false, centre: false });
-                y += 26.0;
+                y += NAV_STEP;
                 n += 1;
             }
             y += 6.0;
@@ -750,7 +752,8 @@ mod tests {
 
     #[test]
     fn everything_fits_the_window_and_nothing_overlaps() {
-        for id in model::NATIVE.iter().chain(&["dictation"]) {
+        let studio: &[&str] = if cfg!(feature = "studio") { &["creator", "skillslib"] } else { &[] };
+        for id in model::NATIVE.iter().chain(&["dictation"]).chain(studio) {
             let mode = if *id == "quick" { Mode::Quick } else { Mode::Full };
             for rtl in [false, true] {
                 let p = page(id);

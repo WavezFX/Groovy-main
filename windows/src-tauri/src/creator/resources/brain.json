@@ -1,0 +1,13 @@
+{
+ "id": "brain",
+ "name": "Groovy's brain",
+ "jobs": ["text"],
+ "runs": "local",
+ "cost": 0,
+ "quality": { "text": 4 },
+ "speed": 8,
+ "needs": { "brain": true },
+ "licence_ok": true,
+ "made_by": "written by your brain",
+ "note": "Through the Brain interface and its switching: subscriptions and local brains cost nothing here; a key's price per 1k tokens is added as an estimate."
+}

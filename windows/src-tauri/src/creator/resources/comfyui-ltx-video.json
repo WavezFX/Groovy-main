@@ -1,0 +1,15 @@
+{
+ "id": "comfyui-ltx-video",
+ "name": "LTX-Video in ComfyUI",
+ "jobs": ["video_clip"],
+ "runs": "local",
+ "cost": 0,
+ "quality": { "video_clip": 3 },
+ "speed": 30,
+ "needs": { "tool": "comfyui", "vram_gb": 12 },
+ "licence_ok": true,
+ "max_length": 10,
+ "aspect_ratios": ["16:9", "9:16", "1:1"],
+ "made_by": "made on your PC",
+ "note": "Free. Check the LTX-Video model licence for commercial use before relying on it (the OpenRAIL-M terms allow it with use limits)."
+}

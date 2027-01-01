@@ -10,7 +10,7 @@ name: Check
 
 on:
   push:
-    branches: [main, 'groovy-ai-*', fable-plan]
+    branches: [main, 'groovy-ai-*', fable-plan, studio-edition-beta]
     paths:
       - 'windows/**'
       - '.github/workflows/check.yml'
@@ -109,6 +109,9 @@ jobs:
         run: cargo check -p groovy --all-targets --features ci
 
       # Dead code and unused items fail; clippy's style lints are not enforced.
+      - name: cargo check with the Studio edition (studio feature)
+        run: cargo check -p groovy --all-targets --features studio
+
       - name: cargo clippy (dead code and unused items)
         run: cargo clippy --workspace --all-targets -- -A clippy::all -D dead_code -D unused
 
@@ -117,6 +120,9 @@ jobs:
 
       - name: cargo test
         run: cargo test --workspace
+
+      - name: cargo test, the Studio edition's Creator Studio (studio feature)
+        run: cargo test -p groovy --lib --features studio creator
 
   # Dependencies with a known advisory, and secrets in the commits, fail the push
   # (high and critical for npm; every Rust advisory with a fix except the ones

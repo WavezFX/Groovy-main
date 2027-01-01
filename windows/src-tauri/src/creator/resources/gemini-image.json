@@ -1,0 +1,13 @@
+{
+ "id": "gemini-image",
+ "name": "Gemini image (your key)",
+ "jobs": ["image"],
+ "runs": "cloud",
+ "cost": 0.03,
+ "quality": { "image": 4 },
+ "speed": 8,
+ "needs": { "key": "google-api-key" },
+ "licence_ok": true,
+ "aspect_ratios": ["16:9", "9:16", "1:1"],
+ "note": "Estimate, about $0.039 a picture (Google's price list, Jan 2027); the provider's reported cost is logged when it gives one."
+}

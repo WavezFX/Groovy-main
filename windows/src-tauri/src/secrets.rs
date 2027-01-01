@@ -32,8 +32,11 @@ pub const KNOWN_KEYS: &[&str] = &[
     "fish-audio-api-key",
 ];
 
+/// The Studio edition's own keys (the user's own, for paid generation under their cap).
+const STUDIO_KEYS: &[&str] = &["kling-api-key"];
+
 fn entry(key: &str) -> Option<Entry> {
-    if !KNOWN_KEYS.contains(&key) {
+    if !KNOWN_KEYS.contains(&key) && !(cfg!(feature = "studio") && STUDIO_KEYS.contains(&key)) {
         return None;
     }
     Entry::new(SERVICE, key).ok()

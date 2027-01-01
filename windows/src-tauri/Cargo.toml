@@ -25,6 +25,11 @@ worktest = []
 # `tauri build --no-bundle --features ci` for the corner, frame-time,
 # realistic-idle and peak steps.
 ci = ["worktest"]
+# Groovy Studio Edition (Beta), the paid creator edition (editions/studio/):
+# the Creator Studio's planner, its native pages and the Skills library
+# (src/creator/). Off by default: the standard edition's build, installers and
+# behaviour are unchanged. `npm run pack:studio` and CI's studio job build it.
+studio = []
 
 [dependencies]
 tauri = { version = "2", features = ["tray-icon"] }

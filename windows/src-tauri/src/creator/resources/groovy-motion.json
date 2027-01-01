@@ -1,0 +1,16 @@
+{
+ "id": "groovy-motion",
+ "name": "Groovy motion",
+ "jobs": ["motion"],
+ "runs": "local",
+ "cost": 0,
+ "quality": { "motion": 3 },
+ "speed": 4,
+ "needs": { "tool": "groovy-motion", "brain": true },
+ "licence_ok": true,
+ "max_length": 180,
+ "aspect_ratios": ["16:9", "9:16", "1:1"],
+ "made_by": "made on your PC",
+ "engine": "Groovy's own Rust renderer: scenes drawn with Direct2D/DirectWrite (or tiny-skia), no web view, frames encoded with ffmpeg (STUDIO_EDITION_BETA.md item 2).",
+ "note": "Free: the brain writes the scene, this PC draws and encodes it."
+}

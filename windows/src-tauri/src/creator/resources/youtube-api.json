@@ -1,0 +1,13 @@
+{
+ "id": "youtube-api",
+ "name": "YouTube (your account)",
+ "jobs": ["post"],
+ "runs": "cloud",
+ "cost": 0,
+ "free_quota": { "units": 6, "per": "day" },
+ "quality": { "post": 3 },
+ "speed": 60,
+ "needs": { "key": "youtube-account", "brain": true },
+ "licence_ok": true,
+ "note": "Free: the YouTube Data API's daily quota is about six uploads. Private until SSD's app passes Google's audit. Posts only after the user's yes (item 4)."
+}

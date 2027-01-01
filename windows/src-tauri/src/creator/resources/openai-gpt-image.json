@@ -1,0 +1,13 @@
+{
+ "id": "openai-gpt-image",
+ "name": "GPT Image (your key)",
+ "jobs": ["image"],
+ "runs": "cloud",
+ "cost": 0.04,
+ "quality": { "image": 5 },
+ "speed": 20,
+ "needs": { "key": "openai-api-key" },
+ "licence_ok": true,
+ "aspect_ratios": ["16:9", "9:16", "1:1"],
+ "note": "Estimate for one medium-quality picture; the provider's reported cost is logged when it gives one."
+}
