@@ -90,12 +90,16 @@ fn env(s: &store::CreatorSettings, log: &[store::Spend]) -> Env {
         online: true,
         brain: crate::brain_ai::available(),
         used: store::used(log, super::resources(), store::now()),
-        limited: LIMITED.lock().unwrap().clone(),
+        limited: limited(),
     }
 }
 
 /// Resources that hit a limit this session (limit-based switching).
-static LIMITED: Mutex<std::collections::HashSet<String>> = Mutex::new(std::collections::HashSet::new());
+static LIMITED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+fn limited() -> std::collections::HashSet<String> {
+    LIMITED.lock().unwrap().iter().cloned().collect()
+}
 
 /// Who writes (the Brain interface's first brain) and an estimate of its price per 1k tokens:
 /// subscriptions, Gemini's free tier and local brains are £0.
@@ -329,9 +333,9 @@ fn run(app: &AppHandle, p: Plan) {
             }
             Err(e) if crate::brain_ai::is_limit(&e) => {
                 // Limit-based switching, as brain_ai.rs does: the next-ranked resource, and say so.
-                let mut env = Env { limited: LIMITED.lock().unwrap().clone(), ..Default::default() };
+                let mut env = Env { limited: limited(), ..Default::default() };
                 let next = planner::switch_after(&p, &pick.id, &mut env);
-                *LIMITED.lock().unwrap() = env.limited;
+                *LIMITED.lock().unwrap() = env.limited.into_iter().collect();
                 let msg = match next.and_then(|i| p.ranked.get(i)) {
                     Some(c) => ctf("{from} hit its limit: switched to {to}.", &[("from", &ct(&pick.name)), ("to", &ct(&c.name))]),
                     None => ctf("{from} hit its limit, and nothing else can make this right now.", &[("from", &ct(&pick.name))]),
