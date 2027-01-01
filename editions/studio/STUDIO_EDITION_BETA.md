@@ -1,10 +1,18 @@
 # Groovy Studio Edition (Beta)
 
-**Status:** a separate, paid edition, released as a beta. **Start it after Fixes round 5.** Work on the branch `studio-edition-beta`, which is cut from `groovy-ai-phase1`, and merge `groovy-ai-phase1` into it regularly. Commit each item separately with "Studio beta, item N: …" as the subject.
+**Status:** a separate, paid edition, released as a beta. Work on the branch `studio-edition-beta`, **cut on 1 Jan 2027 from `groovy-ai-iphone`** (the newest branch, with every earlier branch merged, including the Rust UI stages 1–6), and merge the newest working branch into it regularly. Commit each item separately with "Studio beta, item N: …" as the subject. **Item 1 is built** (see "Progress" at the end).
 
-The **standard Groovy edition must not change**. It keeps the same memory, CPU and installer size. Everything Studio-only goes behind a Cargo feature `studio` and a Vite build flag. CI builds a second set of installers named `Groovy-Studio-Beta-Windows-Setup / Portable / MSI`.
+## Owner decisions (31 Dec 2026 / 1 Jan 2027)
 
-> **Naming.** Groovy already has a **Coding Studio** window (`src/studio/`, `studio.rs`). Leave it alone. This edition's window is the **Creator Studio** (`src/creator/`, `creator.rs`), so the two are never mixed up.
+- **Build the Planner first** (item 1).
+- **Motion designs use a fully Rust renderer:** no web view at all. Regular Groovy is dropping WebView2, so Studio never brings it back. Item 2 below is rewritten for this.
+- **Services: free and local first.** Paid services (Veo, Kling, GPT Image, ElevenLabs…) only with the user's own key, and always under the monthly spending cap.
+- **A Skills library:** the relevant, helpful agent skills on GitHub for creator work, in a catalogue the owner picks from and downloads himself (nothing bundled).
+- **No web UI for Studio:** every Studio page and card is native, in the capsule look, like the rest of the Rust UI.
+
+The **standard Groovy edition must not change**. It keeps the same memory, CPU and installer size. Everything Studio-only goes behind the Cargo feature `studio` (the build flag: `npm run pack:studio`, or `GROOVY_EDITION=studio` for `scripts/pack.mjs`; there is no Vite flag, because Studio has no web UI). CI builds a second set of installers named `Groovy-Studio-Beta-Windows-Setup / Portable / MSI` in its own `studio` job.
+
+> **Naming.** Groovy already has a **Coding Studio** window (`src/studio/`, `studio.rs`). Leave it alone. This edition's code is the **Creator Studio** (`src-tauri/src/creator/`), so the two are never mixed up.
 
 ## What it is
 
@@ -50,7 +58,7 @@ The planner skips any resource that isn't available right now: missing key, miss
   - **Balanced (default):** the cheapest option that meets the job's quality bar (motion 3, thumbnail 3, video clip 4).
   - **Best:** the highest quality, within the budget cap.
 - **Score:** `quality_weight × quality − cost_weight × estimated_cost − speed_weight × estimated_time`. The weights come from the mode.
-- **Plan card.** Before anything runs, the island shows the plan, for example "Motion intro · Claude writes it, made on your PC · about £0.04 · 1 min", with **Go**, **Cheaper** and **Better** buttons. Cheaper and Better jump to the next resource in the ranking.
+- **Plan card.** Before anything runs, a native sheet under the pill (the capsule look, like the reminders and approvals) shows the plan, for example "Motion intro · Claude writes it, made on your PC · about £0.04 · 1 min", with **Go**, **Cheaper** and **Better** buttons. Cheaper and Better jump to the next resource in the ranking.
 - **Spending limits:**
   - Runs **under £0.10** (configurable, default £0.10) start straight away in Balanced and Free modes.
   - Anything above that always asks first.
@@ -65,18 +73,23 @@ When a job needs writing (motion code, scripts, titles), the planner asks for a 
 
 ---
 
-## Item 2: Motion designs, made by Groovy
+## Item 2: Motion designs, made by Groovy's own Rust renderer
 
-This is the main Studio feature. It's fully in-house, cheap and legally clean.
+This is the main Studio feature. It's fully in-house, cheap and legally clean. **Owner's decision (31 Dec): fully Rust, no web view.**
 
-- **Making it.** The chosen brain writes the animation as **self-contained HTML/CSS/JS on a canvas**, using a small Groovy motion kit: timeline helpers, easing, text effects and shape presets. The kit is written from scratch in this repo, with no copied animation code.
+- **Making it.** The chosen brain (through the `Brain` interface) writes the animation as a **scene file**: JSON that names layers (text, shapes, images, the user's footage), keyframes, easing and effects from the Groovy motion kit. It never writes HTML or JavaScript, so nothing needs a browser to play it.
+  - **The motion kit, in Rust:** a timeline (layers, keyframes, nesting), easing curves, text effects (typewriter, kinetic words, per-letter springs, masks), shape presets, transitions and the templates below. Written from scratch in this repo, with no copied animation code.
   - Don't use Remotion. It needs a company licence for paid products.
-- **Preview.** It plays in the Creator Studio window, with a scrubber and an "ask for a change" box, where each change is a new version.
-- **Export.** It renders frame by frame in an off-screen WebView and is encoded with **ffmpeg** (downloaded on first use, LGPL build) to MP4 or WebM, with optional transparent WebM and a GIF.
+- **Drawing it.** The same renderer draws the preview and the export:
+  - **Direct2D + DirectWrite** on Windows (the GPU, and the same text stack as the native UI), or
+  - **tiny-skia** (pure Rust, CPU) where there is no GPU, on Linux, and in headless CI.
+  - The planner's motion resource (`creator/resources/groovy-motion.json`, `engine`) points at this renderer.
+- **Preview.** It plays in a native Creator window, with a scrubber and an "ask for a change" box, where each change is a new version. Frames are drawn only while it plays or scrubs.
+- **Export.** Frames are rendered one by one and piped raw into **ffmpeg** (downloaded on first use, LGPL build) for MP4 or WebM, with optional transparent WebM and a GIF.
 - **Sizes:** 16:9, 9:16 and 1:1.
 - **Audio:** an optional Kokoro voiceover (already in Groovy) and music from a file you supply.
 - **Templates:** intro, outro, lower third, lyric video, countdown, quote card and explainer.
-- **Memory.** The Creator window is created only when it's opened and destroyed when it's closed, following round 3 item 9. Rendering runs in its own window and process, which closes afterwards.
+- **Memory.** The Creator window is created only when it's opened and destroyed when it's closed, following round 3 item 9. An export runs in a short-lived helper process (the renderer and ffmpeg) that exits when it's done.
 
 ## Item 3: Images and video clips
 
@@ -152,10 +165,28 @@ Groovy Studio should be able to edit as well as generate, using ArtCraft and oth
   - the budget cap is never exceeded;
   - learning nudges are bounded;
   - ambiguous requests go to a brain call; clear ones don't.
-- **Motion export:** a 3-second template renders to MP4 in CI (headless) and the frame count is checked.
+- **Motion export:** a 3-second template renders to MP4 in CI (headless, with tiny-skia) and the frame count is checked.
 - **YouTube:** a mocked upload, private by default, posting only after confirmation (also tested in the UI).
 - **Licence checks:** valid, expired, wrong signature, and the standard edition when there's no key.
 - **Memory:**
   - the standard edition's idle smoke test stays **under 300 MB**;
   - the Studio edition's idle memory with the Creator window closed is also under 300 MB;
   - while rendering it can go higher, but must drop back after the window closes.
+
+## Item 1b: The Skills library (owner, 1 Jan 2027)
+
+A catalogue of agent skills (SKILL.md folders, the format of Vercel's `skills` CLI that Groovy's Skills manager already uses) that help with creator work: motion design, video editing, ffmpeg, images and thumbnails, scriptwriting, captions and subtitles, YouTube and social posting, SEO and titles, audio and voiceover, design systems, brand, Obsidian and notes, research.
+
+- **Checked before listing:** each repository's licence (it must allow use in a paid product; recorded per skill), when it was last updated, what it does, and a skim of every file in the skill's folder for piped installers (`curl … | sh`), prompt injection, exfiltration and obfuscated code. Anything that fails is **left out**, with the reason.
+- **`creator/skills-catalogue.json`:** name, repository, the pinned commit, licence, last update, description, category, a `recommended` flag and what it needs. Nothing of theirs is bundled in the installer.
+- **The native "Skills library" page** (Settings → Studio Beta): browse by category (or Recommended / Installed / All), each skill's licence, update date and repository; **Download** fetches its SKILL.md first and shows it with its files, scripts and the tools it lets an agent run, then **Install** adds it through the Skills manager at the pinned commit; **Download all recommended** (fetch all, then one press to install them); **Remove** (twice, with the Skills page's Undo). Installs go to `Documents\Groovy Studio` unless another project folder is picked.
+
+## Progress
+
+**1 Jan 2027, item 1 (the Planner) and item 1b (the Skills library): built and unit-tested** (branch `studio-edition-beta`).
+- `windows/src-tauri/src/creator/`: `planner.rs` (jobs by local rules and the brain's one word only when they can't tell; manifests; availability; Free / Balanced / Best; the score; Go / Cheaper / Better; spend limits; limit-based switching; bounded learning), 15 built-in manifests in `resources/` plus the user's own in the app folder's `creator\resources\`, `store.rs` (Creator settings, the spending log, what was learned, in `%LOCALAPPDATA%\Groovy\creator\`, never in `settings.json`), `page.rs` (the two native pages), `ui.rs` (the Windows glue and the plan card), `strings.json` (every word in ten languages), `skills-catalogue.json`.
+- A plan takes **0.025 ms** in a debug build (test `a_plan_takes_under_ten_milliseconds`, 600 plans); the log line `creator: planned … in … ms` reports it on Windows.
+- Writing jobs go through `brain_ai::complete`, i.e. the Brain interface and its switching; brain switching is unchanged.
+- Skills found: 976 SKILL.md files in 52 repositories scanned; **102 catalogued** from 32 repositories, **27 recommended**, **145 left out** (the reasons are in the catalogue's `excluded` list).
+- Also `groovy --plan "<request>"` opens the Creator page with that request planned and its card shown.
+- Not built yet: making anything but writing (motion is item 2; images, clips, edits and posting are items 3, 3b and 4): Go says so and the plan is kept.
